@@ -53,43 +53,50 @@ export async function migrateNerdcDatasetsToPostgres(
        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, official_url = EXCLUDED.official_url`
     );
 
-    // 2. Frameworks
+    // 2. Frameworks (9-Year Basic covers Primary 1–6 and JSS 1–3; SSEC covers SSS 1–3)
     await client.query(
       `INSERT INTO production.curriculum_frameworks
          (id, country_id, authority_id, code, name, description, status)
        VALUES
          ('fw-nerdc-9yr-basic', 'country-ng', 'auth-nerdc', 'NERDC-9YR-BASIC',
-          'NERDC 9-Year Basic Education Curriculum (JSS 1-3)',
-          'Junior Secondary segment of the Nigerian 9-Year Basic Education Curriculum.', 'active'),
+          'NERDC 9-Year Basic Education Curriculum (Primary 1–6 & JSS 1–3)',
+          'Primary (Primary 1–6) and Junior Secondary (JSS 1–3) segments of the Nigerian 9-Year Basic Education Curriculum.', 'active'),
          ('fw-nerdc-ssec', 'country-ng', 'auth-nerdc', 'NERDC-SSEC',
-          'NERDC New Senior Secondary Education Curriculum (SS 1-3)',
-          'Senior Secondary Education Curriculum covering Science, Humanities, Business, Technology and Trade fields.', 'active')
+          'NERDC Senior Secondary Education Curriculum (SSS 1–3)',
+          'Senior Secondary Education Curriculum covering Science, Humanities, Business, Technology and Trade fields for SSS 1–3.', 'active')
        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description`
     );
 
-    // 3. Education Levels & Class Grades
+    // 3. Education Levels & All 12 Nigerian School Class Grades (Primary 1–6, JSS 1–3, SSS/SS 1–3)
     await client.query(
       `INSERT INTO production.curriculum_education_levels (id, framework_id, code, name, sort_order)
        VALUES
+         ('lvl-primary', 'fw-nerdc-9yr-basic', 'primary', 'Primary School', 0),
          ('lvl-jss', 'fw-nerdc-9yr-basic', 'jss', 'Junior Secondary School', 1),
          ('lvl-sss', 'fw-nerdc-ssec', 'sss', 'Senior Secondary School', 2)
        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, sort_order = EXCLUDED.sort_order`
     );
 
     const grades = [
-      { id: gradeIdFor('fw-nerdc-9yr-basic', 'JSS 1'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-jss', code: 'JSS1', name: 'JSS 1', sort: 1 },
-      { id: gradeIdFor('fw-nerdc-9yr-basic', 'JSS 2'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-jss', code: 'JSS2', name: 'JSS 2', sort: 2 },
-      { id: gradeIdFor('fw-nerdc-9yr-basic', 'JSS 3'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-jss', code: 'JSS3', name: 'JSS 3', sort: 3 },
-      { id: gradeIdFor('fw-nerdc-ssec', 'SS 1'), fw: 'fw-nerdc-ssec', lvl: 'lvl-sss', code: 'SS1', name: 'SS 1', sort: 4 },
-      { id: gradeIdFor('fw-nerdc-ssec', 'SS 2'), fw: 'fw-nerdc-ssec', lvl: 'lvl-sss', code: 'SS2', name: 'SS 2', sort: 5 },
-      { id: gradeIdFor('fw-nerdc-ssec', 'SS 3'), fw: 'fw-nerdc-ssec', lvl: 'lvl-sss', code: 'SS3', name: 'SS 3', sort: 6 }
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'Primary 1'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-primary', code: 'PRY1', name: 'Primary 1', sort: 1 },
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'Primary 2'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-primary', code: 'PRY2', name: 'Primary 2', sort: 2 },
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'Primary 3'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-primary', code: 'PRY3', name: 'Primary 3', sort: 3 },
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'Primary 4'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-primary', code: 'PRY4', name: 'Primary 4', sort: 4 },
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'Primary 5'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-primary', code: 'PRY5', name: 'Primary 5', sort: 5 },
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'Primary 6'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-primary', code: 'PRY6', name: 'Primary 6', sort: 6 },
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'JSS 1'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-jss', code: 'JSS1', name: 'JSS 1', sort: 7 },
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'JSS 2'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-jss', code: 'JSS2', name: 'JSS 2', sort: 8 },
+      { id: gradeIdFor('fw-nerdc-9yr-basic', 'JSS 3'), fw: 'fw-nerdc-9yr-basic', lvl: 'lvl-jss', code: 'JSS3', name: 'JSS 3', sort: 9 },
+      { id: gradeIdFor('fw-nerdc-ssec', 'SS 1'), fw: 'fw-nerdc-ssec', lvl: 'lvl-sss', code: 'SSS1', name: 'SS 1', sort: 10 },
+      { id: gradeIdFor('fw-nerdc-ssec', 'SS 2'), fw: 'fw-nerdc-ssec', lvl: 'lvl-sss', code: 'SSS2', name: 'SS 2', sort: 11 },
+      { id: gradeIdFor('fw-nerdc-ssec', 'SS 3'), fw: 'fw-nerdc-ssec', lvl: 'lvl-sss', code: 'SSS3', name: 'SS 3', sort: 12 }
     ];
     for (const g of grades) {
       await client.query(
         `INSERT INTO production.curriculum_class_grades
            (id, framework_id, education_level_id, code, name, sort_order)
          VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, sort_order = EXCLUDED.sort_order`,
+         ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code, name = EXCLUDED.name, sort_order = EXCLUDED.sort_order`,
         [g.id, g.fw, g.lvl, g.code, g.name, g.sort]
       );
     }
@@ -115,14 +122,14 @@ export async function migrateNerdcDatasetsToPostgres(
         id: 'NERDC-9YEAR-BASIC-2024',
         frameworkId: 'fw-nerdc-9yr-basic',
         versionTag: '2024.1-baseline',
-        title: 'NERDC 9-Year Basic Education (JSS 1-3) Migrated Baseline',
-        applicability: { academicSessions: ['2024/2025', '2025/2026', '2026/2027'], levels: ['jss'] }
+        title: 'NERDC 9-Year Basic Education (Primary 1–6 & JSS 1–3) Migrated Baseline',
+        applicability: { academicSessions: ['2024/2025', '2025/2026', '2026/2027'], levels: ['primary', 'jss'] }
       },
       {
         id: 'NERDC-SSEC-2024',
         frameworkId: 'fw-nerdc-ssec',
         versionTag: '2024.1-baseline',
-        title: 'NERDC Senior Secondary Education Curriculum (SS 1-3) Migrated Baseline',
+        title: 'NERDC Senior Secondary Education Curriculum (SSS 1–3) Migrated Baseline',
         applicability: { academicSessions: ['2024/2025', '2025/2026', '2026/2027'], levels: ['sss'] }
       }
     ];
@@ -151,9 +158,14 @@ export async function migrateNerdcDatasetsToPostgres(
     let standardsMigrated = 0;
 
     for (const subject of datasets) {
-      const frameworkId = subject.level === 'jss' ? 'fw-nerdc-9yr-basic' : 'fw-nerdc-ssec';
-      const educationLevelId = subject.level === 'jss' ? 'lvl-jss' : 'lvl-sss';
-      const versionId = subject.level === 'jss' ? 'NERDC-9YEAR-BASIC-2024' : 'NERDC-SSEC-2024';
+      const frameworkId = subject.level === 'sss' ? 'fw-nerdc-ssec' : 'fw-nerdc-9yr-basic';
+      const educationLevelId =
+        subject.level === 'primary'
+          ? 'lvl-primary'
+          : subject.level === 'jss'
+            ? 'lvl-jss'
+            : 'lvl-sss';
+      const versionId = subject.level === 'sss' ? 'NERDC-SSEC-2024' : 'NERDC-9YEAR-BASIC-2024';
       const classification = CLASSIFICATION_METADATA[subject.field] || CLASSIFICATION_METADATA.core;
 
       await client.query(

@@ -18,17 +18,35 @@ function result<R extends QueryResultRow>(rows: R[] = []): QueryResult<R> {
 }
 
 class MigrationMemoryPool implements DatabasePool {
-  history = new Map<number, { name: string; checksum: string; status: string }>();
+  history = new Map<number, { name: string; checksum: string; status: string; errorMessage?: string }>();
   executionCount = 0;
   executedSql: string[] = [];
   lockAcquisitions = 0;
   lockReleases = 0;
   activeLocks = 0;
   clientReleases = 0;
+  destroyedClients = 0;
+  activeConnections = 0;
+  maxConcurrentConnections = 0;
+  maxConnections = Infinity;
   historyExists = false;
+  failRollback = false;
+  failUnlock = false;
+  failCommitMode: 'none' | 'committed_on_server' | 'rolled_back_on_server' | 'probe_unreachable' = 'none';
+  private commitFailureTriggered = false;
   private lockTail: Promise<void> = Promise.resolve();
 
   async query<R extends QueryResultRow>(text: string, values: unknown[] = []): Promise<QueryResult<R>> {
+    if (this.activeConnections >= this.maxConnections) {
+      throw new Error('POOL_DEADLOCK_SIMULATED: pool.query requested while all connections are checked out');
+    }
+    return this.executeBookkeepingQuery<R>(text, values);
+  }
+
+  private async executeBookkeepingQuery<R extends QueryResultRow>(
+    text: string,
+    values: unknown[] = []
+  ): Promise<QueryResult<R>> {
     const sql = text.trim();
     if (sql.startsWith('CREATE SCHEMA')) return result<R>();
     if (sql.startsWith('CREATE TABLE IF NOT EXISTS control_plane.schema_migrations')) {
@@ -39,13 +57,27 @@ class MigrationMemoryPool implements DatabasePool {
       return result([{ exists: this.historyExists } as unknown as R]);
     }
     if (sql.startsWith('SELECT version, checksum, status')) {
+      if (this.failCommitMode === 'probe_unreachable' && this.commitFailureTriggered) {
+        throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+      }
       return result([...this.history.entries()].map(([version, row]) =>
         ({ version, checksum: row.checksum, status: row.status } as unknown as R)
       ));
     }
     if (sql.startsWith('INSERT INTO control_plane.schema_migrations')) {
       const [version, name, checksum] = values as [number, string, string];
-      this.history.set(version, { name, checksum, status: sql.includes("'failed'") ? 'failed' : 'running' });
+      const existing = this.history.get(version);
+      if (sql.includes("status <> 'applied'") && existing?.status === 'applied') {
+        return result<R>();
+      }
+      const isFailed = sql.includes("'failed'");
+      const errorMessage = isFailed ? String(values[5] ?? '') : undefined;
+      this.history.set(version, {
+        name,
+        checksum,
+        status: isFailed ? 'failed' : 'running',
+        errorMessage
+      });
       return result<R>();
     }
     if (sql.startsWith('UPDATE control_plane.schema_migrations')) {
@@ -58,8 +90,14 @@ class MigrationMemoryPool implements DatabasePool {
   }
 
   async connect(): Promise<DatabaseClient> {
+    if (this.activeConnections >= this.maxConnections) {
+      throw new Error('POOL_DEADLOCK_SIMULATED: pool.connect requested while all connections are checked out');
+    }
+    this.activeConnections += 1;
+    this.maxConcurrentConnections = Math.max(this.maxConcurrentConnections, this.activeConnections);
     let unlock: (() => void) | undefined;
-    let transactionSnapshot: Map<number, { name: string; checksum: string; status: string }> | undefined;
+    let released = false;
+    let transactionSnapshot: Map<number, { name: string; checksum: string; status: string; errorMessage?: string }> | undefined;
     return {
       query: async <R extends QueryResultRow>(text: string, values: unknown[] = []) => {
         const sql = text.trim();
@@ -72,25 +110,57 @@ class MigrationMemoryPool implements DatabasePool {
           return result<R>();
         }
         if (sql.startsWith('SELECT pg_advisory_unlock')) {
+          if (this.failUnlock) {
+            throw Object.assign(new Error('unlock socket dropped'), { code: '08006' });
+          }
           this.lockReleases += 1;
           this.activeLocks -= 1;
           unlock?.();
+          unlock = undefined;
           return result<R>();
         }
         if (sql === 'BEGIN') {
           transactionSnapshot = structuredClone(this.history);
           return result<R>();
         }
-        if (sql === 'COMMIT') return result<R>();
+        if (sql === 'COMMIT') {
+          if (this.failCommitMode !== 'none' && !this.commitFailureTriggered) {
+            this.commitFailureTriggered = true;
+            if (this.failCommitMode === 'rolled_back_on_server' || this.failCommitMode === 'probe_unreachable') {
+              if (transactionSnapshot) this.history = transactionSnapshot;
+            }
+            throw Object.assign(new Error('connection terminated unexpectedly'), { code: '08006' });
+          }
+          return result<R>();
+        }
         if (sql === 'ROLLBACK') {
+          if (this.failRollback) {
+            throw Object.assign(new Error('rollback failed: socket closed'), { code: '08006' });
+          }
           if (transactionSnapshot) this.history = transactionSnapshot;
           return result<R>();
         }
-        if (sql.startsWith('INSERT INTO control_plane.schema_migrations') ||
-            sql.startsWith('UPDATE control_plane.schema_migrations')) {
-          return this.query<R>(sql, values);
+        if (
+          sql.startsWith('CREATE SCHEMA') ||
+          sql.startsWith('CREATE TABLE IF NOT EXISTS control_plane.schema_migrations') ||
+          sql.startsWith('SELECT to_regclass') ||
+          sql.startsWith('SELECT version, checksum, status') ||
+          sql.startsWith('INSERT INTO control_plane.schema_migrations') ||
+          sql.startsWith('UPDATE control_plane.schema_migrations')
+        ) {
+          return this.executeBookkeepingQuery<R>(sql, values);
         }
         if (sql === 'FAIL') throw new Error('driver message must not escape');
+        if (sql === 'FAIL_PG_DIAG') {
+          throw Object.assign(new Error('postgres://user:supersecret@db:5432/app driver secret leak'), {
+            code: '42703',
+            schema: 'production',
+            table: 'roles',
+            column: 'name',
+            position: '42',
+            detail: 'sensitive row value must never appear'
+          });
+        }
         if (sql.startsWith('SELECT') && sql.includes('MIGRATION_MARKER')) {
           this.executionCount += 1;
           this.executedSql.push(sql);
@@ -98,10 +168,21 @@ class MigrationMemoryPool implements DatabasePool {
         }
         this.executionCount += 1;
         this.executedSql.push(sql);
-        return this.query<R>(sql, values);
+        return this.executeBookkeepingQuery<R>(sql, values);
       },
-      release: () => {
+      release: (err?: Error | boolean) => {
+        if (released) return;
+        released = true;
+        this.activeConnections -= 1;
         this.clientReleases += 1;
+        if (err) {
+          this.destroyedClients += 1;
+          if (unlock) {
+            this.activeLocks = Math.max(0, this.activeLocks - 1);
+            unlock();
+            unlock = undefined;
+          }
+        }
       }
     };
   }
@@ -407,3 +488,189 @@ test('WP3-A critical regression: earlier pending migration is NOT executed when 
   assert.equal(pool.lockAcquisitions, 3);
   assert.equal(pool.lockReleases, 3);
 });
+
+test('migration runner executes cleanly with PG_POOL_MAX=1 (single connection, zero pool deadlocks)', async () => {
+  const pool = new MigrationMemoryPool();
+  pool.maxConnections = 1;
+  const m1 = migration(1, '001_single_conn.sql', 'SELECT MIGRATION_MARKER_1;');
+  const m2 = migration(2, '002_single_conn.sql', 'SELECT MIGRATION_MARKER_2;');
+
+  const applied = await applyMigrations(pool, [m1, m2]);
+  assert.deepEqual(applied.map(s => [s.version, s.status]), [
+    [1, 'applied'],
+    [2, 'applied']
+  ]);
+  assert.equal(pool.maxConcurrentConnections, 1);
+  assert.equal(pool.activeConnections, 0);
+  assert.equal(pool.activeLocks, 0);
+
+  // Idempotent rerun also respects maxConnections=1
+  const rerun = await applyMigrations(pool, [m1, m2]);
+  assert.deepEqual(rerun.map(s => s.status), ['applied', 'applied']);
+  assert.equal(pool.executionCount, 2);
+  assert.equal(pool.maxConcurrentConnections, 1);
+  assert.equal(pool.activeConnections, 0);
+  assert.equal(pool.activeLocks, 0);
+
+  // Failure + rollback + recovery under maxConnections=1
+  const m3Bad = migration(3, '003_single_conn_bad.sql', 'FAIL');
+  await assert.rejects(
+    () => applyMigrations(pool, [m1, m2, m3Bad]),
+    (err: unknown) => err instanceof DatabaseFailure && err.kind === 'migration'
+  );
+  assert.equal(pool.history.get(3)?.status, 'failed');
+  assert.equal(pool.maxConcurrentConnections, 1);
+  assert.equal(pool.activeConnections, 0);
+  assert.equal(pool.activeLocks, 0);
+
+  const m3Fixed = migration(3, '003_single_conn_bad.sql', 'SELECT MIGRATION_MARKER_3;');
+  const recovered = await applyMigrations(pool, [m1, m2, m3Fixed]);
+  assert.equal(recovered.find(s => s.version === 3)?.status, 'applied');
+  assert.equal(pool.maxConcurrentConnections, 1);
+  assert.equal(pool.activeConnections, 0);
+  assert.equal(pool.activeLocks, 0);
+});
+
+test('migration runner surfaces only allowlisted PostgreSQL diagnostics and never leaks raw driver messages or credentials', async () => {
+  const pool = new MigrationMemoryPool();
+  const bad = migration(53, '053_diag_redaction.sql', 'FAIL_PG_DIAG');
+
+  let caught: unknown;
+  try {
+    await applyMigrations(pool, [bad]);
+  } catch (err) {
+    caught = err;
+  }
+
+  assert.ok(caught instanceof DatabaseFailure);
+  assert.equal(caught.kind, 'migration');
+  assert.match(caught.message, /SQLSTATE=42703/);
+  assert.match(caught.message, /schema=production/);
+  assert.match(caught.message, /table=roles/);
+  assert.match(caught.message, /column=name/);
+  assert.match(caught.message, /position=42/);
+
+  // Must NEVER expose credentials, raw driver message, or detail field
+  const recordedError = pool.history.get(53)?.errorMessage ?? '';
+  for (const surface of [caught.message, recordedError]) {
+    assert.doesNotMatch(surface, /supersecret/i);
+    assert.doesNotMatch(surface, /postgres:\/\//i);
+    assert.doesNotMatch(surface, /driver secret leak/i);
+    assert.doesNotMatch(surface, /sensitive row value/i);
+  }
+  assert.match(recordedError, /SQLSTATE=42703/);
+  assert.equal(pool.history.get(53)?.status, 'failed');
+  assert.equal(pool.activeLocks, 0);
+  assert.equal(pool.activeConnections, 0);
+});
+
+test('migration runner destroys broken client and preserves primary error when ROLLBACK fails', async () => {
+  const pool = new MigrationMemoryPool();
+  pool.failRollback = true;
+  const bad = migration(53, '053_rollback_failure.sql', 'FAIL_PG_DIAG');
+
+  await assert.rejects(
+    () => applyMigrations(pool, [bad]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /053_rollback_failure\.sql/.test(err.message) &&
+      /SQLSTATE=42703/.test(err.message)
+  );
+  assert.equal(pool.destroyedClients, 1);
+  assert.equal(pool.activeLocks, 0);
+  assert.equal(pool.activeConnections, 0);
+});
+
+test('migration runner destroys client on unlock failure without masking primary migration error, and throws on standalone unlock failure', async () => {
+  // Case 1: migration fails AND unlock fails -> primary migration error is preserved
+  const failingPool = new MigrationMemoryPool();
+  failingPool.failUnlock = true;
+  const bad = migration(53, '053_unlock_after_fail.sql', 'FAIL_PG_DIAG');
+
+  await assert.rejects(
+    () => applyMigrations(failingPool, [bad]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /053_unlock_after_fail\.sql/.test(err.message) &&
+      /SQLSTATE=42703/.test(err.message)
+  );
+  assert.equal(failingPool.destroyedClients, 1);
+  assert.equal(failingPool.activeLocks, 0);
+  assert.equal(failingPool.activeConnections, 0);
+
+  // Case 2: migration succeeds, unlock fails -> client destroyed and explicit unlock error thrown
+  const unlockOnlyPool = new MigrationMemoryPool();
+  unlockOnlyPool.failUnlock = true;
+  const ok = migration(1, '001_unlock_only_fail.sql', 'SELECT MIGRATION_MARKER_OK;');
+
+  await assert.rejects(
+    () => applyMigrations(unlockOnlyPool, [ok]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /advisory lock/i.test(err.message) &&
+      /SQLSTATE=08006/.test(err.message)
+  );
+  assert.equal(unlockOnlyPool.destroyedClients, 1);
+  assert.equal(unlockOnlyPool.activeLocks, 0);
+  assert.equal(unlockOnlyPool.activeConnections, 0);
+});
+
+test('migration runner handles ambiguous COMMIT outcomes safely under PG_POOL_MAX=1 (committed, rolled back, and unreachable probe)', async () => {
+  const m1 = migration(1, '001_commit_ambig.sql', 'SELECT MIGRATION_MARKER_1;');
+  const m2 = migration(2, '002_after_recovery.sql', 'SELECT MIGRATION_MARKER_2;');
+
+  // Path A: Server actually committed before socket dropped -> runner destroys broken client, probes history, reconciles m1 as applied, re-acquires lock, and applies m2
+  const committedPool = new MigrationMemoryPool();
+  committedPool.maxConnections = 1;
+  committedPool.failCommitMode = 'committed_on_server';
+  const recovered = await applyMigrations(committedPool, [m1, m2]);
+  assert.deepEqual(recovered.map(s => [s.version, s.status]), [
+    [1, 'applied'],
+    [2, 'applied']
+  ]);
+  assert.equal(committedPool.destroyedClients, 1);
+  assert.equal(committedPool.maxConcurrentConnections, 1);
+  assert.equal(committedPool.activeLocks, 0);
+  assert.equal(committedPool.activeConnections, 0);
+
+  // Path B: Server rolled back before socket dropped -> runner destroys broken client, probes history, records 'failed', and throws
+  const rolledBackPool = new MigrationMemoryPool();
+  rolledBackPool.maxConnections = 1;
+  rolledBackPool.failCommitMode = 'rolled_back_on_server';
+  await assert.rejects(
+    () => applyMigrations(rolledBackPool, [m1, m2]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /001_commit_ambig\.sql/.test(err.message) &&
+      /SQLSTATE=08006/.test(err.message)
+  );
+  assert.equal(rolledBackPool.destroyedClients, 1);
+  assert.equal(rolledBackPool.history.get(1)?.status, 'failed');
+  assert.equal(rolledBackPool.history.has(2), false);
+  assert.equal(rolledBackPool.maxConcurrentConnections, 1);
+  assert.equal(rolledBackPool.activeLocks, 0);
+  assert.equal(rolledBackPool.activeConnections, 0);
+
+  // Path C: Probe unreachable after COMMIT error -> runner destroys broken client, does NOT clobber history with 'failed', and throws explicit ambiguous COMMIT error
+  const unreachablePool = new MigrationMemoryPool();
+  unreachablePool.maxConnections = 1;
+  unreachablePool.failCommitMode = 'probe_unreachable';
+  await assert.rejects(
+    () => applyMigrations(unreachablePool, [m1, m2]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /ambiguous COMMIT outcome/i.test(err.message)
+  );
+  assert.equal(unreachablePool.destroyedClients, 1);
+  assert.equal(unreachablePool.history.has(1), false);
+  assert.equal(unreachablePool.history.has(2), false);
+  assert.equal(unreachablePool.maxConcurrentConnections, 1);
+  assert.equal(unreachablePool.activeLocks, 0);
+  assert.equal(unreachablePool.activeConnections, 0);
+});
+

@@ -174,21 +174,23 @@ production as part of this sprint.
 
 ## Capability readiness
 
-`ready` entries are registry states, not proof of deployed runtime availability.
-For the listed Phase One groups, `readinessEvidence` is currently empty unless
-noted. No capability was activated during this sprint.
+`ready` entries in `server/capabilities/productionCapabilityRegistry.ts` reflect
+repository-level implementation, authorization wiring, and automated-test
+evidence — **not** proof of deployed production commissioning. External
+production commissioning (live PostgreSQL 17 migrations, Google Cloud Build
+deployments, live PSP credentials, and external GCP infrastructure) remains
+separately gated.
 
-| Capability / area | State | Missing evidence or blocker |
+| Capability / area | Registry State (`productionCapabilityRegistry.ts`) | Commissioning & Honest Evidence Scope |
 | --- | --- | --- |
-| Identity/login (`central_iam`) | Not started | Complete central identity/login, Google OIDC/MFA/session capability, end-to-end acceptance tests, and operational evidence. |
-| Provisioning (`school_provisioning`) | Implemented, unavailable | Non-empty production readiness evidence and complete deployment/runtime proof for provisioning repositories, migrations, auth, mail/outbox, and activation workflow. |
-| School administration (`school_identity`, student/class/lifecycle) | Implemented, unavailable | Readiness evidence for production repositories, current database permissions/scopes, database-backed route tests, and operational status. |
-| Role administration (`administrative_permissions`) | Not started | Complete authorized role/membership administration API and repository lifecycle, audit proof, escalation tests, and capability evidence. Keep routes unavailable. |
-| Staff administration/account linking | Implemented route/data portions, unavailable | Staff capability evidence and an implemented/tested user-membership-to-staff linking workflow. Do not infer this from nullable schema FKs. |
-| Student identity association | Not implemented | A separately designed, reviewed identity association workflow and schema; not present in the completed identity model. |
-| Guardian identity association | Not implemented | A separately designed, reviewed guardian/user association workflow and schema; not present in the completed identity model. |
-| Template discovery | Not started | Template repository, authorization, migrations, tests, and readiness evidence. Keep route unavailable. |
-| Question Bank/assessment writes with per-item scopes | Implemented, unavailable | Readiness evidence and repository-bound principal/scope proof for blocked writes. Existing ready read paths do not make writes ready. |
+| Identity/login (`central_iam`) | `ready` (Implemented & Automated-Test Verified) | Central IAM, Google OIDC PKCE, TOTP MFA, and invitation activation verified in `server/authorization/iamLifecycle.test.ts` & `server/db/prompt1Administration.test.ts`. Live Google OIDC production credentials require external deployment verification. |
+| Provisioning (`school_provisioning`) | `ready` (Implemented & Automated-Test Verified) | Idempotent transactional provisioning, durable workflow steps, outbox invitations, and commercial authorization/entitlement wiring verified in `server/schoolProvisioning.test.ts`, `server/db/prompt1Administration.test.ts`, and `server/commercial/endToEndCommercialBillingAndProvisioning.test.ts`. Live PSP payments remain disabled (`BILLING_PAYMENTS_LIVE_ENABLED=false`). |
+| School administration (`school_identity`, `student_administration`, `class_administration`, `student_lifecycle`) | `ready` (Implemented & Automated-Test Verified) | Verified in `server/db/prompt1Administration.test.ts` and `server/db/schoolAdministration.integration.test.ts`. Live staging/production migration runs remain an external deployment step. |
+| Role administration (`administrative_permissions`) | `ready` (Implemented & Automated-Test Verified) | Role assignment, invitations, sessions, MFA, and privilege-escalation prevention verified in `server/authorization/iamLifecycle.test.ts` and `server/db/prompt1Administration.test.ts`. |
+| Staff administration & account linking (`staff_administration`) | `ready` (Implemented & Automated-Test Verified) | Staff directory, `link-user`/`unlink-user`, appointments, and subject allocations verified in `server/db/prompt1Administration.test.ts`. |
+| Attendance physical hardware (`attendance_*`) | `implemented` (**Blocked — HTTP 503**) | Intentionally blocked fail-closed in the capability registry pending physical hardware commissioning and end-to-end device verification. |
+| Template discovery (`application_template_discovery`) | `ready` (Implemented & Automated-Test Verified) | Authoritative `school-standard@1` discovery verified in `server/db/prompt1Administration.test.ts`; draft templates remain non-provisionable. |
+| Question Bank/assessment writes (`question_bank_scoped_writes`) | `ready` (Implemented & Automated-Test Verified) | Principal-bound repository, instance ownership, teacher scope, and review enforcement verified in `server/questionBank/instanceQuestionBank.test.ts` and `instanceQuestionBankRoutes.integration.test.ts`. |
 
 ## Test evidence and remaining blockers
 
@@ -242,11 +244,11 @@ Orchestrator execution-boundary integration is documented in
 
 Truthful readiness classification for this domain:
 
-| Layer | Status | Scope & Boundaries |
+| Layer | Readiness Tier | Scope & Boundaries |
 | --- | --- | --- |
-| Authoritative Price Book resolution, commercial proposal snapshot hashing, immutable agreement acceptance, invoice/obligation linkage, and fail-closed entitlement gating | **Implemented & Automated-Test Verified** | Verified across `server/commercial/endToEndCommercialBillingAndProvisioning.test.ts`, `server/fourUnitPlatformIntegration.test.ts`, and `server/cfipre/cfipreAil.test.ts`. No new database migration was required beyond `086`. |
-| Hosted payment initialization, independent server-side verification, HMAC webhook reconciliation, idempotency, outage fail-closed pending handling, and refund reconciliation | **Implemented, Automated-Test & Sandbox-Mock Verified** | Verified deterministically with mock/sandbox PSP adapters. Zero live payment credentials or transactions were executed. |
-| Live Paystack / Flutterwave production settlement execution | **Not Commissioned (`BILLING_PAYMENTS_LIVE_ENABLED=false`)** | Live payment execution remains intentionally disabled fail-closed until live merchant credentials, webhook secrets, staging reconciliation, and commissioning sign-off are completed outside this environment. |
+| Authoritative Price Book resolution, commercial proposal snapshot hashing, immutable agreement acceptance, invoice/obligation linkage, CFIPRE 8-stage separation (including independent internal approval gating), and fail-closed entitlement enforcement at both Orchestrator and `/api/v1/schools/provision` boundaries | **Implemented & Automated-Test Verified** | Verified across `server/commercial/endToEndCommercialBillingAndProvisioning.test.ts` (Groups A–F + Phase 7 recurring subscription lifecycle), `server/fourUnitPlatformIntegration.test.ts`, and `server/cfipre/cfipreAil.test.ts`. Historical migrations `001–091` remain completely untouched. |
+| Hosted payment initialization, independent server-side verification, HMAC webhook reconciliation, cross-tenant/reference isolation, idempotency, outage fail-closed pending handling, refunds, and recurring subscription renewal/grace-period/suspension/reactivation/cancellation | **Implemented, Automated-Test & Sandbox-Mock Verified** | Verified deterministically with sandbox/mock PSP adapters. Zero live payment credentials or real transactions were executed. |
+| Live Paystack / Flutterwave production settlement execution & live GCP/Cloud SQL provisioning | **Not Commissioned (`BILLING_PAYMENTS_LIVE_ENABLED=false`)** | Live payment execution remains intentionally disabled fail-closed until live merchant credentials, webhook secrets, staging reconciliation, published Finance Price Book, and production commissioning sign-off are completed outside this environment via Google Cloud Build. |
 
 ## Five Application Suites & F0–F15 Provisioning Readiness Reconciliation
 

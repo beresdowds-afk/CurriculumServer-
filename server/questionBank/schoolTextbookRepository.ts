@@ -12,6 +12,10 @@ import { PERMISSIONS } from '../authorization/permissions';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import { ALLOWED_STORAGE_MIME_TYPES, CentralStorageService } from '../storage/centralStorageService';
+import {
+  educationLevelForClass,
+  normalizeClassGrade
+} from '../curriculum/acquisition/curriculumAcquisitionTypes';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -83,6 +87,12 @@ function sanitizeChapters(raw: unknown): SchoolOwnedTextbookChapterDto[] {
 }
 
 function mapTextbook(row: Record<string, unknown>): SchoolOwnedTextbookDto {
+  const classGradeName = String(row.class_grade_name);
+  const normalizedGrade = normalizeClassGrade(classGradeName);
+  const defaultVersionId =
+    normalizedGrade && educationLevelForClass(normalizedGrade) === 'sss'
+      ? 'NERDC-SSEC-2024'
+      : 'NERDC-9YEAR-BASIC-2024';
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -90,8 +100,8 @@ function mapTextbook(row: Record<string, unknown>): SchoolOwnedTextbookDto {
     title: String(row.title),
     authorOrPublisher: String(row.author_or_publisher),
     subjectReferenceId: String(row.subject_reference_id),
-    classGradeName: String(row.class_grade_name),
-    curriculumVersionId: row.curriculum_version_id ? String(row.curriculum_version_id) : 'NERDC-9YEAR-BASIC-2024',
+    classGradeName,
+    curriculumVersionId: row.curriculum_version_id ? String(row.curriculum_version_id) : defaultVersionId,
     edition: row.edition ? String(row.edition) : null,
     publicationYear: row.publication_year !== null && row.publication_year !== undefined ? Number(row.publication_year) : null,
     materialKind: (row.material_kind ? String(row.material_kind) : 'textbook') as SchoolOwnedTextbookDto['materialKind'],

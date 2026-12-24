@@ -21,6 +21,7 @@ import {
   isProductionPersistenceMode
 } from './security/durablePersistenceGuard';
 import { ClassGrade } from '../src/types';
+import { assertOfficialNerdcUrl } from './curriculum/acquisition/nerdcSourceRegistry';
 
 const DEFAULT_CURRICULUM_DATA_DIR = path.join(process.cwd(), 'data', 'curriculum');
 
@@ -117,9 +118,17 @@ export class ServerNerdcUpdateManager {
       try {
         const raw = fs.readFileSync(this.sourcesFile, 'utf8');
         const list: CurriculumSourceRegistryEntry[] = JSON.parse(raw);
-        for (const item of list) this.sources.set(item.sourceId, item);
+        const hasLegacyFabricatedJsonSeed = list.some(
+          item => typeof item.officialUrl === 'string' && /nerdc\.gov\.ng\/curriculum\/.+\.json$/i.test(item.officialUrl)
+        );
+        if (hasLegacyFabricatedJsonSeed || list.length === 0) {
+          this.seedDefaultSources();
+        } else {
+          for (const item of list) this.sources.set(item.sourceId, item);
+        }
       } catch (err) {
         console.error('Error loading sources.json:', err);
+        this.seedDefaultSources();
       }
     } else {
       this.seedDefaultSources();
@@ -152,9 +161,17 @@ export class ServerNerdcUpdateManager {
       try {
         const raw = fs.readFileSync(this.versionsFile, 'utf8');
         const list: GovernedCurriculumVersion[] = JSON.parse(raw);
-        for (const item of list) this.versions.set(item.versionId, item);
+        const hasEmptyChecksum = list.some(
+          item => !item.sourceDocumentChecksum || item.sourceDocumentChecksum.length !== 64 || !item.integrityChecksum || item.integrityChecksum.length !== 64
+        );
+        if (hasEmptyChecksum || list.length === 0) {
+          this.seedBaselineVersion();
+        } else {
+          for (const item of list) this.versions.set(item.versionId, item);
+        }
       } catch (err) {
         console.error('Error loading versions.json:', err);
+        this.seedBaselineVersion();
       }
     } else {
       this.seedBaselineVersion();
@@ -222,69 +239,70 @@ export class ServerNerdcUpdateManager {
   }
 
   private seedDefaultSources(): void {
+    const now = new Date().toISOString();
     const defaults: CurriculumSourceRegistryEntry[] = [
       {
-        sourceId: 'src-nerdc-math-sss',
-        name: 'NERDC Senior Secondary Mathematics National Gazette Repository',
-        officialUrl: 'https://www.nerdc.gov.ng/curriculum/senior_secondary/mathematics.json',
-        subjectId: 'sss-general-mathematics',
-        subjectName: 'General Mathematics',
-        classLevel: 'sss',
-        category: 'senior_secondary',
-        publishedVersionTag: 'NERDC-GAZETTE-2024-V2',
-        retrievalMethod: 'HTTPS_DIRECT_INGEST',
-        lastSuccessfulRetrieval: new Date(Date.now() - 60 * 86400000).toISOString(),
-        lastAttemptTimestamp: new Date().toISOString(),
-        sourceStatus: 'ACTIVE',
-        verificationStatus: 'OFFICIAL_VERIFIED',
-        issuingAuthority: 'Nigerian Educational Research and Development Council (NERDC), Abuja',
-        contactEmail: 'curriculum-registry@nerdc.gov.ng',
-        isOfficial: true,
-        notes: 'Authoritative national syllabus baseline for SS 1 - SS 3 General Mathematics.',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      },
-      {
-        sourceId: 'src-nerdc-chem-sss',
-        name: 'NERDC Senior Secondary Chemistry Syllabus Repository',
-        officialUrl: 'https://www.nerdc.gov.ng/curriculum/senior_secondary/chemistry.json',
-        subjectId: 'sss-chemistry',
-        subjectName: 'Chemistry',
-        classLevel: 'sss',
-        category: 'senior_secondary',
-        publishedVersionTag: 'NERDC-GAZETTE-2024-V2',
-        retrievalMethod: 'HTTPS_DIRECT_INGEST',
-        lastSuccessfulRetrieval: new Date(Date.now() - 45 * 86400000).toISOString(),
-        lastAttemptTimestamp: new Date().toISOString(),
-        sourceStatus: 'ACTIVE',
-        verificationStatus: 'OFFICIAL_VERIFIED',
-        issuingAuthority: 'NERDC Science & Technology Curriculum Department',
-        contactEmail: 'science-curriculum@nerdc.gov.ng',
-        isOfficial: true,
-        notes: 'Covers physical, inorganic, and practical alternative-to-practical standards.',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      },
-      {
-        sourceId: 'src-nerdc-basic-jss',
-        name: 'NERDC 9-Year Basic Education Curriculum (Universal Basic Education)',
-        officialUrl: 'https://www.nerdc.gov.ng/curriculum/basic_education/9year_curriculum_catalog.json',
-        subjectId: 'jss-general',
-        subjectName: 'Basic Science & Technology (JSS)',
-        classLevel: 'jss',
+        sourceId: 'src-nerdc-ecurriculum-viewer',
+        name: 'Official NERDC e-Curriculum Viewer (Primary 1–6, JSS 1–3, SSS 1–3)',
+        officialUrl: 'https://www.nerdc.org.ng/CurriculumView.aspx',
+        subjectId: 'all-national',
+        subjectName: 'All National Curriculum Subjects (Primary 1–6, JSS 1–3, SSS 1–3)',
+        classLevel: 'all',
         category: 'basic_education_9yr',
-        publishedVersionTag: 'NERDC-UBE-9YR-2024.1',
+        publishedVersionTag: 'UNVERIFIED-PENDING-RETRIEVAL',
         retrievalMethod: 'HTTPS_DIRECT_INGEST',
-        lastSuccessfulRetrieval: new Date(Date.now() - 30 * 86400000).toISOString(),
-        lastAttemptTimestamp: new Date().toISOString(),
+        lastSuccessfulRetrieval: null,
+        lastAttemptTimestamp: null,
         sourceStatus: 'ACTIVE',
-        verificationStatus: 'OFFICIAL_VERIFIED',
-        issuingAuthority: 'Universal Basic Education Commission (UBEC) & NERDC',
-        contactEmail: 'basic-education@nerdc.gov.ng',
+        verificationStatus: 'PROVISIONAL_PENDING',
+        issuingAuthority: 'Nigerian Educational Research and Development Council (NERDC)',
+        contactEmail: 'info@nerdc.gov.ng',
         isOfficial: true,
-        notes: 'Junior Secondary School 1-3 core curriculum themes.',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        notes: 'Verified official public NERDC e-Curriculum Viewer exposing Primary 1–6, JSS 1–3, and SSS 1–3.',
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        sourceId: 'src-nerdc-structure-portal',
+        name: 'Official NERDC Curriculum Structure (Primary 1–6, JSS 1–3, SSS 1–3)',
+        officialUrl: 'https://www.nerdc.org.ng/CurriculumSTructure.aspx',
+        subjectId: 'all-structure',
+        subjectName: 'National Curriculum Structure (Primary 1–6, JSS 1–3, SSS 1–3)',
+        classLevel: 'all',
+        category: 'basic_education_9yr',
+        publishedVersionTag: 'UNVERIFIED-PENDING-RETRIEVAL',
+        retrievalMethod: 'HTTPS_DIRECT_INGEST',
+        lastSuccessfulRetrieval: null,
+        lastAttemptTimestamp: null,
+        sourceStatus: 'ACTIVE',
+        verificationStatus: 'PROVISIONAL_PENDING',
+        issuingAuthority: 'Nigerian Educational Research and Development Council (NERDC)',
+        contactEmail: 'info@nerdc.gov.ng',
+        isOfficial: true,
+        notes: 'Official public NERDC Curriculum Structure page.',
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        sourceId: 'src-nerdc-gov-offerings-pdf',
+        name: 'Official NERDC Basic & Senior Secondary Education Curriculum Offerings PDF',
+        officialUrl: 'https://nerdc.gov.ng/content_manager/Basic%20and%20Senior%20Secondary%20Education%20Curriculum%20Offerings.pdf',
+        subjectId: 'all-offerings-pdf',
+        subjectName: 'Basic (Primary 1–6, JSS 1–3) & Senior Secondary (SSS 1–3) Curriculum Offerings',
+        classLevel: 'all',
+        category: 'senior_secondary',
+        publishedVersionTag: 'UNVERIFIED-PENDING-RETRIEVAL',
+        retrievalMethod: 'HTTPS_DIRECT_INGEST',
+        lastSuccessfulRetrieval: null,
+        lastAttemptTimestamp: null,
+        sourceStatus: 'ACTIVE',
+        verificationStatus: 'PROVISIONAL_PENDING',
+        issuingAuthority: 'Nigerian Educational Research and Development Council (NERDC)',
+        contactEmail: 'info@nerdc.gov.ng',
+        isOfficial: true,
+        notes: 'Verified public official NERDC PDF document covering Basic and Senior Secondary offerings.',
+        createdAt: now,
+        updatedAt: now
       }
     ];
 
@@ -295,21 +313,23 @@ export class ServerNerdcUpdateManager {
   }
 
   private seedBaselineVersion(): void {
+    const baselineBytes = Buffer.from(JSON.stringify(NERDC_SUBJECTS_DATABASE), 'utf8');
+    const actualBaselineSha256 = this.computeSha256(baselineBytes);
     const baseline: GovernedCurriculumVersion = {
       versionId: 'NERDC-2024-V1',
-      versionTag: 'NERDC-2024-V1.0-OFFICIAL',
-      title: 'National Curriculum Framework for Secondary Education (2024 Baseline)',
-      sourceDocumentId: 'doc_baseline_nerdc_2024_gazette',
-      sourceDocumentChecksum: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      versionTag: 'LEGACY-TS-BASELINE-2024',
+      title: 'Legacy TypeScript Baseline Curriculum Snapshot (Pending Official NERDC Verification)',
+      sourceDocumentId: 'legacy_typescript_baseline_snapshot',
+      sourceDocumentChecksum: actualBaselineSha256,
       effectiveAcademicYear: '2024/2025',
       effectiveDate: '2024-09-01T00:00:00.000Z',
       publishedAt: '2024-08-15T10:00:00.000Z',
       previousVersionId: null,
-      integrityChecksum: '9f83c18b76e108157793d98ef2e22f254e08cf7e8e5033c5e8c18ec5bf7e02b8',
+      integrityChecksum: actualBaselineSha256,
       approvedBy: {
-        userId: 'usr-nerdc-director',
-        name: 'Prof. Ismail Junaidu (Executive Secretary NERDC)',
-        role: 'editorial_director',
+        userId: 'system-legacy-bootstrap',
+        name: 'Legacy TypeScript Baseline Bootstrap (Not Externally Verified)',
+        role: 'system_bootstrap',
         timestamp: '2024-08-15T09:30:00.000Z'
       },
       totalSubjects: NERDC_SUBJECTS_DATABASE.length,
@@ -525,7 +545,7 @@ export class ServerNerdcUpdateManager {
       subjectCode: string;
       subjectName: string;
       classGrade: ClassGrade;
-      level: 'jss' | 'sss';
+      level: 'primary' | 'jss' | 'sss';
       field?: import('../src/types').SubjectField;
       themes: Array<{
         title: string;
@@ -947,6 +967,7 @@ export class ServerNerdcUpdateManager {
     classGrade: ClassGrade;
     previousVersionId: string;
     newVersionId: string;
+    registeredTenants?: Array<{ tenantId: string; schoolName: string; studentsEnrolledCount: number }>;
   }): DownstreamImpactReport {
     this.loadState();
     const reportId = `imp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
@@ -977,11 +998,8 @@ export class ServerNerdcUpdateManager {
     // 3. Assessment blueprint advisories (resolved at school-instance level)
     const affectedBlueprints: DownstreamImpactReport['affectedBlueprints'] = [];
 
-    // 4. Affected tenants
-    const affectedTenants = [
-      { tenantId: 'tenant-kings-college', schoolName: "King's College Lagos", studentsEnrolledCount: 1420 },
-      { tenantId: 'tenant-queens-college', schoolName: "Queen's College Lagos", studentsEnrolledCount: 1280 }
-    ];
+    // 4. Affected tenants (only genuine school adoption records passed by caller; zero fabricated school names)
+    const affectedTenants = params.registeredTenants ?? [];
 
     const maxSeverity: ImpactSeverity = affectedTextbooks.some(t => t.impactSeverity === 'MANDATORY_REVIEW')
       ? 'MANDATORY_REVIEW'
@@ -1077,16 +1095,17 @@ export class ServerNerdcUpdateManager {
       this.jobs.set(jobId, job);
       this.saveJobs();
 
-      // Check URL legitimacy - if unreachable or invalid, fail closed
+      // Enforce official NERDC domain allowlist & fail-closed reachability check
       if (src.sourceStatus === 'UNREACHABLE' || src.sourceStatus === 'MANUAL_INTERVENTION_REQUIRED') {
         throw new Error(
           `SOURCE_UNREACHABLE: Official source '${src.name}' is flagged as unreachable. Manual document upload required.`
         );
       }
+      assertOfficialNerdcUrl(src.officialUrl);
 
       job.currentStep = 'CHECKING_SOURCE_UPDATES';
       job.progressPercent = 40;
-      job.checkpoints.push('source_fingerprint_verified');
+      job.checkpoints.push('official_nerdc_domain_verified');
       this.jobs.set(jobId, job);
       this.saveJobs();
 

@@ -1,5 +1,5 @@
 import type { DatabasePool } from '../db/postgres';
-import type { VerifiedTenantPrincipal } from '../db/tenantContext';
+import { createVerifiedTenantPrincipal, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import type { SubjectCurriculum } from '../../src/types';
 import { CentralCurriculumRepository } from './centralCurriculumRepository';
 import {
@@ -10,10 +10,18 @@ import {
   CurriculumRetrievalAdapter,
   CurriculumSourceImportAdapter,
   CurriculumVersionManagementAdapter,
+  SchoolCurriculumAdoptionAdapter,
   type CurriculumAuditLoggerPort
 } from './centralCurriculumAdapters';
 import type { CurriculumMigrationReport } from './nerdcMigrationLoader';
 import type { CurriculumVersionRecord } from './centralCurriculumTypes';
+import {
+  CurriculumAcquisitionOrchestrator,
+  PostgresCurriculumAcquisitionStore
+} from './acquisition/curriculumAcquisitionOrchestrator';
+import { createCurriculumDocumentStoreFromEnv } from './acquisition/curriculumDocumentStore';
+import { NerdcHttpClient } from './acquisition/nerdcHttpClient';
+import type { Pool } from 'pg';
 
 /**
  * Authoritative Central Curriculum Retrieval & Lifecycle Service.
@@ -28,9 +36,13 @@ export class CentralCurriculumService {
   readonly retrieval: CurriculumRetrievalAdapter;
   readonly coverageValidation: CurriculumCoverageValidationAdapter;
   readonly publicationApproval: CurriculumPublicationApprovalAdapter;
+  readonly schoolAdoption: SchoolCurriculumAdoptionAdapter;
   readonly auditLogger: CurriculumAuditLoggerPort;
+  private readonly pool: DatabasePool;
+  private acquisitionOrchestratorInstance: CurriculumAcquisitionOrchestrator | null = null;
 
   constructor(pool: DatabasePool) {
+    this.pool = pool;
     this.repository = new CentralCurriculumRepository(pool);
     this.dbAdapter = new CurriculumDatabaseAccessAdapter(this.repository);
     this.sourceImport = new CurriculumSourceImportAdapter(pool);
@@ -38,7 +50,49 @@ export class CentralCurriculumService {
     this.retrieval = new CurriculumRetrievalAdapter(this.repository);
     this.coverageValidation = new CurriculumCoverageValidationAdapter(this.repository);
     this.publicationApproval = new CurriculumPublicationApprovalAdapter(this.versionManagement);
+    this.schoolAdoption = new SchoolCurriculumAdoptionAdapter(this.repository);
     this.auditLogger = new CurriculumAuditLoggingAdapter(pool);
+  }
+
+  getAcquisitionOrchestrator(actor?: VerifiedTenantPrincipal): CurriculumAcquisitionOrchestrator {
+    if (!this.acquisitionOrchestratorInstance) {
+      const store = new PostgresCurriculumAcquisitionStore(this.pool as unknown as Pool);
+      const documentStore = createCurriculumDocumentStoreFromEnv(process.env, {
+        pool: this.pool as unknown as Pool,
+      });
+      const httpClient = new NerdcHttpClient();
+      const systemPrincipal: VerifiedTenantPrincipal =
+        actor ??
+        createVerifiedTenantPrincipal({
+          valid: true,
+          context: {
+            tenantId: 'control-plane',
+            appId: 'curriculum-server',
+            schoolName: 'Curriculum Server Control Plane',
+            subscriptionTier: 'enterprise',
+            status: 'ACTIVE',
+            databaseName: 'curriculum_server_control_plane',
+            storageNamespace: 'control-plane',
+            issuer: 'curriculum-server-control-plane',
+            audience: 'curriculum-server-api',
+            role: 'super_admin',
+            userId: 'central-curriculum-acquisition',
+            email: 'curriculum-acquisition@curriculumserver.local',
+            sessionId: 'system-acquisition',
+            permissions: [],
+            issuedAt: Date.now(),
+            expiresAt: Date.now() + 3600_000,
+            tokenSignature: 'system-internal',
+          }
+        });
+      this.acquisitionOrchestratorInstance = new CurriculumAcquisitionOrchestrator({
+        store,
+        documentStore,
+        httpClient,
+        getPublishedClassStats: () => this.repository.getPublishedClassStats(systemPrincipal)
+      });
+    }
+    return this.acquisitionOrchestratorInstance;
   }
 
   async importNerdcDataset(
@@ -121,10 +175,22 @@ export class CentralCurriculumService {
     versionId: string
   ): Promise<CurriculumVersionRecord> {
     const version = await this.versionManagement.publishVersion(actor, versionId);
+    // Notify affected school instances WITHOUT overwriting their active adopted version
+    const notification = await this.schoolAdoption
+      .notifySchoolsOfPublishedUpdate(actor, {
+        frameworkId: version.frameworkId,
+        newPublishedVersionId: version.id,
+        previousVersionId: version.supersedesVersionId ?? null
+      })
+      .catch(() => ({ notifiedAdoptionCount: 0, affectedTenantIds: [] }));
     await this.auditLogger.recordEvent(actor, {
       action: 'central_curriculum_version_published',
       targetResource: `curriculum_version:${version.id}`,
-      outcome: 'success'
+      outcome: 'success',
+      metadata: {
+        notifiedSchoolAdoptions: notification.notifiedAdoptionCount,
+        affectedTenantCount: notification.affectedTenantIds.length
+      }
     }).catch(() => {});
     return version;
   }

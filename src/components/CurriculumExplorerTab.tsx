@@ -57,7 +57,10 @@ export const CurriculumExplorerTab: React.FC<CurriculumExplorerTabProps> = ({
     return safeSubjects.filter((subject) => {
       if (selectedLevel !== 'all' && subject.level !== selectedLevel) return false;
       if (selectedField !== 'all' && subject.field !== selectedField) return false;
-      if (selectedGrade !== 'all' && !subject.targetGrades.includes(selectedGrade)) return false;
+      if (selectedGrade !== 'all') {
+        const norm = (g: string) => g.trim().toLowerCase().replace(/^sss\s*([1-3])$/, 'ss $1');
+        if (!subject.targetGrades.some(g => norm(g) === norm(selectedGrade))) return false;
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesName = subject.name.toLowerCase().includes(q);
@@ -106,7 +109,7 @@ export const CurriculumExplorerTab: React.FC<CurriculumExplorerTabProps> = ({
           <History className="w-4 h-4 text-amber-400" />
           <span>Curriculum Changes Audit Log</span>
           <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-            2025/2026 Gazette
+            NERDC Audit
           </span>
         </button>
       </div>
@@ -156,8 +159,9 @@ export const CurriculumExplorerTab: React.FC<CurriculumExplorerTabProps> = ({
               onChange={(e) => setSelectedLevel(e.target.value as EducationLevel)}
               className="w-full bg-slate-800 text-slate-200 py-2 px-3 rounded-xl border border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
-              <option value="all">All Levels (JSS 1 - SSS 3)</option>
-              <option value="jss">Universal Basic (JSS 1 - 3)</option>
+              <option value="all">All Levels (Primary 1–6, JSS 1–3, SSS 1–3)</option>
+              <option value="primary">Primary Education (Primary 1 - 6)</option>
+              <option value="jss">Junior Secondary (JSS 1 - 3)</option>
               <option value="sss">Senior Secondary (SSS 1 - 3)</option>
             </select>
           </div>
@@ -170,13 +174,19 @@ export const CurriculumExplorerTab: React.FC<CurriculumExplorerTabProps> = ({
               onChange={(e) => setSelectedGrade(e.target.value as ClassGrade | 'all')}
               className="w-full bg-slate-800 text-slate-200 py-2 px-3 rounded-xl border border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
-              <option value="all">All Grades</option>
-              <option value="JSS 1">JSS 1 (Basic 7)</option>
-              <option value="JSS 2">JSS 2 (Basic 8)</option>
-              <option value="JSS 3">JSS 3 (Basic 9)</option>
-              <option value="SS 1">SS 1 (Senior 1)</option>
-              <option value="SS 2">SS 2 (Senior 2)</option>
-              <option value="SS 3">SS 3 (Senior 3)</option>
+              <option value="all">All 12 Nigerian Classes (Primary 1–6, JSS 1–3, SSS 1–3)</option>
+              <option value="Primary 1">Primary 1</option>
+              <option value="Primary 2">Primary 2</option>
+              <option value="Primary 3">Primary 3</option>
+              <option value="Primary 4">Primary 4</option>
+              <option value="Primary 5">Primary 5</option>
+              <option value="Primary 6">Primary 6</option>
+              <option value="JSS 1">JSS 1</option>
+              <option value="JSS 2">JSS 2</option>
+              <option value="JSS 3">JSS 3</option>
+              <option value="SSS 1">SSS 1</option>
+              <option value="SSS 2">SSS 2</option>
+              <option value="SSS 3">SSS 3</option>
             </select>
           </div>
 

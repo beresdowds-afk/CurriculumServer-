@@ -12,6 +12,7 @@ import type { DatabasePool } from '../db/postgres';
 import { withTenantTransaction } from '../db/tenantContext';
 import { PLATFORM_ADMIN_ROLE } from '../authorization/permissions';
 import { CentralCurriculumRepository } from '../curriculum/centralCurriculumRepository';
+import { normalizeClassGrade } from '../curriculum/acquisition/curriculumAcquisitionTypes';
 import { InstanceQuestionBankRepository } from '../questionBank/instanceQuestionBankRepository';
 import { enforceAiAuthorizationAndEntitlement, resolveAiEntitlementMode } from './authAndEntitlement';
 import {
@@ -266,30 +267,34 @@ export class CentralAiGatewayService {
     }
 
     const subjectName = typeof payload.subjectName === 'string' ? payload.subjectName.trim() : '';
-    const classGrade = typeof payload.classGrade === 'string' ? payload.classGrade.trim() : '';
+    const rawClassGrade = typeof payload.classGrade === 'string' ? payload.classGrade.trim() : '';
+    const normalizedClassGrade = normalizeClassGrade(rawClassGrade) ?? rawClassGrade;
 
     if (subjectName) {
       try {
         const curriculumRepo = new CentralCurriculumRepository(pool);
         const subjects = await curriculumRepo.listSubjects(caller.verifiedPrincipal, {
           search: subjectName,
+          ...(normalizedClassGrade ? { gradeName: normalizedClassGrade } : {}),
           page: 1,
           limit: 3
         });
         if (subjects.items.length > 0) {
-          const detail = await curriculumRepo.getSubjectDetail(caller.verifiedPrincipal, subjects.items[0].id);
-          if (detail) {
+          const detail = await curriculumRepo.getSubjectDetail(caller.verifiedPrincipal, subjects.items[0].id, {
+            ...(normalizedClassGrade ? { classGrade: normalizedClassGrade } : {})
+          });
+          if (detail && detail.version.status === 'published' && detail.version.editorialApprovalStatus === 'approved') {
             const matchingThemes = detail.themes
               .slice(0, 3)
               .map(th => `${th.title}: ${th.topics.slice(0, 4).map(tp => tp.title).join(', ')}`)
               .join(' | ');
             if (matchingThemes) {
-              context.curriculumTopicsSummary = `${detail.name} (${detail.version.versionTag}): ${matchingThemes}`;
+              context.curriculumTopicsSummary = `${detail.name} [Version ${detail.version.id} / ${detail.version.versionTag}${normalizedClassGrade ? ` | ${normalizedClassGrade}` : ''}]: ${matchingThemes}`;
             }
           }
         }
       } catch {
-        // Approved central curriculum summary enrichment is advisory; prompt validation already runs strictly
+        // Approved central curriculum summary enrichment is advisory; strict curriculum validation runs when requested
       }
     }
 
@@ -302,7 +307,7 @@ export class CentralAiGatewayService {
         const qbRepo = new InstanceQuestionBankRepository(pool);
         const items = await qbRepo.listQuestions(caller.verifiedPrincipal, applicationInstanceId, {
           ...(subjectName ? { subjectReferenceId: subjectName } : {}),
-          ...(classGrade ? { classGradeName: classGrade } : {}),
+          ...(normalizedClassGrade ? { classGradeName: normalizedClassGrade } : {}),
           reviewStatus: 'approved'
         });
         if (items.length > 0) {

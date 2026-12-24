@@ -61,14 +61,17 @@ DECLARE
   c_name TEXT;
 BEGIN
   IF to_regclass('production.central_storage_objects') IS NOT NULL THEN
-    SELECT conname INTO c_name
-    FROM pg_constraint
-    WHERE conrelid = 'production.central_storage_objects'::regclass
-      AND contype = 'c'
-      AND pg_get_constraintdef(oid) LIKE '%consumer_module%';
-    IF c_name IS NOT NULL THEN
-      EXECUTE format('ALTER TABLE production.central_storage_objects DROP CONSTRAINT %I', c_name);
-    END IF;
+    FOR c_name IN
+      SELECT conname
+      FROM pg_constraint
+      WHERE conrelid = 'production.central_storage_objects'::regclass
+        AND contype = 'c'
+        AND pg_get_constraintdef(oid) LIKE '%consumer_module%'
+    LOOP
+      EXECUTE format('ALTER TABLE production.central_storage_objects DROP CONSTRAINT IF EXISTS %I', c_name);
+    END LOOP;
+    ALTER TABLE production.central_storage_objects
+      DROP CONSTRAINT IF EXISTS central_storage_objects_consumer_module_chk;
     ALTER TABLE production.central_storage_objects
       ADD CONSTRAINT central_storage_objects_consumer_module_chk
       CHECK (consumer_module IN (
@@ -734,12 +737,18 @@ BEGIN
     EXECUTE format(
       'CREATE POLICY tenant_isolation_policy ON %s
        USING (
-         production.verified_authorization_context_kind() = ''tenant''
-         AND tenant_id = NULLIF(current_setting(''app.tenant_id'', true), '''')::uuid
+         production.is_verified_control_plane_context()
+         OR (
+           production.verified_authorization_context_kind() = ''tenant''
+           AND tenant_id::text = production.current_tenant_id()
+         )
        )
        WITH CHECK (
-         production.verified_authorization_context_kind() = ''tenant''
-         AND tenant_id = NULLIF(current_setting(''app.tenant_id'', true), '''')::uuid
+         production.is_verified_control_plane_context()
+         OR (
+           production.verified_authorization_context_kind() = ''tenant''
+           AND tenant_id::text = production.current_tenant_id()
+         )
        )',
       tbl
     );
@@ -749,20 +758,20 @@ BEGIN
     );
     EXECUTE format(
       'CREATE TRIGGER prevent_tenant_id_change_trg
-       BEFORE UPDATE ON %s
-       FOR EACH ROW EXECUTE FUNCTION production.prevent_tenant_id_change()',
+       BEFORE UPDATE OF tenant_id ON %s
+       FOR EACH ROW EXECUTE FUNCTION production.prevent_tenant_column_change()',
       tbl
     );
   END LOOP;
 END $$;
 
 -- 27. Seed school-local HR roles, granular permissions, role grants, and template catalog entry
-INSERT INTO production.roles (code, name, description, scope)
+INSERT INTO production.roles (code, description, system_role)
 VALUES
-  ('hr_administrator', 'HR Administrator', 'School-local Human Resource Administrator', 'tenant'),
-  ('hr_officer', 'HR Officer', 'School-local Recruitment & Personnel Officer', 'tenant'),
-  ('interview_panel_member', 'Interview Panel Member', 'School-local Recruitment Interview Assessor', 'tenant'),
-  ('hr_auditor', 'HR Read-Only Auditor', 'School-local Read-Only HR Compliance Auditor', 'tenant')
+  ('hr_administrator', 'School-local Human Resource Administrator', true),
+  ('hr_officer', 'School-local Recruitment & Personnel Officer', true),
+  ('interview_panel_member', 'School-local Recruitment Interview Assessor', true),
+  ('hr_auditor', 'School-local Read-Only HR Compliance Auditor', true)
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO production.permissions (code, description)
@@ -854,17 +863,28 @@ WHERE EXISTS (SELECT 1 FROM production.roles r WHERE r.code = rp.role_code)
 ON CONFLICT (role_code, permission_code) DO NOTHING;
 
 INSERT INTO production.application_templates (
-  application_id, template_id, template_version, status, provisionable, capabilities_json
+  template_id,
+  template_version,
+  display_name,
+  description,
+  category,
+  status,
+  provisionable,
+  capabilities
 )
 VALUES (
-  'app_curriculum_flow',
   'curriculum-flow-hr-management',
   '1.0.0',
-  'published',
+  'Curriculum Flow HR Management',
+  'School-local Human Resource Management Suite (CF-HR)',
+  'school_erp',
+  'active',
   true,
   '["feat_hr_management","school_owned_recruitment_portal","school_owned_employee_lifecycle","scanned_personnel_documents","school_local_hr_communications","immutable_hr_audit"]'::jsonb
 )
-ON CONFLICT (application_id, template_id, template_version) DO UPDATE
-SET status = EXCLUDED.status,
+ON CONFLICT (template_id, template_version) DO UPDATE
+SET display_name = EXCLUDED.display_name,
+    description = EXCLUDED.description,
+    status = EXCLUDED.status,
     provisionable = EXCLUDED.provisionable,
-    capabilities_json = EXCLUDED.capabilities_json;
+    capabilities = EXCLUDED.capabilities;

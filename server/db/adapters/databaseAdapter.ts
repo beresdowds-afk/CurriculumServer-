@@ -83,7 +83,7 @@ export interface DatabaseClient {
     text: string,
     values?: unknown[]
   ): Promise<QueryResult<R>>;
-  release(): void;
+  release(err?: Error | boolean): void;
 }
 
 export type PoolConstructor = new (config: PostgreSqlConfig) => DatabasePool;

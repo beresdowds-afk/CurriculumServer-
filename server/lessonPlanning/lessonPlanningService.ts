@@ -3,6 +3,11 @@ import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenan
 import type { AuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { assertAuthorized } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
+import type { CurriculumRetrievalPort } from '../curriculum/centralCurriculumAdapters';
+import {
+  educationLevelForClass,
+  normalizeClassGrade
+} from '../curriculum/acquisition/curriculumAcquisitionTypes';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -99,7 +104,8 @@ export class LessonPlanningError extends Error {
       | 'NOT_FOUND'
       | 'FORBIDDEN'
       | 'INVALID_STATE'
-      | 'SELF_APPROVAL_BLOCKED',
+      | 'SELF_APPROVAL_BLOCKED'
+      | 'CURRICULUM_UNAVAILABLE_BLOCKED',
     message: string,
     public readonly httpStatus = 400
   ) {
@@ -271,7 +277,8 @@ const SELF_APPROVAL_OVERRIDE_ROLES = new Set(['tenant_admin', 'principal', 'prin
 export class LessonPlanningService {
   constructor(
     private readonly pool: DatabasePool,
-    private readonly notificationHook?: LessonPlanNotificationHook
+    private readonly notificationHook?: LessonPlanNotificationHook,
+    private readonly curriculumPort?: CurriculumRetrievalPort
   ) {}
 
   private assertScope(tenant: VerifiedTenantPrincipal, applicationInstanceId: string): void {
@@ -376,6 +383,7 @@ export class LessonPlanningService {
       generationSource?: 'teacher_authored' | 'ai_gateway' | 'imported';
       aiGatewayRequestId?: string | null;
       allowSelfApproval?: boolean;
+      strictCurriculumValidation?: boolean;
     }
   ): Promise<LessonPlanRecord> {
     assertAuthorized(actor, PERMISSIONS.lessonPlansManage);
@@ -394,6 +402,33 @@ export class LessonPlanningService {
     }
     const attachments = sanitizeAttachments(input.attachments);
     const allowSelfApproval = Boolean(input.allowSelfApproval) && actor.roles.some(r => SELF_APPROVAL_OVERRIDE_ROLES.has(r));
+
+    const normalizedGrade = normalizeClassGrade(input.classGradeName) ?? input.classGradeName.trim();
+    const defaultVersionId =
+      normalizeClassGrade(normalizedGrade) && educationLevelForClass(normalizeClassGrade(normalizedGrade)!) === 'sss'
+        ? 'NERDC-SSEC-2024'
+        : 'NERDC-9YEAR-BASIC-2024';
+
+    let resolvedCurriculumVersionId = (input.curriculumVersionId || '').trim() || defaultVersionId;
+    if (this.curriculumPort && input.strictCurriculumValidation !== false) {
+      try {
+        const verified = await this.curriculumPort.getSubjectForApprovedPublishedCurriculum(
+          actor.tenant,
+          input.subjectId.trim(),
+          {
+            ...(input.curriculumVersionId ? { versionId: input.curriculumVersionId.trim() } : {}),
+            classGrade: normalizedGrade
+          }
+        );
+        resolvedCurriculumVersionId = verified.subject.curriculumVersionId;
+      } catch (err: unknown) {
+        throw new LessonPlanningError(
+          'CURRICULUM_UNAVAILABLE_BLOCKED',
+          `Lesson plan blocked because approved published curriculum is unavailable for subject '${input.subjectId}' and class '${normalizedGrade}': ${err instanceof Error ? err.message : String(err)}`,
+          422
+        );
+      }
+    }
 
     return withTenantTransaction(this.pool, actor.tenant, async client => {
       const inserted = await client.query<Record<string, unknown>>(
@@ -418,10 +453,10 @@ export class LessonPlanningService {
           input.academicSession.trim(),
           input.term.trim(),
           input.classId,
-          input.classGradeName.trim(),
+          normalizedGrade,
           (input.section || '').trim(),
           input.subjectId.trim(),
-          (input.curriculumVersionId || 'NERDC-2024').trim(),
+          resolvedCurriculumVersionId,
           input.topicId && UUID_RE.test(input.topicId) ? input.topicId : null,
           topicTitle,
           JSON.stringify(input.objectiveIds ?? []),

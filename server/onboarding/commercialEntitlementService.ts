@@ -1666,6 +1666,15 @@ export class CommercialEntitlementService {
       };
     }
 
+    if (tx.tenantId !== obligation.tenantId) {
+      throw new CommercialEntitlementError(
+        'CROSS_TENANT_WEBHOOK_MISMATCH',
+        'Webhook transaction tenant does not match the linked commercial obligation tenant.',
+        403
+      );
+    }
+
+    const linkedInvoice = tx.invoiceId ? this.billingEngine.getInvoiceById(tx.invoiceId) : undefined;
     const settlementRec = this.billingEngine.getSettlementByTransactionId(tx.id);
     const entitlement = await this.verifyPaymentAndActivateEntitlement(
       {
@@ -1673,6 +1682,7 @@ export class CommercialEntitlementService {
         customerId: obligation.customerId,
         paymentReference: tx.reference,
         provider: tx.provider as 'paystack' | 'flutterwave' | 'bank_transfer',
+        expectedInvoiceReference: linkedInvoice?.invoiceNumber,
         expectedOnboardingApplicationId: obligation.onboardingApplicationId
       },
       {

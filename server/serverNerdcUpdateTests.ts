@@ -43,10 +43,10 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
     const buffer = Buffer.from(fixturePayload, 'utf8');
 
     const evidence = manager.ingestDocument({
-      sourceId: 'src-nerdc-math-sss',
+      sourceId: 'src-nerdc-ecurriculum-viewer',
       buffer,
       originalFileName: 'nerdc_official_math_2026.json',
-      sourceUrlOrOrigin: 'https://www.nerdc.gov.ng/curriculum/senior_secondary/mathematics.json',
+      sourceUrlOrOrigin: 'https://www.nerdc.org.ng/CurriculumView.aspx',
       sourceVersion: 'NERDC-2026-V1.0',
       actor: 'system.automated_pipeline'
     });
@@ -79,7 +79,7 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
   try {
     const manualBuffer = Buffer.from('Official Curriculum Notice Gazetted by Federal Ministry of Education', 'utf8');
     const manualEvidence = manager.ingestDocument({
-      sourceId: 'src-nerdc-chem-sss',
+      sourceId: 'src-nerdc-structure-portal',
       buffer: manualBuffer,
       originalFileName: 'ministerial_circular_chem_2026.txt',
       sourceUrlOrOrigin: 'manual_upload:director_curriculum@education.gov.ng',
@@ -138,7 +138,7 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
     let rejected = false;
     try {
       manager.ingestDocument({
-        sourceId: 'src-nerdc-math-sss',
+        sourceId: 'src-nerdc-ecurriculum-viewer',
         buffer: Buffer.alloc(0), // zero byte
         originalFileName: 'corrupted_zero_byte.json',
         sourceUrlOrOrigin: 'https://corrupt.source',
@@ -504,7 +504,7 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
   // -------------------------------------------------------------
   try {
     const validJob = manager.createJob({
-      sourceId: 'src-nerdc-math-sss',
+      sourceId: 'src-nerdc-ecurriculum-viewer',
       jobType: 'MANUAL_SYNC',
       actor: 'sync_daemon'
     });

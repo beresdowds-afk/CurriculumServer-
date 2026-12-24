@@ -24,6 +24,15 @@ import type {
   CurriculumVersionRecord,
   PaginatedResult
 } from './centralCurriculumTypes';
+import {
+  normalizeClassGrade,
+  toCompatibleClassGradeAliases,
+  type AuthoritativeCurriculumQuery,
+  type CurriculumConsumerReferenceRecord,
+  type CurriculumConsumerType,
+  type NigerianEducationLevelCode,
+  type SchoolCurriculumAdoptionRecord
+} from './acquisition/curriculumAcquisitionTypes';
 
 export class CentralCurriculumError extends Error {
   constructor(
@@ -546,8 +555,10 @@ export class CentralCurriculumRepository {
       const topicConditions = ['curriculum_version_id = $1', 'subject_id = $2'];
       const topicValues: unknown[] = [version.id, r.id];
       if (options.classGrade?.trim() && options.classGrade !== 'all') {
-        topicValues.push(options.classGrade.trim());
-        topicConditions.push(`class_grade_name = $${topicValues.length}`);
+        const normalized = normalizeClassGrade(options.classGrade.trim());
+        const aliases = normalized ? toCompatibleClassGradeAliases(normalized) : [options.classGrade.trim()];
+        topicValues.push(aliases);
+        topicConditions.push(`class_grade_name = ANY($${topicValues.length}::text[])`);
       }
 
       const topicRows = await client.query(
@@ -1352,6 +1363,622 @@ export class CentralCurriculumRepository {
         ]
       );
       return mapVersionRow(updated.rows[0]);
+    });
+  }
+
+  /**
+   * Returns published & editorially approved subject/topic counts per canonical Nigerian class
+   * (Primary 1–6, JSS 1–3, SSS 1–3) for honest 12-class coverage reporting.
+   */
+  async getPublishedClassStats(
+    principal: VerifiedTenantPrincipal
+  ): Promise<Record<string, { subjectCount: number; topicCount: number }>> {
+    return this.runRead(principal, async client => {
+      const res = await client.query<{
+        class_grade_name: string;
+        subject_count: string;
+        topic_count: string;
+      }>(
+        `SELECT t.class_grade_name,
+                count(DISTINCT t.subject_id)::text AS subject_count,
+                count(t.id)::text AS topic_count
+         FROM production.curriculum_topics t
+         JOIN production.curriculum_versions v ON v.id = t.curriculum_version_id
+         WHERE v.status = 'published' AND v.editorial_approval_status = 'approved'
+         GROUP BY t.class_grade_name`
+      );
+      const stats: Record<string, { subjectCount: number; topicCount: number }> = {};
+      for (const row of res.rows) {
+        const canonical = normalizeClassGrade(row.class_grade_name) ?? row.class_grade_name;
+        const prev = stats[canonical] ?? { subjectCount: 0, topicCount: 0 };
+        stats[canonical] = {
+          subjectCount: prev.subjectCount + Number(row.subject_count || 0),
+          topicCount: prev.topicCount + Number(row.topic_count || 0)
+        };
+      }
+      return stats;
+    });
+  }
+
+  /**
+   * Unified authoritative published curriculum retrieval for ALL platform consumers
+   * (textbooks, assessments, examinations, question banks, schemes of work, lesson/lecture
+   * notes, teaching evidence, and AI curriculum advisors).
+   *
+   * Strictly returns ONLY approved & published curriculum versions (plus historical
+   * superseded versions ONLY when `allowHistoricalVersion: true` with an explicit `versionId`).
+   * Fails closed with `CURRICULUM_UNAVAILABLE_BLOCKED` when no approved published curriculum matches.
+   */
+  async getAuthoritativePublishedCurriculum(
+    principal: VerifiedTenantPrincipal,
+    query: AuthoritativeCurriculumQuery
+  ): Promise<{
+    version: CurriculumVersionRecord;
+    subjects: CurriculumSubjectSummary[];
+    topics: CurriculumTopicRecord[];
+    competencies: CurriculumCompetencyRecord[];
+    sourceDocuments: CurriculumSourceDocumentRecord[];
+  }> {
+    return this.runRead(principal, async client => {
+      const conditions: string[] = [`v.editorial_approval_status = 'approved'`];
+      const values: unknown[] = [];
+
+      if (query.versionId?.trim()) {
+        values.push(query.versionId.trim());
+        conditions.push(`v.id = $${values.length}`);
+        if (query.allowHistoricalVersion) {
+          conditions.push(`v.status IN ('published', 'superseded')`);
+        } else {
+          conditions.push(`v.status = 'published'`);
+        }
+      } else {
+        conditions.push(`v.status = 'published'`);
+      }
+
+      if (query.frameworkId?.trim()) {
+        values.push(query.frameworkId.trim());
+        conditions.push(`v.framework_id = $${values.length}`);
+      }
+
+      if (query.educationLevel && query.educationLevel !== 'all') {
+        values.push(query.educationLevel);
+        conditions.push(`lvl.code = $${values.length}`);
+      }
+
+      if (query.classGrade?.trim() && query.classGrade !== 'all') {
+        const normalized = normalizeClassGrade(query.classGrade.trim());
+        const aliases = normalized ? toCompatibleClassGradeAliases(normalized) : [query.classGrade.trim()];
+        values.push(aliases);
+        conditions.push(`t.class_grade_name = ANY($${values.length}::text[])`);
+      }
+
+      if (query.subjectId?.trim()) {
+        values.push(query.subjectId.trim());
+        conditions.push(`(s.id = $${values.length} OR lower(s.code) = lower($${values.length}))`);
+      }
+
+      if (query.subjectName?.trim()) {
+        values.push(`%${query.subjectName.trim()}%`);
+        conditions.push(`s.name ILIKE $${values.length}`);
+      }
+
+      if (query.academicSession?.trim()) {
+        values.push(query.academicSession.trim());
+        conditions.push(`(v.academic_applicability->'academicSessions') ? $${values.length}`);
+      }
+
+      if (query.topicId?.trim()) {
+        values.push(query.topicId.trim());
+        conditions.push(`(t.id = $${values.length} OR t.source_topic_id = $${values.length})`);
+      }
+
+      if (query.objectiveId?.trim()) {
+        values.push(query.objectiveId.trim());
+        conditions.push(
+          `EXISTS (SELECT 1 FROM production.curriculum_learning_objectives lo WHERE lo.topic_id = t.id AND lo.id = $${values.length})`
+        );
+      }
+
+      if (query.competencyId?.trim()) {
+        values.push(query.competencyId.trim());
+        conditions.push(
+          `EXISTS (SELECT 1 FROM central_curriculum.curriculum_competencies cc WHERE cc.subject_id = s.id AND cc.curriculum_version_id = v.id AND cc.id = $${values.length})`
+        );
+      }
+
+      const topicRes = await client.query(
+        `SELECT t.*,
+                s.name AS subject_name,
+                th.title AS theme_title,
+                v.id AS ver_id, v.framework_id AS ver_framework_id, v.version_tag, v.title AS ver_title,
+                v.academic_applicability, v.release_date, v.effective_from, v.effective_to,
+                v.supersedes_version_id, v.superseded_by_version_id, v.status AS ver_status,
+                v.editorial_approval_status, v.approved_by, v.approved_at, v.is_official_verified,
+                v.source_provenance, v.created_by AS ver_created_by, v.created_at AS ver_created_at,
+                v.updated_at AS ver_updated_at
+         FROM production.curriculum_topics t
+         JOIN production.curriculum_versions v ON v.id = t.curriculum_version_id
+         JOIN production.curriculum_subjects s ON s.id = t.subject_id
+         JOIN production.curriculum_education_levels lvl ON lvl.id = s.education_level_id
+         LEFT JOIN production.curriculum_themes th ON th.id = t.theme_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY v.release_date DESC, t.class_grade_name ASC, t.week ASC, t.title ASC
+         LIMIT 200`,
+        values
+      );
+
+      if (topicRes.rows.length === 0) {
+        throw new CentralCurriculumError(
+          'VALIDATION_ERROR',
+          `CURRICULUM_UNAVAILABLE_BLOCKED: No editorially approved and published central curriculum matches the requested scope (level=${query.educationLevel ?? 'any'}, class=${query.classGrade ?? 'any'}, subject=${query.subjectId ?? query.subjectName ?? 'any'}, version=${query.versionId ?? 'latest'}).`
+        );
+      }
+
+      const first = topicRes.rows[0];
+      const version = mapVersionRow({
+        id: first.ver_id,
+        framework_id: first.ver_framework_id,
+        version_tag: first.version_tag,
+        title: first.ver_title,
+        academic_applicability: first.academic_applicability,
+        release_date: first.release_date,
+        effective_from: first.effective_from,
+        effective_to: first.effective_to,
+        supersedes_version_id: first.supersedes_version_id,
+        superseded_by_version_id: first.superseded_by_version_id,
+        status: first.ver_status,
+        editorial_approval_status: first.editorial_approval_status,
+        approved_by: first.approved_by,
+        approved_at: first.approved_at,
+        is_official_verified: first.is_official_verified,
+        source_provenance: first.source_provenance,
+        created_by: first.ver_created_by,
+        created_at: first.ver_created_at,
+        updated_at: first.ver_updated_at
+      });
+
+      const versionTopics = topicRes.rows.filter(r => r.ver_id === version.id);
+      const topicIds = versionTopics.map(r => r.id);
+      const subjectIds = Array.from(new Set(versionTopics.map(r => r.subject_id)));
+
+      const [subRows, objRows, subjRows, compRows, docRows] = await Promise.all([
+        client.query(
+          `SELECT id, curriculum_version_id, topic_id, sort_order, title, description
+           FROM production.curriculum_subtopics
+           WHERE topic_id = ANY($1::text[])
+           ORDER BY sort_order ASC`,
+          [topicIds]
+        ),
+        client.query(
+          `SELECT id, curriculum_version_id, topic_id, subtopic_id, objective_type, sort_order, description, bloom_level
+           FROM production.curriculum_learning_objectives
+           WHERE topic_id = ANY($1::text[])
+           ORDER BY sort_order ASC`,
+          [topicIds]
+        ),
+        client.query(
+          `SELECT s.*, lvl.code AS level_code, cls.code AS classification_code, cls.name AS classification_name
+           FROM production.curriculum_subjects s
+           JOIN production.curriculum_education_levels lvl ON lvl.id = s.education_level_id
+           JOIN production.curriculum_subject_classifications cls ON cls.id = s.classification_id
+           WHERE s.id = ANY($1::text[])`,
+          [subjectIds]
+        ),
+        client.query(
+          `SELECT * FROM central_curriculum.curriculum_competencies
+           WHERE curriculum_version_id = $1 AND subject_id = ANY($2::text[])
+           ORDER BY competency_code ASC`,
+          [version.id, subjectIds]
+        ),
+        client.query(
+          `SELECT * FROM central_curriculum.curriculum_source_documents
+           WHERE curriculum_version_id = $1
+           ORDER BY created_at DESC`,
+          [version.id]
+        )
+      ]);
+
+      const subByTopic = new Map<string, CurriculumSubtopicRecord[]>();
+      for (const sr of subRows.rows) {
+        const list = subByTopic.get(sr.topic_id) || [];
+        list.push({
+          id: sr.id,
+          curriculumVersionId: sr.curriculum_version_id,
+          topicId: sr.topic_id,
+          sortOrder: sr.sort_order,
+          title: sr.title,
+          description: sr.description
+        });
+        subByTopic.set(sr.topic_id, list);
+      }
+
+      const objByTopic = new Map<string, CurriculumLearningObjectiveRecord[]>();
+      for (const orow of objRows.rows) {
+        const list = objByTopic.get(orow.topic_id) || [];
+        list.push({
+          id: orow.id,
+          curriculumVersionId: orow.curriculum_version_id,
+          topicId: orow.topic_id,
+          subtopicId: orow.subtopic_id || null,
+          objectiveType: orow.objective_type,
+          sortOrder: orow.sort_order,
+          description: orow.description,
+          bloomLevel: orow.bloom_level || null
+        });
+        objByTopic.set(orow.topic_id, list);
+      }
+
+      const topics: CurriculumTopicRecord[] = versionTopics.map(tr => ({
+        id: tr.id,
+        sourceTopicId: tr.source_topic_id,
+        curriculumVersionId: tr.curriculum_version_id,
+        subjectId: tr.subject_id,
+        subjectName: tr.subject_name,
+        themeId: tr.theme_id,
+        themeTitle: tr.theme_title,
+        classGradeId: tr.class_grade_id,
+        classGradeName: tr.class_grade_name,
+        term: tr.term,
+        week: tr.week,
+        title: tr.title,
+        contentDetails: tr.content_details || [],
+        teacherActivities: tr.teacher_activities || [],
+        studentActivities: tr.student_activities || [],
+        teachingMaterials: tr.teaching_materials || [],
+        evaluationGuide: tr.evaluation_guide || [],
+        practicalWorkshopNotes: tr.practical_workshop_notes || null,
+        competencyDomain: tr.competency_domain || null,
+        examRelevance: tr.exam_relevance || {},
+        subtopics: subByTopic.get(tr.id) || [],
+        objectives: objByTopic.get(tr.id) || []
+      }));
+
+      const subjects: CurriculumSubjectSummary[] = subjRows.rows.map(r => ({
+        id: r.id,
+        frameworkId: r.framework_id,
+        educationLevelId: r.education_level_id,
+        educationLevelCode: r.level_code,
+        classificationId: r.classification_id,
+        classificationCode: r.classification_code,
+        classificationName: r.classification_name,
+        code: r.code,
+        name: r.name,
+        description: r.description,
+        isCompulsory: r.is_compulsory,
+        recommendedPeriodsPerWeek: r.recommended_periods_per_week,
+        officialSourceUrl: r.official_source_url,
+        targetGrades: r.target_grades || [],
+        generalObjectives: r.general_objectives || [],
+        recommendedTextbooks: r.recommended_textbooks || [],
+        equipmentRequirements: r.equipment_requirements || [],
+        status: r.status,
+        curriculumVersionId: version.id,
+        curriculumVersionStatus: version.status,
+        isOfficialVerified: version.isOfficialVerified
+      }));
+
+      const competencies: CurriculumCompetencyRecord[] = compRows.rows.map(c => ({
+        id: c.id,
+        curriculumVersionId: c.curriculum_version_id,
+        subjectId: c.subject_id,
+        topicId: c.topic_id || null,
+        competencyCode: c.competency_code,
+        competencyType: c.competency_type,
+        title: c.title,
+        description: c.description,
+        assessmentCriteria: c.assessment_criteria || [],
+        progressionLevel: c.progression_level || null,
+        createdAt: c.created_at instanceof Date ? c.created_at.toISOString() : String(c.created_at)
+      }));
+
+      const sourceDocuments: CurriculumSourceDocumentRecord[] = docRows.rows.map(d => ({
+        id: d.id,
+        authorityId: d.authority_id,
+        frameworkId: d.framework_id,
+        curriculumVersionId: d.curriculum_version_id,
+        documentTitle: d.document_title,
+        documentCode: d.document_code,
+        sourceUrl: d.source_url,
+        publicationYear: d.publication_year || null,
+        effectiveFrom: d.effective_from ? new Date(d.effective_from).toISOString() : null,
+        effectiveTo: d.effective_to ? new Date(d.effective_to).toISOString() : null,
+        checksumSha256: d.checksum_sha256 || null,
+        provenanceMetadata: d.provenance_metadata || {},
+        isOfficialGazette: Boolean(d.is_official_gazette),
+        importedBy: d.imported_by,
+        createdAt: d.created_at instanceof Date ? d.created_at.toISOString() : String(d.created_at)
+      }));
+
+      return { version, subjects, topics, competencies, sourceDocuments };
+    });
+  }
+
+  // =========================================================================
+  // CONTROLLED SCHOOL-INSTANCE CURRICULUM ADOPTION & CONSUMER TRACEABILITY
+  // =========================================================================
+
+  private mapAdoptionRow(row: Record<string, unknown>): SchoolCurriculumAdoptionRecord {
+    return {
+      id: String(row.id),
+      tenantId: String(row.tenant_id),
+      applicationInstanceId: String(row.application_instance_id),
+      schoolId: row.school_id ? String(row.school_id) : null,
+      frameworkId: String(row.framework_id),
+      educationLevelCode: String(row.education_level_code) as NigerianEducationLevelCode,
+      classGradeName: String(row.class_grade_name),
+      subjectId: row.subject_id ? String(row.subject_id) : null,
+      adoptedCurriculumVersionId: String(row.adopted_curriculum_version_id),
+      pendingCurriculumVersionId: row.pending_curriculum_version_id
+        ? String(row.pending_curriculum_version_id)
+        : null,
+      adoptionStatus: String(row.adoption_status) as SchoolCurriculumAdoptionRecord['adoptionStatus'],
+      effectiveDate: new Date(String(row.effective_date)).toISOString(),
+      adoptedBy: String(row.adopted_by),
+      adoptedAt: new Date(String(row.adopted_at)).toISOString(),
+      previousAdoptionId: row.previous_adoption_id ? String(row.previous_adoption_id) : null,
+      impactSummary: (row.impact_summary as Record<string, unknown>) ?? {},
+      materialsRequiringRevision: Array.isArray(row.materials_requiring_revision)
+        ? (row.materials_requiring_revision as SchoolCurriculumAdoptionRecord['materialsRequiringRevision'])
+        : [],
+      notificationSentAt: row.notification_sent_at
+        ? new Date(String(row.notification_sent_at)).toISOString()
+        : null,
+      createdAt: new Date(String(row.created_at)).toISOString(),
+      updatedAt: new Date(String(row.updated_at)).toISOString()
+    };
+  }
+
+  async listSchoolAdoptions(
+    principal: VerifiedTenantPrincipal,
+    filter?: {
+      applicationInstanceId?: string;
+      educationLevelCode?: NigerianEducationLevelCode;
+      classGradeName?: string;
+      adoptionStatus?: SchoolCurriculumAdoptionRecord['adoptionStatus'];
+    }
+  ): Promise<SchoolCurriculumAdoptionRecord[]> {
+    return this.runRead(principal, async client => {
+      const clauses: string[] = [];
+      const values: unknown[] = [];
+      if (principal.role !== 'super_admin') {
+        values.push(principal.tenantId);
+        clauses.push(`tenant_id = $${values.length}`);
+      }
+      if (filter?.applicationInstanceId) {
+        values.push(filter.applicationInstanceId);
+        clauses.push(`application_instance_id = $${values.length}`);
+      }
+      if (filter?.educationLevelCode && filter.educationLevelCode !== 'all') {
+        values.push(filter.educationLevelCode);
+        clauses.push(`education_level_code = $${values.length}`);
+      }
+      if (filter?.classGradeName) {
+        const normalized = normalizeClassGrade(filter.classGradeName) ?? filter.classGradeName;
+        values.push(normalized);
+        clauses.push(`class_grade_name = $${values.length}`);
+      }
+      if (filter?.adoptionStatus) {
+        values.push(filter.adoptionStatus);
+        clauses.push(`adoption_status = $${values.length}`);
+      }
+      const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+      const res = await client.query(
+        `SELECT * FROM production.school_curriculum_adoptions ${whereSql} ORDER BY updated_at DESC`,
+        values
+      );
+      return res.rows.map(r => this.mapAdoptionRow(r));
+    });
+  }
+
+  async recordSchoolAdoptionDecision(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      schoolId?: string | null;
+      frameworkId: string;
+      educationLevelCode: NigerianEducationLevelCode;
+      classGradeName: string;
+      subjectId?: string | null;
+      adoptedCurriculumVersionId: string;
+      effectiveDate?: string;
+    }
+  ): Promise<SchoolCurriculumAdoptionRecord> {
+    if (!principal.tenantId) {
+      throw new CentralCurriculumError('FORBIDDEN', 'A verified school tenant context is required to record curriculum adoption.');
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      // Strictly verify the chosen central version is BOTH approved AND published!
+      const verRes = await client.query<{ status: string; editorial_approval_status: string }>(
+        `SELECT status, editorial_approval_status FROM production.curriculum_versions WHERE id = $1`,
+        [input.adoptedCurriculumVersionId]
+      );
+      const ver = verRes.rows[0];
+      if (!ver || ver.status !== 'published' || ver.editorial_approval_status !== 'approved') {
+        throw new CentralCurriculumError(
+          'VALIDATION_ERROR',
+          `ADOPTION_BLOCKED_UNPUBLISHED_VERSION: School instances may only adopt editorially approved and published central curriculum versions.`
+        );
+      }
+
+      const canonicalGrade = normalizeClassGrade(input.classGradeName) ?? input.classGradeName;
+      const prevRes = await client.query<{ id: string; adopted_curriculum_version_id: string }>(
+        `SELECT id, adopted_curriculum_version_id
+         FROM production.school_curriculum_adoptions
+         WHERE tenant_id = $1
+           AND application_instance_id = $2
+           AND class_grade_name = $3
+           AND COALESCE(subject_id, '') = COALESCE($4, '')
+           AND adoption_status = 'active'
+         LIMIT 1`,
+        [principal.tenantId, input.applicationInstanceId, canonicalGrade, input.subjectId ?? null]
+      );
+      const prev = prevRes.rows[0] ?? null;
+
+      let materialsRequiringRevision: SchoolCurriculumAdoptionRecord['materialsRequiringRevision'] = [];
+      if (prev && prev.adopted_curriculum_version_id !== input.adoptedCurriculumVersionId) {
+        await client.query(
+          `UPDATE production.school_curriculum_adoptions
+           SET adoption_status = 'superseded', updated_at = now()
+           WHERE id = $1`,
+          [prev.id]
+        );
+
+        const refRes = await client.query<{
+          id: string;
+          consumer_type: CurriculumConsumerType;
+          consumer_artifact_id: string;
+        }>(
+          `UPDATE production.curriculum_consumer_references
+           SET revision_required = true,
+               revision_reason = $5,
+               updated_at = now()
+           WHERE tenant_id = $1
+             AND application_instance_id = $2
+             AND curriculum_version_id = $3
+             AND class_grade_name = $4
+           RETURNING id, consumer_type, consumer_artifact_id`,
+          [
+            principal.tenantId,
+            input.applicationInstanceId,
+            prev.adopted_curriculum_version_id,
+            canonicalGrade,
+            `School transitioned from ${prev.adopted_curriculum_version_id} to ${input.adoptedCurriculumVersionId}; review historical material for syllabus alignment.`
+          ]
+        );
+        materialsRequiringRevision = refRes.rows.map(r => ({
+          consumerType: r.consumer_type,
+          consumerArtifactId: r.consumer_artifact_id,
+          reason: `Bound to superseded curriculum version ${prev.adopted_curriculum_version_id}`
+        }));
+      }
+
+      const actorName = principal.email || principal.userId || 'school_admin';
+      const inserted = await client.query(
+        `INSERT INTO production.school_curriculum_adoptions (
+           tenant_id, application_instance_id, school_id, framework_id,
+           education_level_code, class_grade_name, subject_id,
+           adopted_curriculum_version_id, adoption_status, effective_date,
+           adopted_by, previous_adoption_id, impact_summary, materials_requiring_revision
+         ) VALUES (
+           $1,$2,$3,$4,$5,$6,$7,$8,'active',COALESCE($9::timestamptz, now()),$10,$11,$12::jsonb,$13::jsonb
+         ) RETURNING *`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          input.schoolId ?? null,
+          input.frameworkId,
+          input.educationLevelCode,
+          canonicalGrade,
+          input.subjectId ?? null,
+          input.adoptedCurriculumVersionId,
+          input.effectiveDate ?? null,
+          actorName,
+          prev?.id ?? null,
+          JSON.stringify({
+            previousVersionId: prev?.adopted_curriculum_version_id ?? null,
+            affectedMaterialsCount: materialsRequiringRevision.length
+          }),
+          JSON.stringify(materialsRequiringRevision)
+        ]
+      );
+      return this.mapAdoptionRow(inserted.rows[0]);
+    });
+  }
+
+  /**
+   * Notifies affected school instances when a new central curriculum version is published
+   * WITHOUT silently overwriting their currently adopted `adopted_curriculum_version_id`.
+   */
+  async notifySchoolsOfPublishedCurriculumUpdate(
+    actor: VerifiedTenantPrincipal,
+    params: {
+      frameworkId: string;
+      newPublishedVersionId: string;
+      previousVersionId?: string | null;
+    }
+  ): Promise<{ notifiedAdoptionCount: number; affectedTenantIds: string[] }> {
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      const res = await client.query<{ id: string; tenant_id: string }>(
+        `UPDATE production.school_curriculum_adoptions
+         SET pending_curriculum_version_id = $2,
+             notification_sent_at = now(),
+             updated_at = now()
+         WHERE framework_id = $1
+           AND adoption_status = 'active'
+           AND adopted_curriculum_version_id <> $2
+           AND ($3::text IS NULL OR adopted_curriculum_version_id = $3)
+         RETURNING id, tenant_id`,
+        [params.frameworkId, params.newPublishedVersionId, params.previousVersionId ?? null]
+      );
+      return {
+        notifiedAdoptionCount: res.rows.length,
+        affectedTenantIds: Array.from(new Set(res.rows.map(r => r.tenant_id)))
+      };
+    });
+  }
+
+  async recordConsumerReference(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      consumerType: CurriculumConsumerType;
+      consumerArtifactId: string;
+      curriculumVersionId: string;
+      educationLevelCode: NigerianEducationLevelCode;
+      classGradeName: string;
+      subjectId: string;
+      topicIds: string[];
+      objectiveIds: string[];
+    }
+  ): Promise<CurriculumConsumerReferenceRecord> {
+    return withTenantTransaction(this.pool, principal, async client => {
+      const canonicalGrade = normalizeClassGrade(input.classGradeName) ?? input.classGradeName;
+      const actorName = principal.email || principal.userId || 'school_consumer';
+      const res = await client.query(
+        `INSERT INTO production.curriculum_consumer_references (
+           tenant_id, application_instance_id, consumer_type, consumer_artifact_id,
+           curriculum_version_id, education_level_code, class_grade_name, subject_id,
+           topic_ids, objective_ids, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11)
+         ON CONFLICT (tenant_id, application_instance_id, consumer_type, consumer_artifact_id)
+         DO UPDATE SET
+           topic_ids = EXCLUDED.topic_ids,
+           objective_ids = EXCLUDED.objective_ids,
+           updated_at = now()
+         RETURNING *`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          input.consumerType,
+          input.consumerArtifactId,
+          input.curriculumVersionId,
+          input.educationLevelCode,
+          canonicalGrade,
+          input.subjectId,
+          JSON.stringify(input.topicIds),
+          JSON.stringify(input.objectiveIds),
+          actorName
+        ]
+      );
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        tenantId: String(r.tenant_id),
+        applicationInstanceId: String(r.application_instance_id),
+        consumerType: String(r.consumer_type) as CurriculumConsumerType,
+        consumerArtifactId: String(r.consumer_artifact_id),
+        curriculumVersionId: String(r.curriculum_version_id),
+        educationLevelCode: String(r.education_level_code) as NigerianEducationLevelCode,
+        classGradeName: String(r.class_grade_name),
+        subjectId: String(r.subject_id),
+        topicIds: Array.isArray(r.topic_ids) ? r.topic_ids.map(String) : [],
+        objectiveIds: Array.isArray(r.objective_ids) ? r.objective_ids.map(String) : [],
+        revisionRequired: Boolean(r.revision_required),
+        revisionReason: r.revision_reason ? String(r.revision_reason) : null,
+        createdBy: String(r.created_by),
+        createdAt: new Date(String(r.created_at)).toISOString(),
+        updatedAt: new Date(String(r.updated_at)).toISOString()
+      };
     });
   }
 }

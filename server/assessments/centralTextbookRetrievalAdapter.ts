@@ -1,5 +1,9 @@
 import type { DatabasePool } from '../db/postgres';
 import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
+import {
+  normalizeClassGrade,
+  toCompatibleClassGradeAliases
+} from '../curriculum/acquisition/curriculumAcquisitionTypes';
 type TenantPrincipal = VerifiedTenantPrincipal;
 import {
   SchoolAssessmentError,
@@ -68,6 +72,11 @@ export class CentralTextbookRetrievalAdapter implements TextbookGroundingProvide
       );
     }
 
+    const normalizedClassGrade = normalizeClassGrade(classGrade);
+    const classGradeAliases = (
+      normalizedClassGrade ? toCompatibleClassGradeAliases(normalizedClassGrade) : [classGrade]
+    ).map(a => a.toLowerCase());
+
     return withTenantTransaction(this.pool, principal, async client => {
       // 1. Locate approved & published central textbook matching subject + class (+ optional curriculum version).
       const tbRes = await client.query<{
@@ -97,11 +106,11 @@ export class CentralTextbookRetrievalAdapter implements TextbookGroundingProvide
          WHERE publication_status = 'published'
            AND editorial_approval_status = 'approved'
            AND (lower(subject_id) = lower($1) OR lower(subject_name) = lower($1))
-           AND lower(class_grade_name) = lower($2)
+           AND lower(class_grade_name) = ANY($2::text[])
            AND ($3::text = '' OR curriculum_version_id = $3)
          ORDER BY is_verified_authoritative DESC, published_at DESC NULLS LAST, updated_at DESC
          LIMIT 1`,
-        [subjectRef, classGrade, curriculumVersion]
+        [subjectRef, classGradeAliases, curriculumVersion]
       );
 
       const textbook = tbRes.rows[0];

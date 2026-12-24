@@ -11,7 +11,7 @@ export interface CurriculumSourceRegistryEntry {
   officialUrl: string;
   subjectId: string;
   subjectName: string;
-  classLevel: 'jss' | 'sss' | 'all';
+  classLevel: 'primary' | 'jss' | 'sss' | 'all';
   category: CurriculumCategory;
   publishedVersionTag: string;
   retrievalMethod: SourceRetrievalMethod;
@@ -74,7 +74,7 @@ export interface ExtractedCurriculumSubject {
   subjectCode: string;
   subjectName: string;
   classGrade: ClassGrade;
-  level: 'jss' | 'sss';
+  level: 'primary' | 'jss' | 'sss';
   field: SubjectField;
   themes: Array<{
     title: string;

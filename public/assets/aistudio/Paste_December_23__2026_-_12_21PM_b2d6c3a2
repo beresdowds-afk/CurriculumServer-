@@ -1,0 +1,1052 @@
+FOUNDATIONAL CURRICULUM ACQUISITION, RETRIEVAL, DOWNLOAD, STORAGE, VERSIONING AND PLATFORM-WIDE DISTRIBUTION
+
+Curriculum Server — Comprehensive Production Implementation and Remediation
+
+Project: Curriculum Server
+Repository: "beresdowds-afk/CurriculumServer-"
+Primary source authority: Nigerian Educational Research and Development Council (NERDC)
+Implementation classification: Foundational platform infrastructure
+Priority: Critical
+Scope: Complete implementation, integration, validation and production-readiness remediation.
+
+---
+
+1. MANDATE
+
+Implement a genuine, automated, production-grade curriculum acquisition and management infrastructure for Curriculum Server.
+
+This infrastructure must continuously discover, retrieve, download, preserve, process, validate, version, publish and distribute publicly available official Nigerian school curricula, with NERDC as the primary curriculum authority.
+
+The system must maintain a reliable, centrally managed curriculum repository that powers the entire Curriculum Server educational ecosystem.
+
+This is not merely an annual synchronization worker, curriculum-change notification feature or document-upload facility.
+
+It is the foundational curriculum data infrastructure upon which the following platform capabilities depend:
+
+1. Central textbook generation.
+2. School-instance textbook generation and curriculum alignment.
+3. Schemes of work.
+4. Lesson-note generation.
+5. Lecture-note generation.
+6. Teaching plans and instructional materials.
+7. Student assessments and examinations.
+8. Test, quiz and examination question generation.
+9. Question banks and assessment blueprints.
+10. Learning objectives and competency mapping.
+11. Subject-specific educational AI generation.
+12. Teacher-facing educational tools.
+13. School academic planning.
+14. Curriculum coverage and completion tracking.
+15. Academic reporting and other curriculum-dependent educational operations.
+
+The implementation must establish one authoritative, centrally managed curriculum data foundation that all authorized educational services can consume.
+
+Do not treat this as an isolated NERDC feature.
+
+---
+
+2. FIRST PRINCIPLE: ACTUALLY RETRIEVE THE CURRICULUM
+
+The system must genuinely visit and retrieve publicly accessible curriculum material from official NERDC websites and portals.
+
+Do not merely configure source URLs, generate synchronization reports, read existing TypeScript datasets or simulate successful downloads.
+
+The system must:
+
+- Discover official curriculum pages.
+- Navigate publicly accessible curriculum structures.
+- Identify available education levels, classes and subjects.
+- Discover published curriculum documents and structured curriculum content.
+- Retrieve publicly accessible HTML pages and documents.
+- Download available PDF and other supported document formats.
+- Extract the actual curriculum content.
+- Preserve the original downloaded files.
+- Record where every document originated.
+- Compare newly acquired material against previously stored curriculum versions.
+- Detect genuine changes.
+- Create proposed curriculum versions.
+- Make approved curriculum versions available to authorized platform services and school instances.
+
+Publicly accessible material must be retrievable without requiring special NERDC authorization.
+
+Do not impose an unnecessary official-permission prerequisite on ordinary access to public pages and documents.
+
+Respect login requirements and other access restrictions where they genuinely exist. Do not bypass authentication, access controls, CAPTCHAs or restricted systems.
+
+Internal editorial approval is required before new curriculum material becomes an approved production curriculum version. This is an internal Curriculum Server governance requirement, not a prerequisite for downloading public NERDC material.
+
+---
+
+3. MANDATORY EDUCATION LEVEL AND CLASS COVERAGE
+
+The acquisition, download, storage, extraction, versioning, retrieval and distribution architecture must cover the complete Nigerian school curriculum structure, including all six primary classes.
+
+3.1 Primary education
+
+Implement complete coverage for:
+
+- Primary 1
+- Primary 2
+- Primary 3
+- Primary 4
+- Primary 5
+- Primary 6
+
+Primary education must be treated as a first-class curriculum domain, not an optional extension or a partial import.
+
+The system must retrieve and preserve all publicly available official curriculum material for each primary class, including relevant:
+
+- Subjects.
+- Learning areas.
+- Themes.
+- Topics.
+- Subtopics.
+- Learning objectives.
+- Specific learning objectives.
+- Competencies.
+- Skills.
+- Expected learning outcomes.
+- Performance indicators.
+- Content descriptions.
+- Teaching and learning guidance.
+- Assessment guidance.
+- Recommended instructional activities.
+- Other officially published curriculum elements.
+
+Do not assume that every primary subject or curriculum component is identical across all six classes.
+
+Discover the actual subject and curriculum structure published by NERDC. Preserve the differences between class levels.
+
+3.2 Junior Secondary education
+
+Implement complete coverage for:
+
+- JSS 1
+- JSS 2
+- JSS 3
+
+Retrieve the published subject structure, learning objectives, topics, themes, content and other available curriculum elements.
+
+3.3 Senior Secondary education
+
+Implement complete coverage for:
+
+- SSS 1
+- SSS 2
+- SSS 3
+
+Retrieve the published subject structure, curriculum content, learning objectives, topics, themes, subject-specific requirements and other available curriculum elements.
+
+3.4 Curriculum classification
+
+Create a consistent internal classification model that can distinguish:
+
+- Education level.
+- Class or grade.
+- Subject.
+- Subject group.
+- Subject specialization, where applicable.
+- Curriculum framework.
+- Curriculum authority.
+- Academic session or effective period, where officially established.
+- Curriculum version.
+- Document type.
+- Curriculum component.
+- Topic and subtopic.
+- Learning objective and competency.
+
+Support subject structures that change between education levels and curriculum editions.
+
+Do not hard-code a permanently fixed list of subjects as the authoritative source of truth.
+
+The platform must discover and update subject availability from the retrieved official curriculum structures.
+
+---
+
+4. OFFICIAL SOURCE DISCOVERY AND ACQUISITION ENGINE
+
+Implement a genuine NERDC acquisition engine.
+
+4.1 Source discovery
+
+Begin with verified official NERDC web properties, including:
+
+- https://www.nerdc.org.ng/
+- https://www.nerdc.org.ng/CurriculumView.aspx
+- https://www.nerdc.org.ng/CurriculumSTructure.aspx
+- https://nerdc.gov.ng/
+
+Investigate the current structure of these pages before implementation.
+
+Discover the actual navigation paths, links, class selectors, subject selectors, document links, curriculum pages and publicly accessible document endpoints.
+
+Do not assume that JSON endpoints exist merely because the application currently references them.
+
+Do not fabricate source URLs.
+
+Maintain a configurable source registry with:
+
+- Source identifier.
+- Authority.
+- Official website domain.
+- Source page URL.
+- Discovered document URL.
+- Education level.
+- Class.
+- Subject.
+- Document type.
+- Publication information.
+- Retrieval method.
+- Last discovery time.
+- Last successful retrieval time.
+- Source availability.
+- Retrieval status.
+- Verification status.
+- Relevant source notes.
+
+Support multiple official NERDC pages and source locations. Do not assume that every curriculum document will be available through one page.
+
+4.2 Acquisition methods
+
+Implement appropriate retrieval adapters for:
+
+- Public HTML pages.
+- Structured HTML tables and curriculum viewers.
+- Publicly accessible PDF files.
+- Publicly accessible downloadable documents.
+- Other officially published machine-readable curriculum formats.
+
+Use robust HTTP retrieval with:
+
+- Timeouts.
+- Retry policies.
+- Backoff.
+- Rate limiting.
+- Respectful crawling.
+- Content-type validation.
+- HTTP status validation.
+- Redirect handling.
+- Document-size limits.
+- Duplicate detection.
+- Retrieval checkpoints.
+
+Where a page uses dynamic content, investigate its public navigation and implement an appropriate browser or page-rendering acquisition adapter if necessary.
+
+Do not introduce unnecessary browser automation if a stable public HTML or document endpoint is sufficient.
+
+4.3 Annual and continuous acquisition
+
+Implement two complementary mechanisms:
+
+A. Annual curriculum acquisition
+
+A complete scheduled annual review that revisits the official curriculum source catalogue, checks all covered classes and subjects, discovers new documents, downloads new versions and detects changes.
+
+B. Continuous change monitoring
+
+Periodic monitoring of source pages and known document locations to identify new publications or changes between annual reviews.
+
+The annual process must not depend on a person manually initiating it.
+
+Provide a secure administrative mechanism for authorized manual execution, diagnostics and reprocessing.
+
+A successful job must mean that the relevant acquisition, validation and persistence operations actually succeeded. It must never mean merely that a function ran without throwing an exception.
+
+---
+
+5. DOWNLOAD AND ORIGINAL DOCUMENT PRESERVATION
+
+Implement a proper document download and storage pipeline.
+
+Every downloaded original document must be preserved as an immutable source artifact.
+
+Preserve:
+
+- Original document bytes.
+- Original filename.
+- Original URL.
+- Final resolved URL after redirects.
+- Source page URL.
+- Retrieval timestamp.
+- Publication date, when available.
+- HTTP status.
+- Content type.
+- Content length.
+- SHA-256 checksum.
+- Document format.
+- Source authority.
+- Education level.
+- Class.
+- Subject.
+- Document identifier.
+- Acquisition job identifier.
+- Processing status.
+
+Maintain a clear distinction between:
+
+1. Original downloaded document.
+2. Extracted raw text.
+3. Normalized curriculum structure.
+4. Validated curriculum data.
+5. Proposed curriculum version.
+6. Approved and published curriculum version.
+
+Never overwrite an original downloaded document when a new version is retrieved.
+
+Retain historical copies and their associated metadata.
+
+5.1 Storage architecture
+
+Use durable object storage for original documents and large extracted artifacts, with PostgreSQL storing authoritative metadata, references, relationships, checksums and processing states.
+
+Investigate and reuse the repository's existing storage architecture and configured providers before introducing new infrastructure.
+
+The implementation must not silently create a new cloud storage bucket, cloud service, service account, IAM binding or other production resource.
+
+If production storage infrastructure is missing, implement the appropriate adapter and configuration requirements, document the exact infrastructure prerequisite and fail closed where production persistence is unavailable.
+
+Do not use GitHub repository files or local JSON files as the production curriculum document store.
+
+Do not treat temporary application files as durable evidence.
+
+---
+
+6. DOCUMENT EXTRACTION AND CURRICULUM NORMALIZATION
+
+Implement genuine document extraction.
+
+Support the actual document formats discovered during source inspection, including HTML and PDF, and other formats where necessary.
+
+Extraction must identify and preserve the structure of curriculum materials.
+
+At minimum, the normalized curriculum model should support:
+
+- Curriculum authority.
+- Curriculum framework.
+- Education level.
+- Class.
+- Subject.
+- Subject group.
+- Theme.
+- Topic.
+- Subtopic.
+- Learning objective.
+- Specific learning objective.
+- Competency.
+- Skill.
+- Learning outcome.
+- Content description.
+- Assessment guidance.
+- Teaching guidance.
+- Reference to the original source document.
+- Source page, section, heading or location.
+- Extraction method.
+- Extraction confidence.
+- Validation status.
+
+Preserve the hierarchy and relationships between curriculum elements.
+
+Do not flatten structured curricula into disconnected text.
+
+Where the source is a PDF or document containing tables, columns, headings or complex layouts, extraction must preserve the correct associations between subjects, classes, topics and objectives.
+
+Where extraction confidence is insufficient, mark the affected material for review. Do not silently invent missing information.
+
+AI-assisted extraction may be used, but it must not be allowed to manufacture curriculum content or convert uncertain interpretations into verified official requirements.
+
+Retain the original text and sufficient source references to allow reviewers to verify every extracted curriculum element.
+
+---
+
+7. CURRICULUM VALIDATION, AUTHENTICITY AND PROVENANCE
+
+Implement robust validation before curriculum material can become an approved version.
+
+Validation must establish:
+
+- The source belongs to a recognized official source domain.
+- The source URL and retrieved document are recorded.
+- The original document exists in durable storage.
+- The SHA-256 checksum is genuine.
+- The document is readable and structurally valid.
+- The extracted content corresponds to the original document.
+- The education level and class are correctly identified.
+- The subject and curriculum hierarchy are consistent.
+- Duplicate documents are identified.
+- Missing or incomplete sections are detected.
+- Extraction anomalies are recorded.
+- Conflicting source versions are flagged.
+
+Distinguish these statuses:
+
+- Discovered.
+- Retrieved.
+- Downloaded.
+- Stored.
+- Extracted.
+- Validated.
+- Awaiting editorial review.
+- Approved.
+- Published.
+- Superseded.
+- Rejected.
+- Failed.
+- Requires reprocessing.
+
+A source being hosted on an official domain does not automatically mean that every extracted field has been validated.
+
+Likewise, a document being successfully downloaded does not automatically make it an approved curriculum version.
+
+Never assign "OFFICIAL_VERIFIED", "APPROVED" or "PUBLISHED" merely because a job completed.
+
+Existing synthetic evidence, hard-coded Gazette references, demonstration documents and seeded success records must not be treated as authentic production source evidence.
+
+Identify them and prevent them from being represented as genuine NERDC acquisitions.
+
+Preserve useful fixtures for testing, but clearly isolate them from production data and production verification status.
+
+---
+
+8. GENUINE CURRICULUM CHANGE DETECTION
+
+Implement comparison between newly retrieved curriculum content and the latest approved curriculum baseline.
+
+Detect:
+
+- New education levels or classes.
+- New subjects.
+- Removed subjects.
+- Renamed subjects.
+- New themes.
+- Removed themes.
+- New topics.
+- Removed topics.
+- Modified topics.
+- New learning objectives.
+- Removed learning objectives.
+- Modified learning objectives.
+- Changed competencies.
+- Changed assessment requirements.
+- Changed subject structures.
+- Other meaningful curriculum changes.
+
+Every detected change must include:
+
+- Previous version reference.
+- Proposed version reference.
+- Previous content.
+- New content.
+- Change classification.
+- Source document reference.
+- Source location.
+- Evidence checksum.
+- Detection timestamp.
+- Validation status.
+- Editorial review status.
+
+Use deterministic comparison methods where possible.
+
+Semantic comparison may assist reviewers, but it must not replace the underlying source evidence.
+
+Do not create curriculum changes from hard-coded examples, random values, synthetic Gazette references or manually fabricated update descriptions.
+
+If no changes are detected, the system must report that no changes were detected in the successfully retrieved and compared materials. It must also disclose any sources or classes that could not be checked.
+
+A partial acquisition must never be reported as a complete successful annual update.
+
+---
+
+9. CENTRAL POSTGRESQL CURRICULUM REPOSITORY
+
+Use the existing central curriculum architecture as the authoritative foundation.
+
+Inspect and reuse:
+
+- "server/curriculum/centralCurriculumService.ts"
+- "server/curriculum/centralCurriculumRepository.ts"
+- "server/curriculum/centralCurriculumAdapters.ts"
+- "server/curriculum/nerdcMigrationLoader.ts"
+
+Do not create a competing production curriculum database or a second source of truth.
+
+Extend the existing PostgreSQL model where necessary to support the complete acquisition and distribution lifecycle.
+
+The central repository must support:
+
+- Curriculum authorities.
+- Source registry.
+- Source documents.
+- Document versions.
+- Immutable evidence references.
+- Curriculum frameworks.
+- Education levels.
+- Classes.
+- Subjects and subject groups.
+- Themes.
+- Topics and subtopics.
+- Learning objectives.
+- Competencies and learning outcomes.
+- Curriculum versions.
+- Curriculum change records.
+- Editorial reviews.
+- Approvals.
+- Publication.
+- Supersession.
+- Adoption information.
+- Audit history.
+- Acquisition jobs and execution history.
+- Downstream consumer references.
+
+Use forward-only database migrations.
+
+Do not rewrite or modify previously deployed historical migrations.
+
+Do not bypass existing tenant isolation, row-level security, control-plane authorization or platform governance.
+
+Use the established central PostgreSQL access patterns and transaction boundaries.
+
+Ensure that ingestion operations and publication operations have appropriate authorization and audit controls.
+
+---
+
+10. PLATFORM-WIDE CURRICULUM AVAILABILITY
+
+This is a mandatory part of the implementation, not a future optional enhancement.
+
+The central curriculum repository must become the authoritative curriculum source for all authorized educational services.
+
+Implement and integrate a stable curriculum retrieval interface that exposes approved and published curriculum data to platform consumers.
+
+The retrieval interface must support filtering by:
+
+- Education level.
+- Class.
+- Subject.
+- Curriculum framework.
+- Curriculum version.
+- Academic session or effective period, where supported.
+- Topic.
+- Learning objective.
+- Competency.
+
+It must provide sufficient context for consumers to understand the exact curriculum version and source provenance being used.
+
+Only approved and published curriculum versions may be returned as authoritative production curriculum content.
+
+Draft, unapproved, rejected or superseded material must not silently enter production generation workflows.
+
+10.1 Textbook generation
+
+Integrate the central curriculum retrieval interface with textbook generation.
+
+The textbook generation engine must be able to retrieve the correct curriculum for:
+
+- Primary 1–6.
+- JSS 1–3.
+- SSS 1–3.
+
+Textbook generation must use the appropriate class, subject, curriculum version, themes, topics and learning objectives.
+
+Generated textbooks must retain references to the exact curriculum version and relevant curriculum components used.
+
+Prevent the generator from inventing official curriculum requirements when the requested curriculum data is missing.
+
+Provide an explicit controlled fallback or blocked state where an approved curriculum is unavailable.
+
+10.2 School-instance assessments and examinations
+
+Integrate the central curriculum repository with school-instance assessment generation.
+
+The system must support:
+
+- Class-specific tests.
+- Subject-specific tests.
+- Topic-based assessments.
+- Learning-objective-based questions.
+- Competency-based assessments.
+- Continuous assessment.
+- Examination question generation.
+- Examination blueprints.
+- Marking schemes.
+- Model answers.
+- Difficulty-level distribution.
+- Curriculum coverage analysis.
+
+Question generation must be grounded in the selected class and subject's approved curriculum.
+
+Generated questions must carry curriculum references sufficient to trace each question to its learning objectives, topics and curriculum version.
+
+The system must not generate questions that claim to assess official curriculum objectives that do not exist in the selected approved version.
+
+10.3 Other educational operations
+
+Inspect and integrate all other curriculum-dependent educational services, including:
+
+- Schemes of work.
+- Lesson-note generation.
+- Lecture-note generation.
+- Teaching and learning materials.
+- Student learning resources.
+- Academic planning.
+- Subject coverage monitoring.
+- Teacher tools.
+- Educational AI assistants.
+- Curriculum-aligned reports.
+- Other relevant educational generation services.
+
+Do not assume that updating textbook generation alone completes the integration.
+
+Identify the actual consumers in the repository and ensure that they use the same authoritative curriculum retrieval interface.
+
+---
+
+11. SCHOOL-INSTANCE CURRICULUM ADOPTION
+
+The central curriculum repository and individual school instances must remain appropriately separated.
+
+A newly published central curriculum version must not silently overwrite a school's adopted curriculum.
+
+Implement controlled curriculum adoption and transition management.
+
+The system must be able to:
+
+- Identify schools affected by a new curriculum version.
+- Determine which classes and subjects are affected.
+- Notify authorized school administrators.
+- Show changes between the school's adopted version and the new version.
+- Support school-instance adoption decisions.
+- Record the adopted version.
+- Maintain historical adoption records.
+- Preserve generated educational materials against their originating curriculum versions.
+- Identify school materials requiring revision.
+
+Support different adoption states and effective dates where official curriculum transition arrangements require them.
+
+A school must not lose access to the curriculum version against which its existing textbooks, assessments and academic plans were produced.
+
+---
+
+12. PRIMARY SCHOOL INTEGRATION REQUIREMENTS
+
+Primary 1–6 must be fully integrated throughout the entire system.
+
+It is insufficient to download Primary 1–6 documents while leaving the textbook and assessment engines restricted to JSS and SSS.
+
+Inspect the entire application for assumptions that curriculum classes begin at JSS 1.
+
+Identify and remediate relevant:
+
+- Class enumeration definitions.
+- Subject selectors.
+- Curriculum APIs.
+- Curriculum retrieval adapters.
+- Textbook generation inputs.
+- Assessment generation inputs.
+- Question-bank schemas.
+- Academic planning modules.
+- User interfaces.
+- Validation rules.
+- Prompt templates.
+- AI generation context builders.
+- School-instance configuration.
+- Curriculum coverage reports.
+
+Primary 1, Primary 2, Primary 3, Primary 4, Primary 5 and Primary 6 must be independently selectable and supported.
+
+Ensure that each primary class retrieves its correct subject and curriculum structure.
+
+Do not simply alias primary classes to JSS or reuse secondary-school curriculum content.
+
+---
+
+13. ANNUAL UPDATE SCHEDULING, JOB MANAGEMENT AND RECOVERY
+
+Replace any fragile in-process-only annual synchronization mechanism with durable job orchestration.
+
+The system must support:
+
+- Annual full acquisition.
+- Periodic source monitoring.
+- Per-source retrieval jobs.
+- Per-class acquisition jobs.
+- Per-subject acquisition jobs.
+- Document processing jobs.
+- Reprocessing jobs.
+- Curriculum comparison jobs.
+- Editorial review queues.
+- Publication jobs.
+- Downstream impact-analysis jobs.
+
+Implement:
+
+- Durable job persistence.
+- Idempotency.
+- Distributed locking.
+- Checkpointing.
+- Retry policies.
+- Exponential backoff.
+- Dead-letter handling.
+- Partial failure reporting.
+- Recovery after process restart.
+- Concurrent job protection.
+- Operational logs.
+- Administrative status monitoring.
+
+An interrupted acquisition must resume safely without duplicating records or corrupting existing curriculum versions.
+
+A failure in one subject must not invalidate successfully acquired material for unrelated subjects.
+
+However, incomplete acquisition must not be represented as a complete annual curriculum refresh.
+
+---
+
+14. ADMINISTRATIVE MONITORING AND CONTROL
+
+Provide appropriate platform-administrator interfaces and APIs for:
+
+- Viewing registered official sources.
+- Viewing discovery results.
+- Viewing downloaded documents.
+- Viewing document integrity and extraction status.
+- Viewing class and subject coverage.
+- Viewing missing curriculum materials.
+- Monitoring annual acquisition.
+- Monitoring continuous source checks.
+- Reviewing detected changes.
+- Comparing curriculum versions.
+- Managing editorial reviews.
+- Approving or rejecting proposed curriculum versions.
+- Publishing approved versions.
+- Viewing school adoption impact.
+- Monitoring downstream curriculum consumers.
+- Reviewing failures and retrying eligible jobs.
+
+Provide meaningful coverage indicators.
+
+For example, administrators should be able to see:
+
+- Primary 1: acquisition complete or incomplete.
+- Primary 2: acquisition complete or incomplete.
+- Primary 3: acquisition complete or incomplete.
+- Primary 4: acquisition complete or incomplete.
+- Primary 5: acquisition complete or incomplete.
+- Primary 6: acquisition complete or incomplete.
+- JSS 1–3: acquisition status.
+- SSS 1–3: acquisition status.
+
+Coverage must be based on discovered and validated source material, not a fabricated fixed denominator.
+
+Do not show a green success status when documents are missing, retrieval failed or extraction remains incomplete.
+
+---
+
+15. SECURITY, GOVERNANCE AND DATA INTEGRITY
+
+Preserve Curriculum Server's existing security architecture.
+
+Requirements:
+
+- Platform administrator authorization for privileged ingestion and publication operations.
+- Least-privilege access for runtime services.
+- Tenant isolation.
+- Audit logging.
+- Immutable original document preservation.
+- Safe document processing.
+- File-type validation.
+- Malware scanning where supported by the existing infrastructure.
+- Storage access controls.
+- Secure credential management.
+- No secrets in source code or logs.
+- No unauthenticated administrative retrieval or publication endpoints.
+- No tenant-level ability to modify authoritative central curriculum records.
+- No silent changes to school-adopted curriculum versions.
+
+Do not introduce broad IAM permissions or new cloud identities unnecessarily.
+
+Do not provision new production cloud infrastructure without explicit authorization.
+
+---
+
+16. EXISTING IMPLEMENTATION REMEDIATION
+
+Inspect and remediate the following known implementation areas.
+
+A. "src/services/nerdcAnnualUpdateWorker.ts"
+
+The current worker has predefined curriculum changes and a synchronization path that reads existing data instead of demonstrating actual portal retrieval.
+
+Required remediation:
+
+- Remove fabricated change generation from production execution.
+- Implement actual source discovery and retrieval.
+- Implement real document acquisition.
+- Use genuine SHA-256 over original document bytes.
+- Implement actual extraction and comparison.
+- Prevent false success reports.
+- Prevent automatic publication.
+- Prevent automatic school-tenant curriculum overwrites.
+- Integrate with durable acquisition jobs and the central curriculum repository.
+
+B. "server/serverNerdcUpdateManager.ts"
+
+The existing manager contains useful ingestion, evidence, comparison and editorial-governance components but relies on local JSON persistence.
+
+Required remediation:
+
+- Preserve reusable functionality.
+- Migrate authoritative production persistence to the central PostgreSQL architecture.
+- Use durable object storage for original document artifacts.
+- Eliminate competing production state.
+- Ensure production persistence guards remain effective until the required adapters are genuinely configured.
+- Integrate with the real NERDC acquisition engine.
+
+C. "server/curriculum/centralCurriculumService.ts"
+
+Make this the authoritative curriculum service.
+
+Extend it where necessary to support:
+
+- Acquisition integration.
+- Source evidence references.
+- Complete primary curriculum coverage.
+- Curriculum version lifecycle.
+- Downstream retrieval.
+- School adoption and version traceability.
+
+D. "server/curriculum/centralCurriculumRepository.ts"
+
+Implement the required persistence and retrieval capabilities without bypassing existing authorization and database controls.
+
+E. "server/curriculum/centralCurriculumAdapters.ts"
+
+Implement the acquisition, document-storage, extraction and curriculum-consumer adapters required by the new architecture.
+
+F. "server/curriculum/nerdcMigrationLoader.ts"
+
+Preserve its role as a migration/bootstrap mechanism.
+
+Do not misrepresent the existing TypeScript dataset as a newly retrieved official NERDC document.
+
+Maintain the distinction between legacy baseline curriculum data and verified source-backed curriculum versions.
+
+G. Existing downstream consumers
+
+Inspect the actual textbook, assessment, question-bank, lesson-note, scheme-of-work and other educational service implementations.
+
+Integrate them with the authoritative central curriculum retrieval interface.
+
+Do not create superficial adapters that are never used by production execution paths.
+
+---
+
+17. TESTING AND ACCEPTANCE CRITERIA
+
+Implementation is not complete because files have been created or tests have been written.
+
+The implementation must demonstrate genuine end-to-end behaviour.
+
+17.1 Source retrieval tests
+
+Demonstrate that the acquisition engine can:
+
+- Visit an actual public NERDC curriculum page.
+- Discover its actual curriculum links and structure.
+- Retrieve actual publicly accessible curriculum material.
+- Download a real published document where one is publicly available.
+- Preserve the original content.
+- Calculate the correct SHA-256 checksum.
+- Record the actual source URL and retrieval timestamp.
+
+Use controlled HTTP fixtures for repeatable automated tests, but also provide a separate real-source integration test result.
+
+Clearly distinguish fixture tests from live-source tests.
+
+17.2 Education coverage tests
+
+Test all twelve class levels:
+
+- Primary 1–6.
+- JSS 1–3.
+- SSS 1–3.
+
+Verify that each class can be independently discovered, stored, queried and selected by downstream consumers.
+
+Where an official source has not yet published or exposed a particular curriculum document, record the coverage gap honestly.
+
+Do not fabricate curriculum material to make a coverage test pass.
+
+17.3 Change-detection tests
+
+Demonstrate:
+
+- No-change detection.
+- New topic detection.
+- Removed topic detection.
+- Modified objective detection.
+- Subject structure changes.
+- New curriculum version detection.
+- Duplicate document handling.
+- Partial retrieval failure.
+- Invalid document handling.
+- Conflicting source versions.
+- Reprocessing and recovery.
+
+17.4 Storage and persistence tests
+
+Demonstrate:
+
+- Original document preservation.
+- Correct checksum verification.
+- Durable metadata persistence.
+- Duplicate prevention.
+- Transaction rollback on failed operations.
+- Recovery after interrupted jobs.
+- No dependence on local JSON files for production state.
+
+17.5 Downstream integration tests
+
+Demonstrate that the same approved central curriculum can be consumed by:
+
+1. Central textbook generation.
+2. School-instance textbook generation.
+3. Primary-school assessment generation.
+4. JSS assessment generation.
+5. SSS assessment generation.
+6. Question-bank operations.
+7. Schemes of work.
+8. Lesson-note generation.
+9. Other identified curriculum-dependent educational services.
+
+Test both successful retrieval and safe blocking when an approved curriculum is unavailable.
+
+Verify that generated educational artifacts retain curriculum-version references.
+
+17.6 Governance tests
+
+Demonstrate:
+
+- Unapproved versions cannot be used as authoritative production curriculum.
+- Only authorized administrators can approve and publish.
+- Tenant users cannot modify central curriculum records.
+- New publications do not silently overwrite school adoption records.
+- Historical curriculum versions remain retrievable.
+- All publication and adoption actions are auditable.
+
+---
+
+18. IMPLEMENTATION METHOD AND CHANGE CONTROL
+
+Work directly against the existing repository architecture.
+
+Before making changes:
+
+1. Verify the current repository branch and HEAD commit.
+2. Inspect the complete relevant implementation.
+3. Identify all curriculum acquisition, storage, versioning and consumer paths.
+4. Identify existing database schemas and migrations.
+5. Identify existing durable storage providers and configuration.
+6. Identify existing job orchestration mechanisms.
+7. Identify all class and subject enumerations.
+8. Identify every downstream curriculum consumer.
+9. Produce an implementation plan with dependencies and exact proposed file changes.
+
+Then implement in controlled, coherent stages.
+
+Do not rewrite unrelated platform functionality.
+
+Do not introduce an alternative curriculum architecture.
+
+Do not create duplicate repositories, duplicate authoritative services or parallel sources of truth.
+
+Do not modify existing historical database migrations.
+
+Use new forward-only migrations where required.
+
+Preserve existing untracked files and unrelated work.
+
+Do not modify ".github/workflows" or unrelated deployment infrastructure.
+
+Do not perform live production database mutations, deploy services, provision cloud resources, change IAM, alter production secrets or publish curriculum data without explicit authorization.
+
+Use the existing repository validation and Cloud Build governance processes where applicable.
+
+---
+
+19. REQUIRED IMPLEMENTATION DELIVERABLES
+
+Provide the following:
+
+1. Repository inspection and architecture report.
+2. Complete curriculum acquisition architecture.
+3. Actual public NERDC source discovery implementation.
+4. Actual annual retrieval and download implementation.
+5. Continuous monitoring implementation.
+6. Original-document storage implementation.
+7. Extraction and normalization implementation.
+8. Evidence and provenance implementation.
+9. Genuine curriculum comparison engine.
+10. Central PostgreSQL integration.
+11. Primary 1–6 curriculum support.
+12. JSS 1–3 and SSS 1–3 coverage.
+13. Central curriculum retrieval API.
+14. Textbook generation integration.
+15. Assessment and question-generation integration.
+16. Integration with other identified educational services.
+17. School-instance curriculum adoption management.
+18. Durable scheduling and recovery.
+19. Administrative monitoring and governance.
+20. Automated tests and actual-source integration evidence.
+21. Database migration files.
+22. Configuration and infrastructure prerequisite documentation.
+23. Production-readiness report.
+24. Outstanding blockers and risks.
+25. Exact deployment and activation instructions, without executing unauthorized production changes.
+
+For every completed capability, identify the actual implementation files and the test evidence proving it works.
+
+---
+
+20. DEFINITION OF DONE
+
+The work is complete only when all of the following are true:
+
+- Curriculum Server can actually discover publicly available official NERDC curriculum material.
+- It can retrieve and download real source documents.
+- It preserves original documents and their provenance.
+- It supports Primary 1, Primary 2, Primary 3, Primary 4, Primary 5 and Primary 6.
+- It supports JSS 1–3 and SSS 1–3.
+- It extracts structured curriculum information.
+- It detects genuine changes against approved previous versions.
+- It maintains complete curriculum history and evidence.
+- It stores authoritative curriculum records in central PostgreSQL.
+- It supports annual acquisition and continuous monitoring.
+- It recovers safely from failed or interrupted jobs.
+- It publishes only internally approved curriculum versions.
+- It makes published curriculum available through a common authoritative retrieval interface.
+- Textbook generation consumes the correct curriculum.
+- School-instance assessment and question generation consume the correct curriculum.
+- Other curriculum-dependent educational services use the same authoritative source.
+- School adoption and historical version traceability are preserved.
+- No synthetic evidence or hard-coded changes are represented as official updates.
+- Production success reports are based on actual completed work.
+- Automated and integration tests provide verifiable evidence.
+
+A successful implementation must prove the entire chain:
+
+NERDC public source → discovery → retrieval → download → immutable storage → extraction → validation → comparison → proposed curriculum version → internal approval → central publication → authorized platform retrieval → textbook generation and school educational operations.
+
+Do not declare the project production-ready if any critical link in this chain remains simulated, incomplete or dependent on undocumented manual intervention.
+
+---
+
+FINAL INSTRUCTION
+
+Treat this project as the foundational curriculum infrastructure of Curriculum Server.
+
+Do not optimize for merely making the existing annual worker display a successful status.
+
+Optimize for the integrity, completeness, availability, traceability and long-term maintainability of the entire Nigerian school curriculum repository.
+
+The objective is to ensure that every authorized Curriculum Server educational service, whether centrally operated or used by an individual school instance, can reliably obtain the correct, approved, versioned curriculum for the correct education level, class and subject.
+
+Begin with repository inspection and an evidence-based implementation plan. Then implement the work in controlled stages, validate each stage, and report actual completion and outstanding blockers without fabricating results or claiming unverified production readiness.

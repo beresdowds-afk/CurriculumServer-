@@ -43,14 +43,8 @@ DROP POLICY IF EXISTS central_customer_identities_control_plane_policy
   ON production.central_customer_identities;
 CREATE POLICY central_customer_identities_control_plane_policy
   ON production.central_customer_identities
-  USING (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  )
-  WITH CHECK (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  );
+  USING (production.is_verified_control_plane_context())
+  WITH CHECK (production.is_verified_control_plane_context());
 
 -- -----------------------------------------------------------------------------
 -- 2. Durable Save/Resume Customer Onboarding Applications
@@ -117,14 +111,8 @@ DROP POLICY IF EXISTS customer_onboarding_applications_policy
   ON production.customer_onboarding_applications;
 CREATE POLICY customer_onboarding_applications_policy
   ON production.customer_onboarding_applications
-  USING (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  )
-  WITH CHECK (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  );
+  USING (production.is_verified_control_plane_context())
+  WITH CHECK (production.is_verified_control_plane_context());
 
 -- -----------------------------------------------------------------------------
 -- 3. Durable Versioned IIAPE Architecture Profiles
@@ -192,26 +180,14 @@ ALTER TABLE production.iiape_profile_versions FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS iiape_architecture_profiles_policy ON production.iiape_architecture_profiles;
 CREATE POLICY iiape_architecture_profiles_policy
   ON production.iiape_architecture_profiles
-  USING (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  )
-  WITH CHECK (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  );
+  USING (production.is_verified_control_plane_context())
+  WITH CHECK (production.is_verified_control_plane_context());
 
 DROP POLICY IF EXISTS iiape_profile_versions_policy ON production.iiape_profile_versions;
 CREATE POLICY iiape_profile_versions_policy
   ON production.iiape_profile_versions
-  USING (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  )
-  WITH CHECK (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  );
+  USING (production.is_verified_control_plane_context())
+  WITH CHECK (production.is_verified_control_plane_context());
 
 -- -----------------------------------------------------------------------------
 -- 4. Immutable Customer Commercial Agreements & Verified Payment Entitlements
@@ -265,14 +241,8 @@ DROP POLICY IF EXISTS customer_commercial_entitlements_policy
   ON production.customer_commercial_entitlements;
 CREATE POLICY customer_commercial_entitlements_policy
   ON production.customer_commercial_entitlements
-  USING (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  )
-  WITH CHECK (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  );
+  USING (production.is_verified_control_plane_context())
+  WITH CHECK (production.is_verified_control_plane_context());
 
 -- -----------------------------------------------------------------------------
 -- 5. Provisioning Run Bindings & Auditable CS-TAME -> CS-IIME Recommendations
@@ -326,14 +296,8 @@ DROP POLICY IF EXISTS cstame_capacity_recommendations_policy
   ON production.cstame_capacity_recommendations;
 CREATE POLICY cstame_capacity_recommendations_policy
   ON production.cstame_capacity_recommendations
-  USING (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  )
-  WITH CHECK (
-    current_setting('app.authorization_context', true) IS NOT NULL
-    AND current_setting('app.authorization_context', true) <> ''
-  );
+  USING (production.is_verified_control_plane_context())
+  WITH CHECK (production.is_verified_control_plane_context());
 
 -- -----------------------------------------------------------------------------
 -- 6. Student Transcript Workflow (Route B — Principal-Approved, Zero Transfer)
@@ -343,7 +307,7 @@ CREATE TABLE IF NOT EXISTS production.student_transcript_requests (
   tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE RESTRICT,
   school_id UUID NOT NULL REFERENCES production.schools(id) ON DELETE RESTRICT,
   application_instance_id UUID,
-  student_id UUID NOT NULL REFERENCES production.students(id) ON DELETE RESTRICT,
+  student_id UUID NOT NULL,
   applicant_user_id UUID NOT NULL REFERENCES production.users(id) ON DELETE RESTRICT,
   applicant_type TEXT NOT NULL CHECK (applicant_type IN ('student', 'parent_guardian')),
   guardian_id UUID,
@@ -374,7 +338,9 @@ CREATE TABLE IF NOT EXISTS production.student_transcript_requests (
   last_downloaded_at TIMESTAMPTZ,
   last_downloaded_by_user_id UUID REFERENCES production.users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  FOREIGN KEY (tenant_id, school_id, student_id)
+    REFERENCES production.students (tenant_id, school_id, id) ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS student_transcript_requests_tenant_student_idx
@@ -387,8 +353,20 @@ DROP POLICY IF EXISTS student_transcript_requests_tenant_isolation
   ON production.student_transcript_requests;
 CREATE POLICY student_transcript_requests_tenant_isolation
   ON production.student_transcript_requests
-  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID)
-  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID);
+  USING (
+    production.is_verified_control_plane_context()
+    OR (
+      production.verified_authorization_context_kind() = 'tenant'
+      AND tenant_id::text = production.current_tenant_id()
+    )
+  )
+  WITH CHECK (
+    production.is_verified_control_plane_context()
+    OR (
+      production.verified_authorization_context_kind() = 'tenant'
+      AND tenant_id::text = production.current_tenant_id()
+    )
+  );
 
 -- -----------------------------------------------------------------------------
 -- 7. Teacher Resignation & Retirement Applications (Mandatory Principal Approval)
@@ -398,7 +376,7 @@ CREATE TABLE IF NOT EXISTS production.hr_separation_applications (
   tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE RESTRICT,
   school_id UUID NOT NULL REFERENCES production.schools(id) ON DELETE RESTRICT,
   application_instance_id UUID NOT NULL,
-  staff_id UUID NOT NULL REFERENCES production.staff(id) ON DELETE RESTRICT,
+  staff_id UUID NOT NULL,
   submitted_by_user_id UUID NOT NULL REFERENCES production.users(id) ON DELETE RESTRICT,
   separation_route TEXT NOT NULL CHECK (separation_route IN ('resignation', 'retirement')),
   proposed_effective_date DATE NOT NULL,
@@ -426,7 +404,9 @@ CREATE TABLE IF NOT EXISTS production.hr_separation_applications (
   access_revocation_scheduled_for DATE,
   access_revoked_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  FOREIGN KEY (tenant_id, school_id, staff_id)
+    REFERENCES production.staff (tenant_id, school_id, id) ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS hr_separation_applications_tenant_staff_idx
@@ -439,5 +419,17 @@ DROP POLICY IF EXISTS hr_separation_applications_tenant_isolation
   ON production.hr_separation_applications;
 CREATE POLICY hr_separation_applications_tenant_isolation
   ON production.hr_separation_applications
-  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID)
-  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID);
+  USING (
+    production.is_verified_control_plane_context()
+    OR (
+      production.verified_authorization_context_kind() = 'tenant'
+      AND tenant_id::text = production.current_tenant_id()
+    )
+  )
+  WITH CHECK (
+    production.is_verified_control_plane_context()
+    OR (
+      production.verified_authorization_context_kind() = 'tenant'
+      AND tenant_id::text = production.current_tenant_id()
+    )
+  );

@@ -90,6 +90,10 @@ class InMemoryMigrationPool implements DatabasePool {
           return result<R>();
         }
         if (
+          sql.startsWith('CREATE SCHEMA') ||
+          sql.startsWith('CREATE TABLE IF NOT EXISTS control_plane.schema_migrations') ||
+          sql.startsWith('SELECT to_regclass') ||
+          sql.startsWith('SELECT version, checksum, status') ||
           sql.startsWith('INSERT INTO control_plane.schema_migrations') ||
           sql.startsWith('UPDATE control_plane.schema_migrations')
         ) {

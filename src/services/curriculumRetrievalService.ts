@@ -66,7 +66,14 @@ class CurriculumRetrievalService {
       };
     }
 
-    if (!subject.targetGrades.includes(query.classGrade)) {
+    const normalizeGrade = (g: string) =>
+      g.trim().toLowerCase().replace(/^sss\s*([1-3])$/, 'ss $1');
+    const normalizedRequestedGrade = normalizeGrade(query.classGrade);
+    const gradeMatched = subject.targetGrades.some(
+      g => normalizeGrade(g) === normalizedRequestedGrade
+    );
+
+    if (!gradeMatched) {
       errors.push(`Subject '${subject.name}' is not approved for class level ${query.classGrade}.`);
     }
 
@@ -81,6 +88,9 @@ class CurriculumRetrievalService {
       errors.push(`Curriculum record for '${subject.name}' contains zero topics for version ${query.curriculumVersionId || 'default'}.`);
     }
 
+    const defaultVersionId =
+      subject.level === 'sss' ? 'NERDC-SSEC-2024' : 'NERDC-9YEAR-BASIC-2024';
+
     return {
       isValid: errors.length === 0,
       subject,
@@ -91,7 +101,7 @@ class CurriculumRetrievalService {
       curriculumSummary: {
         subjectId: subject.id,
         classGrade: query.classGrade,
-        curriculumVersionId: query.curriculumVersionId || 'NERDC-9YEAR-BASIC-2024',
+        curriculumVersionId: query.curriculumVersionId || defaultVersionId,
         totalRequiredTopics: totalTopics,
         totalLearningObjectives: totalObjectives,
         missingRequirements: errors,

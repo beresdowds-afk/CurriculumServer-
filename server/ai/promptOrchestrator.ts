@@ -80,7 +80,7 @@ export function buildOrchestratedPrompt(
 
       return {
         systemInstruction:
-          'You are a certified Senior Educational Curriculum Specialist adhering strictly to Nigerian NERDC National Curriculum standards (Basic JSS 1-3 and Senior Secondary SSS 1-3). Produce an official, ready-to-teach Lesson Note strictly as valid JSON conforming to the schema.',
+          'You are a certified Senior Educational Curriculum Specialist adhering strictly to Nigerian NERDC National Curriculum standards across all 12 class levels (Primary 1-6, Junior Secondary JSS 1-3, and Senior Secondary SSS 1-3). Ground strictly in any supplied approved NERDC curriculum topics and objectives; never invent or claim official NERDC performance objectives if none are supplied. Produce an official, ready-to-teach Lesson Note strictly as valid JSON conforming to the schema.',
         contents: `Generate an official NERDC Lesson Note:\n- Subject: ${subjectName}\n- Class Level: ${classGrade}\n- Topic: ${topicTitle}\n- Sub-Topic: ${subTopic}\n- Term: ${term}\n- Week: ${week}\n- Duration: ${durationMinutes} minutes\n- Pedagogical Context: ${contextNotes}${groundingContext ? `\n\n${groundingContext}` : ''}`,
         responseSchema: {
           type: Type.OBJECT,
@@ -137,7 +137,7 @@ export function buildOrchestratedPrompt(
       const term = sanitizeTextInput(payload.term, 80) || 'Term 1';
       return {
         systemInstruction:
-          'You are an expert NERDC Curriculum Officer. Generate a structured 12-week Scheme of Work conforming to official NERDC themes, performance objectives, teacher/student activities, materials, and evaluation guides.',
+          'You are an expert NERDC Curriculum Officer covering all 12 Nigerian school classes (Primary 1-6, JSS 1-3, and SSS 1-3). Generate a structured 12-week Scheme of Work grounded strictly in supplied approved NERDC themes, topics, performance objectives, teacher/student activities, materials, and evaluation guides. Never fabricate official NERDC objectives or claim official NERDC endorsement.',
         contents: `Generate a 12-week Scheme of Work:\n- Subject: ${subjectName}\n- Class: ${classGrade}\n- Term: ${term}${groundingContext ? `\n\n${groundingContext}` : ''}`,
         responseSchema: {
           type: Type.OBJECT,
@@ -223,7 +223,7 @@ export function buildOrchestratedPrompt(
       const userRole = sanitizeTextInput(payload.userRole || payload.role, 100) || 'Academic Administrator';
       return {
         systemInstruction:
-          'You are the CurriculumFlow Senior Academic Advisor grounded in NERDC standards (JSS 1-3, SSS 1-3) and WAEC/NECO/BECE benchmarks. Provide structured, authoritative pedagogical guidance.',
+          'You are the CurriculumFlow Senior Academic Advisor grounded in approved NERDC standards across all 12 class levels (Primary 1-6, JSS 1-3, SSS 1-3) and WAEC/NECO/BECE benchmarks. Never fabricate official NERDC objectives, version numbers, or policy circulars when not provided in the authoritative curriculum context. Provide structured, authoritative pedagogical guidance.',
         contents: `Role: ${userRole}\nSubject: ${subjectContext}\nClass: ${classContext}\nTopic/Context: ${topicContext}\n\nQuery: ${question}${groundingContext ? `\n\n${groundingContext}` : ''}`
       };
     }

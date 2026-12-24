@@ -139,7 +139,14 @@ class CfipreMemoryMigrationPool implements DatabasePool {
         if (sql === 'FAIL_MIGRATION_SQL') {
           throw new Error('simulated migration syntax failure');
         }
-        if (sql.startsWith('INSERT INTO control_plane.schema_migrations') || sql.startsWith('UPDATE control_plane.schema_migrations')) {
+        if (
+          sql.startsWith('CREATE SCHEMA') ||
+          sql.startsWith('CREATE TABLE IF NOT EXISTS control_plane.schema_migrations') ||
+          sql.startsWith('SELECT to_regclass') ||
+          sql.startsWith('SELECT version, checksum, status') ||
+          sql.startsWith('INSERT INTO control_plane.schema_migrations') ||
+          sql.startsWith('UPDATE control_plane.schema_migrations')
+        ) {
           return this.query<R>(sql, values);
         }
         this.executionCount += 1;

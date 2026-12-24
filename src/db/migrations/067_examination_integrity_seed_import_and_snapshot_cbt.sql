@@ -236,7 +236,21 @@ BEGIN
     EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', v_table);
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %s', v_table);
     EXECUTE format(
-      'CREATE POLICY tenant_isolation ON %s USING (tenant_id = production.current_tenant_id()) WITH CHECK (tenant_id = production.current_tenant_id())',
+      'CREATE POLICY tenant_isolation ON %s
+       USING (
+         production.is_verified_control_plane_context()
+         OR (
+           production.verified_authorization_context_kind() = ''tenant''
+           AND tenant_id::text = production.current_tenant_id()
+         )
+       )
+       WITH CHECK (
+         production.is_verified_control_plane_context()
+         OR (
+           production.verified_authorization_context_kind() = ''tenant''
+           AND tenant_id::text = production.current_tenant_id()
+         )
+       )',
       v_table
     );
   END LOOP;

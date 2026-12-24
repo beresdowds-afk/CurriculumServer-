@@ -230,10 +230,10 @@ test('Group B2: All 4 F15 Campus Logistics child capabilities have identical mig
   }
 });
 
-test('Group B3: Disk Migration Coverage Report verifies all 90 SQL files (001–090), zero missing, zero PG17 incompatibilities', () => {
+test('Group B3: Disk Migration Coverage Report verifies all 92 SQL files (001–092), zero missing, zero PG17 incompatibilities', () => {
   const report = generateF0ToF15MigrationCoverageReport();
-  assert.equal(report.totalDiskMigrations, 90);
-  assert.equal(report.totalRegistryMigrations, 90);
+  assert.equal(report.totalDiskMigrations, 92);
+  assert.equal(report.totalRegistryMigrations, 92);
   assert.equal(report.missingRegistryFiles.length, 0);
   assert.equal(report.unregisteredDiskFiles.length, 0);
   assert.equal(report.allValid, true);
@@ -241,7 +241,8 @@ test('Group B3: Disk Migration Coverage Report verifies all 90 SQL files (001–
   assert.equal(report.childCapabilities.length, 4);
   assert.ok(report.diskVerifications.every(v => v.postgresql17Warnings.length === 0));
   assert.ok(CANONICAL_BASELINE_MIGRATION_VERSIONS.includes(1));
-  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 90);
+  assert.ok(CANONICAL_BASELINE_MIGRATION_VERSIONS.includes(92));
+  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 92);
 });
 
 test('Group B4: Migration closure strictly separates baseline vs feature-specific and excludes SCME 075/078/080 from standalone school DB', () => {

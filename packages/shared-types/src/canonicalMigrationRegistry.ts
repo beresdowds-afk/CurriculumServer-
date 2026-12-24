@@ -49,7 +49,7 @@ export interface CanonicalMigrationEntry {
   readonly postgresql17Compatible: boolean;
 }
 
-export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.20-m090';
+export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.24-m092';
 
 export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = [
   {
@@ -1405,6 +1405,36 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     childCapabilities: [],
     centralServices: ['central_textbooks'],
     dependsOnVersions: [15, 16, 55],
+    postgresql17Compatible: true
+  },
+  {
+    version: 91,
+    filename: '091_foundational_nerdc_curriculum_acquisition.sql',
+    purpose: 'Foundational NERDC curriculum acquisition registry, immutable original documents, extracted artifacts, durable jobs, change records, editorial reviews, controlled school adoption, and consumer traceability',
+    scope: 'central_shared_service',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'central_curriculum',
+    features: ['curriculum_intelligence'],
+    childCapabilities: [],
+    centralServices: ['central_curriculum'],
+    dependsOnVersions: [15, 16],
+    postgresql17Compatible: true
+  },
+  {
+    version: 92,
+    filename: '092_rls_and_tenant_immutability_hardening.sql',
+    purpose: 'Forward-only RLS coverage for 10 unprotected tables, verified policy hardening for frozen migrations 051, 057, and 080, and rebinding misbound prevent_tenant_id_change triggers to prevent_tenant_column_change()',
+    scope: 'platform_foundation_baseline',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: true,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'security_governance',
+    features: [],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [5, 10, 34, 51, 57, 79, 80, 81],
     postgresql17Compatible: true
   }
 ];

@@ -1928,12 +1928,33 @@ test('Group E: CFIPRE-AIL 8-stage separation — OPEX approval alone blocked, co
     commercialSnapshotHash: String(accepted.proposal.commercialSnapshotHash)
   });
   assert.equal(submitted.commercialStages.paymentSettlement, 'verified');
-  assert.equal(submitted.commercialStages.provisioningAuthorization, 'authorized');
+  assert.equal(submitted.commercialStages.internalPlatformAdminApproval, 'pending_internal_approval');
+  assert.equal(
+    submitted.commercialStages.provisioningAuthorization,
+    'awaiting_internal_approval',
+    'provisioningAuthorization MUST stay awaiting_internal_approval until Platform Admin approves dedicated infrastructure'
+  );
   assert.equal(
     submitted.lifecycleState,
     'AWAITING_INTERNAL_HUMAN_APPROVAL',
     'Dedicated infrastructure MUST still enforce internal approval even after verified payment'
   );
+
+  // Record explicit Platform Administrator internal governance approval and verify stage transition
+  const adminCaller = {
+    ...actor,
+    userId: PLATFORM_ADMIN_ID,
+    email: 'admin@curriculumserver.com.ng',
+    role: 'super_admin',
+    isPlatformAdmin: true
+  };
+  const internallyApproved = cfipreService.recordInternalHumanApproval(session.sessionId, adminCaller, {
+    decision: 'approved',
+    piamApprovalId: 'piam-approval-e2e-001',
+    note: 'Standalone dedicated infrastructure approved by Platform Admin'
+  });
+  assert.equal(internallyApproved.commercialStages.internalPlatformAdminApproval, 'approved');
+  assert.equal(internallyApproved.commercialStages.provisioningAuthorization, 'authorized');
 });
 
 // ============================================================================
@@ -2236,3 +2257,496 @@ test('Group F: Complete 17-step deterministic E2E journey via real Express route
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+// ============================================================================
+// ADDITIONAL GROUP B & C — PAYMENT ISOLATION, CROSS-TENANT REUSE & EXPIRY
+// ============================================================================
+test('Group B/C Addendum: Rejects wrong invoice reference, wrong customer, wrong application, cross-tenant payment reuse, expired checkout, and expired entitlement', async () => {
+  const h = await createHarness();
+  const seededA = await h.seedVerifiedApplicationAndApprovedIiape('alpha@schoola.edu.ng', false);
+  const seededB = await h.seedVerifiedApplicationAndApprovedIiape('beta@schoolb.edu.ng', false);
+
+  const propA = await h.entitlementService.createCommercialProposal({
+    onboardingApplicationId: seededA.app.id,
+    customerId: seededA.customer.id,
+    iiapeProfileId: seededA.profile.id,
+    iiapeProfileVersion: seededA.profile.currentVersion,
+    planId: h.activePlanId,
+    billingPeriod: 'annual',
+    currency: 'NGN',
+    termsSummary: 'Alpha Academy Annual Terms'
+  });
+  const accA = await h.entitlementService.acceptCommercialAgreement(propA.id, seededA.customer.id, seededA.customer.email);
+  const initA = await h.entitlementService.initializeEntitlementPayment({
+    entitlementId: accA.id,
+    customerId: seededA.customer.id,
+    customerEmail: seededA.customer.email,
+    callbackUrl: 'https://curriculumserver.com.ng/onboarding/payment-return',
+    provider: 'paystack',
+    idempotencyKey: 'iso-pay-a-1'
+  });
+
+  // 1. Wrong invoice reference rejected explicitly
+  await assert.rejects(
+    () =>
+      h.entitlementService.verifyPaymentAndActivateEntitlement({
+        entitlementId: accA.id,
+        customerId: seededA.customer.id,
+        paymentReference: initA.transaction.reference,
+        provider: 'paystack',
+        expectedInvoiceReference: 'INV-WRONG-999999'
+      }),
+    (err: unknown) => err instanceof CommercialEntitlementError && err.code === 'INVOICE_REFERENCE_MISMATCH' && err.httpStatus === 422
+  );
+
+  // 2. Wrong customer rejected explicitly (IDOR protection)
+  await assert.rejects(
+    () =>
+      h.entitlementService.verifyPaymentAndActivateEntitlement({
+        entitlementId: accA.id,
+        customerId: seededB.customer.id,
+        paymentReference: initA.transaction.reference,
+        provider: 'paystack'
+      }),
+    (err: unknown) => err instanceof CommercialEntitlementError && err.code === 'CUSTOMER_MISMATCH' && err.httpStatus === 403
+  );
+
+  // 3. Wrong school application rejected explicitly
+  await assert.rejects(
+    () =>
+      h.entitlementService.verifyPaymentAndActivateEntitlement({
+        entitlementId: accA.id,
+        customerId: seededA.customer.id,
+        paymentReference: initA.transaction.reference,
+        provider: 'paystack',
+        expectedOnboardingApplicationId: seededB.app.id
+      }),
+    (err: unknown) =>
+      err instanceof CommercialEntitlementError && err.code === 'ENTITLEMENT_INSTITUTION_MISMATCH' && err.httpStatus === 403
+  );
+
+  // Settle A legitimately
+  const activeA = await h.entitlementService.verifyPaymentAndActivateEntitlement({
+    entitlementId: accA.id,
+    customerId: seededA.customer.id,
+    paymentReference: initA.transaction.reference,
+    provider: 'paystack',
+    expectedInvoiceReference: accA.invoiceReference || undefined,
+    expectedOnboardingApplicationId: seededA.app.id
+  });
+  assert.equal(activeA.entitlementStatus, 'active');
+
+  // 4. Cross-tenant reuse of School A's payment reference on School B's entitlement MUST fail closed
+  const propB = await h.entitlementService.createCommercialProposal({
+    onboardingApplicationId: seededB.app.id,
+    customerId: seededB.customer.id,
+    iiapeProfileId: seededB.profile.id,
+    iiapeProfileVersion: seededB.profile.currentVersion,
+    planId: h.activePlanId,
+    billingPeriod: 'annual',
+    currency: 'NGN',
+    termsSummary: 'Beta College Annual Terms'
+  });
+  const accB = await h.entitlementService.acceptCommercialAgreement(propB.id, seededB.customer.id, seededB.customer.email);
+  await assert.rejects(
+    () =>
+      h.entitlementService.verifyPaymentAndActivateEntitlement({
+        entitlementId: accB.id,
+        customerId: seededB.customer.id,
+        paymentReference: initA.transaction.reference,
+        provider: 'paystack'
+      }),
+    (err: unknown) =>
+      err instanceof CommercialEntitlementError && err.code === 'PAYMENT_REFERENCE_ALREADY_USED' && err.httpStatus === 409
+  );
+
+  // 5. Abandoned / expired checkout does NOT activate entitlement
+  await assert.rejects(
+    () =>
+      h.entitlementService.verifyPaymentAndActivateEntitlement(
+        {
+          entitlementId: accB.id,
+          customerId: seededB.customer.id,
+          paymentReference: 'CS-EXPIRED-REF-001',
+          provider: 'paystack'
+        },
+        {
+          verifySettlement: async () => ({
+            verified: false,
+            status: 'expired',
+            failureReason: 'Hosted checkout session expired before customer completed payment.'
+          })
+        }
+      ),
+    (err: unknown) => err instanceof CommercialEntitlementError && err.code === 'PAYMENT_EXPIRED' && err.httpStatus === 402
+  );
+  const statusB = await h.entitlementService.getEntitlementStatusForCustomer(accB.id, seededB.customer.id);
+  assert.equal(statusB.entitlement.settlementStatus, 'expired');
+  assert.notEqual(statusB.entitlement.entitlementStatus, 'active');
+
+  // 6. Expired zero-payment / settlement entitlement blocks provisioning gate fail-closed
+  const rowA = h.db.entitlements.find(e => e.id === activeA.id)!;
+  rowA.settlement_expires_at = new Date(Date.now() - 60_000).toISOString();
+  await assert.rejects(
+    () =>
+      h.entitlementService.assertProvisioningEntitlementValid({
+        entitlementId: activeA.id,
+        customerId: seededA.customer.id,
+        onboardingApplicationId: seededA.app.id,
+        iiapeProfileId: seededA.profile.id,
+        iiapeProfileVersion: seededA.profile.currentVersion,
+        compositionHash: seededA.compositionHash
+      }),
+    (err: unknown) => err instanceof CommercialEntitlementError && err.code === 'PAYMENT_EXPIRED' && err.httpStatus === 402
+  );
+});
+
+// ============================================================================
+// ADDITIONAL GROUP D — /api/v1/schools/provision VERIFICATION BOUNDARY WIRING
+// ============================================================================
+test('Group D Addendum: verifyCommercialAuthorization with live BillingRemediationEngine + CommercialEntitlementService blocks pending payment and allows verified settled entitlement', async () => {
+  const h = await createHarness();
+  const seeded = await h.seedVerifiedApplicationAndApprovedIiape('direct@provision.edu.ng', false);
+
+  const prop = await h.entitlementService.createCommercialProposal({
+    onboardingApplicationId: seeded.app.id,
+    customerId: seeded.customer.id,
+    iiapeProfileId: seeded.profile.id,
+    iiapeProfileVersion: seeded.profile.currentVersion,
+    planId: h.activePlanId,
+    billingPeriod: 'annual',
+    currency: 'NGN',
+    termsSummary: 'Direct Provision School Annual Terms'
+  });
+  const acc = await h.entitlementService.acceptCommercialAgreement(prop.id, seeded.customer.id, seeded.customer.email);
+  const init = await h.entitlementService.initializeEntitlementPayment({
+    entitlementId: acc.id,
+    customerId: seeded.customer.id,
+    customerEmail: seeded.customer.email,
+    callbackUrl: 'https://curriculumserver.com.ng/onboarding/payment-return',
+    provider: 'paystack',
+    idempotencyKey: 'direct-prov-pay-1'
+  });
+
+  const catalog = h.commercialEngine.getPublicCommercialCatalog();
+  const matchedPlan = catalog.publicPlans.find(p => p.planId === h.activePlanId) || catalog.publicPlans[0];
+  const baseReq = {
+    school: {
+      name: 'Direct Provision School',
+      displayName: 'Direct Provision School',
+      shortName: 'DPS',
+      slug: 'direct-provision-school',
+      schoolType: 'secondary' as const,
+      country: 'Nigeria',
+      stateProvince: 'Lagos',
+      city: 'Ikeja',
+      physicalAddress: '10 Allen Avenue',
+      officialContactEmail: 'direct@provision.edu.ng',
+      telephone: '+2348091112233'
+    },
+    configuration: {
+      timeZone: 'Africa/Lagos',
+      currency: 'NGN',
+      language: 'en',
+      academicSession: '2026-2027',
+      academicTermStructure: [{ name: 'First Term', startMonth: 9, endMonth: 12 }],
+      educationLevels: ['Secondary'],
+      gradingConfiguration: { maximumScore: 100 }
+    },
+    administrator: { fullName: 'Mrs. Grace Obi', email: 'admin@provision.edu.ng' },
+    applicationId: 'app_curriculum_flow',
+    architecture: 'shared_database' as const,
+    templateId: 'school-standard',
+    templateVersion: '1',
+    enabledFeatures: ['feat_school_administration_identity'],
+    commercial: {
+      commercialModel: 'annual' as const,
+      planReference: h.activePlanId,
+      serviceId: matchedPlan?.serviceId,
+      priceBookVersionId: catalog.priceBookVersionId || undefined,
+      priceReference: catalog.versionCode || 'PB-PUBLISHED',
+      currency: 'NGN',
+      billingInterval: 'year' as const,
+      paymentReference: init.transaction.reference,
+      paymentProvider: 'paystack'
+    },
+    deployment: {}
+  };
+
+  const makeDeps = () => ({
+    priceBookAuthority: h.commercialEngine,
+    requirePaymentOrDeferredAuthorization: true,
+    verifyBackendPayment: async ({ paymentReference, currency }: { paymentReference: string; currency: string }) => {
+      const tx = h.billingEngine.getTransactionByReference(paymentReference);
+      if (!tx) return { settled: false, reference: paymentReference, reason: 'Not found' };
+      if (tx.status === 'pending') return { settled: false, reference: paymentReference, provider: tx.provider, currency: tx.currency, reason: 'Pending' };
+      if (tx.status !== 'settled') return { settled: false, reference: paymentReference, provider: tx.provider, currency: tx.currency, reason: tx.status };
+      if (tx.currency.toUpperCase() !== currency.toUpperCase()) {
+        return { settled: false, reference: paymentReference, provider: tx.provider, currency: tx.currency, reason: 'Currency mismatch' };
+      }
+      const receipts = h.billingEngine.getReceiptsForInvoice(tx.invoiceId);
+      return { settled: true, reference: paymentReference, provider: tx.provider, settledAmountMinor: tx.amountMinor, currency: tx.currency, receiptNumber: receipts[0]?.receiptNumber };
+    },
+    assertCommercialEntitlement: async () => {
+      try {
+        const verified = await h.entitlementService.assertProvisioningEntitlementValid({
+          entitlementId: acc.id,
+          customerId: seeded.customer.id,
+          onboardingApplicationId: seeded.app.id,
+          iiapeProfileId: seeded.profile.id,
+          iiapeProfileVersion: seeded.profile.currentVersion,
+          compositionHash: seeded.compositionHash
+        });
+        return { valid: true, entitlementId: verified.id };
+      } catch (err) {
+        if (err instanceof CommercialEntitlementError) {
+          return { valid: false, httpStatus: err.httpStatus, code: err.code, reason: err.message };
+        }
+        throw err;
+      }
+    }
+  });
+
+  // 1. Before settlement: pending transaction MUST block fail-closed (402)
+  const pendingEval = await verifyCommercialAuthorization(baseReq, makeDeps(), baseReq);
+  assert.equal(pendingEval.authorized, false);
+  assert.equal(pendingEval.httpStatus, 402);
+
+  // 2. After independent verification & entitlement activation: succeeds with receipt evidence
+  await h.entitlementService.verifyPaymentAndActivateEntitlement({
+    entitlementId: acc.id,
+    customerId: seeded.customer.id,
+    paymentReference: init.transaction.reference,
+    provider: 'paystack'
+  });
+  const settledEval = await verifyCommercialAuthorization(baseReq, makeDeps(), baseReq);
+  assert.equal(settledEval.authorized, true, `Expected authorized=true, got ${settledEval.code}: ${settledEval.message}`);
+  assert.equal(settledEval.status, 'verified_paid');
+  assert.ok(settledEval.evidence.receiptNumber);
+});
+
+// ============================================================================
+// ADDITIONAL GROUP E — CFIPRE ZERO-PAYMENT EXCEPTION & INTERNAL APPROVAL REJECTION
+// ============================================================================
+test('Group E Addendum: CFIPRE accepts Platform-Admin zero-payment exception and blocks provisioning fail-closed if internal approval is rejected', async () => {
+  const h = await createHarness();
+  const seeded = await h.seedVerifiedApplicationAndApprovedIiape('gov@pilot.edu.ng', true);
+
+  const prop = await h.entitlementService.createCommercialProposal({
+    onboardingApplicationId: seeded.app.id,
+    customerId: seeded.customer.id,
+    iiapeProfileId: seeded.profile.id,
+    iiapeProfileVersion: seeded.profile.currentVersion,
+    planId: h.activePlanId,
+    billingPeriod: 'zero_payment',
+    currency: 'NGN',
+    termsSummary: 'Authorized Government Pilot Zero-Payment Exception'
+  });
+  const accepted = await h.entitlementService.acceptCommercialAgreement(prop.id, seeded.customer.id, seeded.customer.email);
+  const zeroAuthorized = await h.entitlementService.authorizeZeroPaymentArrangement({
+    entitlementId: accepted.id,
+    authorizedByPlatformAdmin: 'director@curriculumserver.com.ng',
+    actorRole: 'super_admin',
+    reason: 'Approved 90-day government pilot deployment with full audit record',
+    policyCode: 'GOV_PILOT_ZERO_PAY',
+    policyAllowsZeroPayment: true,
+    expiresAt: new Date(Date.now() + 90 * 86_400_000).toISOString()
+  });
+  assert.equal(zeroAuthorized.settlementStatus, 'zero_payment_authorized');
+
+  const cfipreService = new CfipreAiIntelligenceService({
+    commercialEngine: h.commercialEngine,
+    commercialEntitlementVerifier: {
+      verifyCommercialEntitlement: async ({ commercialEntitlementId }) => {
+        if (!commercialEntitlementId) {
+          return { authorized: false, code: 'ENTITLEMENT_NOT_FOUND', httpStatus: 402, reason: 'Missing entitlement' };
+        }
+        const verified = await h.entitlementService.assertProvisioningEntitlementValid({
+          entitlementId: commercialEntitlementId,
+          customerId: seeded.customer.id,
+          onboardingApplicationId: seeded.app.id,
+          iiapeProfileId: seeded.profile.id,
+          iiapeProfileVersion: seeded.profile.currentVersion,
+          compositionHash: seeded.compositionHash
+        });
+        return {
+          authorized: true,
+          entitlementId: verified.id,
+          invoiceReference: verified.invoiceReference,
+          paymentReference: verified.paymentReference,
+          snapshotHash: String(verified.proposal.commercialSnapshotHash || ''),
+          mode: 'authorized_zero_payment',
+          verifiedAt: verified.settlementVerifiedAt
+        };
+      }
+    },
+    orchestratorHook: {
+      notifyProvisioningRun: async () => ({ orchestratorRunId: `orch-zero-${randomUUID().slice(0, 8)}` })
+    }
+  });
+
+  const actor = {
+    authenticated: true,
+    userId: seeded.customer.id,
+    email: seeded.customer.email,
+    customerId: seeded.customer.id,
+    tenantId: TENANT_ID,
+    schoolId: SCHOOL_ID,
+    role: 'customer_owner',
+    isPlatformAdmin: false
+  };
+  const created = cfipreService.createSession(actor, { applicationInstanceId: INSTANCE_ID });
+  const msg = await cfipreService.processMessage(created.sessionId, actor, {
+    message: 'Federal Pilot School needs a dedicated Cloud SQL database for 3500 students with Administration and Academics.',
+    inputMode: 'text'
+  });
+  const dedicatedOpt =
+    msg.session.evaluatedOptions.find(o => o.requiresInternalHumanApproval) ?? msg.session.evaluatedOptions[0];
+  assert.ok(dedicatedOpt);
+  const selected = cfipreService.selectOption(created.sessionId, actor, dedicatedOpt.optionId);
+  cfipreService.recordCustomerApproval(created.sessionId, actor, {
+    decision: 'APPROVE_AND_PROCEED',
+    expectedSnapshotHash: selected.session.activeSnapshotHash!,
+    interactionChannel: 'authenticated_ui_action'
+  });
+
+  // Valid zero-payment exception passes financial gate and queues for internal human approval
+  const queued = await cfipreService.submitApprovedProvisioning(created.sessionId, actor, {
+    commercialEntitlementId: zeroAuthorized.id,
+    commercialSnapshotHash: String(zeroAuthorized.proposal.commercialSnapshotHash)
+  });
+  assert.equal(queued.commercialStages.paymentSettlement, 'zero_payment_authorized');
+  assert.equal(queued.commercialStages.internalPlatformAdminApproval, 'pending_internal_approval');
+  assert.equal(queued.commercialStages.provisioningAuthorization, 'awaiting_internal_approval');
+
+  // Platform Admin rejects internal governance approval -> provisioningAuthorization becomes 'blocked' and submission fails closed (403)
+  const rejected = cfipreService.recordInternalHumanApproval(
+    created.sessionId,
+    { ...actor, userId: PLATFORM_ADMIN_ID, role: 'super_admin', isPlatformAdmin: true },
+    { decision: 'rejected', note: 'Insufficient dedicated capacity approval' }
+  );
+  assert.equal(rejected.commercialStages.internalPlatformAdminApproval, 'rejected');
+  assert.equal(rejected.commercialStages.provisioningAuthorization, 'blocked');
+  await assert.rejects(
+    () =>
+      cfipreService.submitApprovedProvisioning(created.sessionId, actor, {
+        commercialEntitlementId: zeroAuthorized.id,
+        commercialSnapshotHash: String(zeroAuthorized.proposal.commercialSnapshotHash)
+      }),
+    (err: unknown) => {
+      const e = err as { code?: string; httpStatus?: number };
+      return e.code === 'PROVISIONING_BLOCKED' && e.httpStatus === 403;
+    }
+  );
+});
+
+// ============================================================================
+// PHASE 7 — SUBSCRIPTION & RECURRING BILLING LIFECYCLE RECONCILIATION
+// ============================================================================
+test('Phase 7: Commercial entitlement activation establishes recurring subscription lifecycle (separate setup/recurring, renewal, grace period without auto-termination, suspension, reactivation, cancellation)', async () => {
+  const h = await createHarness();
+  const seeded = await h.seedVerifiedApplicationAndApprovedIiape('finance@horizon.edu.ng', false);
+
+  const prop = await h.entitlementService.createCommercialProposal({
+    onboardingApplicationId: seeded.app.id,
+    customerId: seeded.customer.id,
+    iiapeProfileId: seeded.profile.id,
+    iiapeProfileVersion: seeded.profile.currentVersion,
+    planId: h.activePlanId,
+    billingPeriod: 'monthly',
+    currency: 'NGN',
+    termsSummary: 'Horizon Monthly Subscription Terms'
+  });
+  const acc = await h.entitlementService.acceptCommercialAgreement(prop.id, seeded.customer.id, seeded.customer.email);
+  const init = await h.entitlementService.initializeEntitlementPayment({
+    entitlementId: acc.id,
+    customerId: seeded.customer.id,
+    customerEmail: seeded.customer.email,
+    callbackUrl: 'https://curriculumserver.com.ng/onboarding/payment-return',
+    provider: 'paystack',
+    idempotencyKey: 'sub-life-init-1'
+  });
+
+  // Verify initial onboarding invoice explicitly distinguishes setup vs recurring charges
+  assert.ok(init.invoice.lineItems.some(li => li.category === 'subscription'));
+  if (prop.setupAmountMinor > 0) {
+    assert.ok(init.invoice.lineItems.some(li => li.category === 'software_acquisition'));
+  }
+
+  // Independently verify initial payment -> subscription becomes active with start date & nextBillingDate
+  await h.entitlementService.verifyPaymentAndActivateEntitlement({
+    entitlementId: acc.id,
+    customerId: seeded.customer.id,
+    paymentReference: init.transaction.reference,
+    provider: 'paystack'
+  });
+
+  const statusAfterPay = await h.entitlementService.getEntitlementStatusForCustomer(acc.id, seeded.customer.id);
+  const sub = statusAfterPay.subscription;
+  assert.ok(sub, 'Verified commercial entitlement settlement MUST establish an active recurring subscription');
+  assert.equal(sub.status, 'active');
+  assert.equal(sub.interval, 'monthly');
+  assert.ok(sub.commencementDate);
+  assert.ok(sub.nextBillingDate > sub.commencementDate);
+
+  // 1. Scheduled recurring billing cycle generates renewal invoice idempotently (no duplicate on re-run)
+  const renewalDate = sub.nextBillingDate;
+  const run1 = h.billingEngine.runRecurringBillingCycle(renewalDate);
+  assert.equal(run1.invoicesGenerated, 1);
+  const renewalInvoiceId = run1.generatedInvoiceIds[0];
+  const renewalInvoice = h.billingEngine.getInvoiceById(renewalInvoiceId)!;
+  assert.equal(renewalInvoice.status, 'open');
+  const run1Repeat = h.billingEngine.runRecurringBillingCycle(renewalDate);
+  assert.equal(run1Repeat.invoicesGenerated, 0, 'Idempotent billing run MUST NEVER duplicate renewal invoices');
+
+  // 2. Payment failure enters grace period — NEVER immediately terminates or suspends active school!
+  const failure = h.billingEngine.recordSubscriptionPaymentFailure({
+    tenantId: sub.tenantId,
+    subscriptionId: sub.id,
+    obligationId: renewalInvoice.obligationId,
+    failureCategory: 'transient_provider_error',
+    providerErrorCode: 'GATEWAY_TIMEOUT',
+    occurredAt: `${renewalDate}T12:00:00.000Z`
+  });
+  assert.equal(failure.immediatelySuspended, false);
+  assert.equal(failure.subscription.status, 'grace_period');
+  assert.ok(failure.subscription.graceExpiresAt);
+
+  // 3. After grace period expires, billing cycle suspends subscription cleanly (non-destructive)
+  const postGraceDate = new Date(Date.parse(failure.subscription.graceExpiresAt!) + 2 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const suspensionRun = h.billingEngine.runRecurringBillingCycle(postGraceDate);
+  assert.equal(suspensionRun.suspensionsApplied, 1);
+  assert.equal(h.billingEngine.getSubscriptionsForTenant(sub.tenantId)[0].status, 'suspended');
+
+  // 4. Verified payment of overdue renewal invoice reactivates the suspended subscription
+  const renewalInit = await h.billingEngine.initializePayment({
+    tenantId: sub.tenantId,
+    obligationId: renewalInvoice.obligationId,
+    provider: 'paystack',
+    customerEmail: seeded.customer.email,
+    idempotencyKey: 'renewal-reactivate-001',
+    callbackUrl: 'https://curriculumserver.com.ng/onboarding/payment-return'
+  });
+  const renewalSettled = await h.billingEngine.verifyAndSettlePayment({
+    tenantId: sub.tenantId,
+    reference: renewalInit.transaction.reference
+  });
+  assert.equal(renewalSettled.status, 'settled');
+  const reactivatedSub = h.billingEngine.getSubscriptionsForTenant(sub.tenantId)[0];
+  assert.equal(reactivatedSub.status, 'active');
+  assert.ok(reactivatedSub.reactivatedAt);
+
+  // 5. Explicit cancellation disables auto-renewal cleanly
+  const cancelled = h.billingEngine.cancelSubscription({
+    tenantId: sub.tenantId,
+    subscriptionId: sub.id,
+    reason: 'School opted out at end of academic session',
+    actorId: seeded.customer.id
+  });
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.autoRenew, false);
+  assert.ok(cancelled.cancelledAt);
+});
+

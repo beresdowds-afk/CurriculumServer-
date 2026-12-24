@@ -399,24 +399,26 @@ export function createCustomerOnboardingRouter(
     if (!pool) return;
     try {
       const commercialEngine = options.getCommercialEngine?.() ?? null;
+      if (!commercialEngine && !options.resolvePublishedPriceBook) {
+        res.status(503).json({
+          success: false,
+          code: 'PRICE_BOOK_AUTHORITY_UNAVAILABLE',
+          error: 'Authoritative Price Book service is unavailable. Commercial proposals cannot be issued without published server-side pricing.'
+        });
+        return;
+      }
       if (commercialEngine) {
         await commercialEngine.ensureHydrated();
       }
       const pb = options.resolvePublishedPriceBook
         ? await options.resolvePublishedPriceBook()
-        : commercialEngine
-          ? (() => {
-              const published = commercialEngine.getPublishedPriceBook();
-              return {
-                versionCode: published?.versionCode || '',
-                published: Boolean(published && published.status === 'published')
-              };
-            })()
-          : {
-              // Fail closed: never trust a client-supplied priceBookPublished flag
-              versionCode: '',
-              published: false
+        : (() => {
+            const published = commercialEngine!.getPublishedPriceBook();
+            return {
+              versionCode: published?.versionCode || '',
+              published: Boolean(published && published.status === 'published')
             };
+          })();
 
       const billingPeriodRaw = String(req.body?.billingPeriod || 'annual');
       if (!['monthly', 'annual', 'lease_to_own', 'zero_payment'].includes(billingPeriodRaw)) {

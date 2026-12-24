@@ -4,13 +4,18 @@
 -- ---------------------------------------------------------------------------
 -- 1. Cloud Billing Margin Snapshots: Explicit Cost Basis & Separation
 -- ---------------------------------------------------------------------------
-ALTER TABLE cloud_billing.margin_snapshots
-  ADD COLUMN IF NOT EXISTS cost_basis TEXT NOT NULL DEFAULT 'estimate'
-    CHECK (cost_basis IN ('provider_actual', 'rate_card', 'estimate')),
-  ADD COLUMN IF NOT EXISTS provider_actual_cost_minor BIGINT,
-  ADD COLUMN IF NOT EXISTS rate_card_cost_minor BIGINT,
-  ADD COLUMN IF NOT EXISTS estimated_cost_minor BIGINT,
-  ADD COLUMN IF NOT EXISTS service_category TEXT NOT NULL DEFAULT 'all';
+DO $$
+BEGIN
+  IF to_regclass('cloud_billing.margin_snapshots') IS NOT NULL THEN
+    ALTER TABLE cloud_billing.margin_snapshots
+      ADD COLUMN IF NOT EXISTS cost_basis TEXT NOT NULL DEFAULT 'estimate'
+        CHECK (cost_basis IN ('provider_actual', 'rate_card', 'estimate')),
+      ADD COLUMN IF NOT EXISTS provider_actual_cost_minor BIGINT,
+      ADD COLUMN IF NOT EXISTS rate_card_cost_minor BIGINT,
+      ADD COLUMN IF NOT EXISTS estimated_cost_minor BIGINT,
+      ADD COLUMN IF NOT EXISTS service_category TEXT NOT NULL DEFAULT 'all';
+  END IF;
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- 2. Expand production.instance_feature_states CHECK constraint to Canonical F0-F15 + F15 Children

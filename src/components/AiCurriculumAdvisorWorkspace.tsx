@@ -204,12 +204,25 @@ export const AiCurriculumAdvisorWorkspace: React.FC<AiCurriculumAdvisorWorkspace
             </label>
             <label className="space-y-1">
               <span className="text-slate-400">Class Grade</span>
-              <input
+              <select
                 required
                 value={classGrade}
                 onChange={e => setClassGrade(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-              />
+              >
+                <option value="Primary 1">Primary 1</option>
+                <option value="Primary 2">Primary 2</option>
+                <option value="Primary 3">Primary 3</option>
+                <option value="Primary 4">Primary 4</option>
+                <option value="Primary 5">Primary 5</option>
+                <option value="Primary 6">Primary 6</option>
+                <option value="JSS 1">JSS 1</option>
+                <option value="JSS 2">JSS 2</option>
+                <option value="JSS 3">JSS 3</option>
+                <option value="SSS 1">SSS 1</option>
+                <option value="SSS 2">SSS 2</option>
+                <option value="SSS 3">SSS 3</option>
+              </select>
             </label>
             <label className="space-y-1">
               <span className="text-slate-400">Subject</span>

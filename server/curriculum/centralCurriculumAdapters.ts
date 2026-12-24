@@ -21,10 +21,17 @@ import type {
   PaginatedResult
 } from './centralCurriculumTypes';
 
+import {
+  normalizeClassGrade,
+  toCompatibleClassGradeAliases,
+  type AuthoritativeCurriculumQuery
+} from './acquisition/curriculumAcquisitionTypes';
+
 /**
  * Decoupled Service Port exposed by Central Curriculum Retrieval Service to external
- * central consumers (such as Central Textbook Generation Service). Consumers NEVER
- * query curriculum PostgreSQL tables directly.
+ * central & school-instance consumers (textbooks, assessments, question banks, lesson
+ * planning, schemes of work, teaching evidence, and AI curriculum advisors). Consumers
+ * NEVER query curriculum PostgreSQL tables directly.
  */
 export interface CurriculumRetrievalPort {
   getSubjectForApprovedPublishedCurriculum(
@@ -42,6 +49,16 @@ export interface CurriculumRetrievalPort {
     principal: VerifiedTenantPrincipal,
     params: { curriculumVersionId: string; subjectId: string; classGradeName?: string }
   ): Promise<{ totalTopics: number; totalLearningObjectives: number }>;
+  getAuthoritativePublishedCurriculum?(
+    principal: VerifiedTenantPrincipal,
+    query: AuthoritativeCurriculumQuery
+  ): Promise<{
+    version: CurriculumVersionRecord;
+    subjects: CurriculumSubjectSummary[];
+    topics: CurriculumTopicRecord[];
+    competencies: CurriculumCompetencyRecord[];
+    sourceDocuments: CurriculumSourceDocumentRecord[];
+  }>;
 }
 
 export interface CurriculumAuditLoggerPort {
@@ -198,9 +215,16 @@ export class CurriculumRetrievalAdapter implements CurriculumRetrievalPort {
       frameworkId: subject.frameworkId,
       limit: 50
     });
-    const requestedGrade = (options.classGrade || '').trim().toLowerCase();
+    const normalizedRequested = normalizeClassGrade(options.classGrade || '');
+    const acceptableAliases = (
+      normalizedRequested ? toCompatibleClassGradeAliases(normalizedRequested) : [options.classGrade || '']
+    ).map(a => a.trim().toLowerCase());
+
     const grade = gradesResult.items.find(
-      g => g.name.toLowerCase() === requestedGrade || g.code.toLowerCase() === requestedGrade
+      g =>
+        acceptableAliases.includes(g.name.toLowerCase()) ||
+        acceptableAliases.includes(g.code.toLowerCase()) ||
+        (normalizedRequested !== null && normalizeClassGrade(g.name) === normalizedRequested)
     );
     if (!grade) {
       throw new CentralCurriculumError(
@@ -209,13 +233,19 @@ export class CurriculumRetrievalAdapter implements CurriculumRetrievalPort {
       );
     }
 
+    const gradeAliases = (
+      normalizeClassGrade(grade.name)
+        ? toCompatibleClassGradeAliases(normalizeClassGrade(grade.name)!)
+        : [grade.name]
+    ).map(a => a.toLowerCase());
+
     const topicsForGrade = subject.themes
       .flatMap(th => th.topics)
-      .filter(t => t.classGradeName.toLowerCase() === grade.name.toLowerCase());
+      .filter(t => gradeAliases.includes(t.classGradeName.toLowerCase()));
     if (topicsForGrade.length === 0) {
       throw new CentralCurriculumError(
         'VALIDATION_ERROR',
-        `No approved curriculum topics found for '${subject.name}' (${grade.name}) in version '${subject.curriculumVersionId}'.`
+        `CURRICULUM_UNAVAILABLE_BLOCKED: No approved published curriculum topics found for '${subject.name}' (${grade.name}) in version '${subject.curriculumVersionId}'.`
       );
     }
 
@@ -264,6 +294,45 @@ export class CurriculumRetrievalAdapter implements CurriculumRetrievalPort {
       totalTopics: Math.max(topicsResult.pagination.total, topics.length),
       totalLearningObjectives
     };
+  }
+
+  getAuthoritativePublishedCurriculum(
+    principal: VerifiedTenantPrincipal,
+    query: AuthoritativeCurriculumQuery
+  ) {
+    return this.repo.getAuthoritativePublishedCurriculum(principal, query);
+  }
+}
+
+export class SchoolCurriculumAdoptionAdapter {
+  constructor(private readonly repo: CentralCurriculumRepository) {}
+
+  listAdoptions(
+    principal: VerifiedTenantPrincipal,
+    filter?: Parameters<CentralCurriculumRepository['listSchoolAdoptions']>[1]
+  ) {
+    return this.repo.listSchoolAdoptions(principal, filter);
+  }
+
+  recordAdoptionDecision(
+    principal: VerifiedTenantPrincipal,
+    input: Parameters<CentralCurriculumRepository['recordSchoolAdoptionDecision']>[1]
+  ) {
+    return this.repo.recordSchoolAdoptionDecision(principal, input);
+  }
+
+  notifySchoolsOfPublishedUpdate(
+    actor: VerifiedTenantPrincipal,
+    params: Parameters<CentralCurriculumRepository['notifySchoolsOfPublishedCurriculumUpdate']>[1]
+  ) {
+    return this.repo.notifySchoolsOfPublishedCurriculumUpdate(actor, params);
+  }
+
+  recordConsumerReference(
+    principal: VerifiedTenantPrincipal,
+    input: Parameters<CentralCurriculumRepository['recordConsumerReference']>[1]
+  ) {
+    return this.repo.recordConsumerReference(principal, input);
   }
 }
 

@@ -454,7 +454,10 @@ CREATE POLICY mirror_tenant_read_only ON production.school_local_ownership_mirro
   FOR SELECT
   USING (
     production.is_verified_control_plane_context()
-    OR tenant_id = production.verified_tenant_id()
+    OR (
+      production.verified_authorization_context_kind() = 'tenant'
+      AND tenant_id::text = production.current_tenant_id()
+    )
   );
 
 DROP POLICY IF EXISTS mirror_control_plane_write_only ON production.school_local_ownership_mirrors;

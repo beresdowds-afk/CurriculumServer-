@@ -1,12 +1,23 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { QueryResult, QueryResultRow } from 'pg';
 import type { DatabaseClient, DatabasePool } from './postgres';
-import { DatabaseFailure, inTransaction } from './postgres';
+import { classifyDatabaseError, DatabaseFailure } from './postgres';
 
 const ADVISORY_LOCK_KEY = 1_940_861_112;
 const HISTORY_TABLE = 'control_plane.schema_migrations';
 const MIGRATION_PATTERN = /^(\d{3,})_[a-z0-9_]+\.sql$/;
+const SAFE_SQLSTATE_RE = /^[0-9A-Z]{5}$/;
+const SAFE_PG_IDENT_RE = /^[a-zA-Z0-9_.$]{1,128}$/;
+const SAFE_PG_POSITION_RE = /^\d{1,12}$/;
+
+interface QueryExecutor {
+  query<R extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: unknown[]
+  ): Promise<QueryResult<R>>;
+}
 
 export interface MigrationFile {
   version: number;
@@ -24,6 +35,49 @@ export interface MigrationStatus {
   status: MigrationStatusValue;
   checksum: string;
   recordedChecksum?: string;
+}
+
+type MigrationTransactionPhase = 'idle' | 'in_transaction' | 'committing' | 'committed';
+
+/**
+ * Extracts strictly allowlisted, credential-free PostgreSQL ErrorResponse metadata
+ * (SQLSTATE and object identifiers). Never reads raw driver messages, query text,
+ * detail/hint payloads, or connection strings so credentials and driver internals
+ * can never escape into thrown errors or persisted migration history.
+ */
+function formatSafePostgresDiagnostics(error: unknown): string {
+  if (!error || typeof error !== 'object') return '';
+  const candidate = error as Record<string, unknown>;
+  const parts: string[] = [];
+
+  if (typeof candidate.code === 'string' && SAFE_SQLSTATE_RE.test(candidate.code)) {
+    parts.push(`SQLSTATE=${candidate.code}`);
+  }
+  const identFields: ReadonlyArray<readonly [string, string]> = [
+    ['schema', 'schema'],
+    ['table', 'table'],
+    ['constraint', 'constraint'],
+    ['column', 'column'],
+    ['routine', 'routine']
+  ];
+  for (const [prop, label] of identFields) {
+    const val = candidate[prop];
+    if (typeof val === 'string' && SAFE_PG_IDENT_RE.test(val)) {
+      parts.push(`${label}=${val}`);
+    }
+  }
+  if (typeof candidate.position === 'string' && SAFE_PG_POSITION_RE.test(candidate.position)) {
+    parts.push(`position=${candidate.position}`);
+  } else if (typeof candidate.position === 'number' && Number.isInteger(candidate.position) && candidate.position >= 0) {
+    parts.push(`position=${candidate.position}`);
+  }
+
+  return parts.length > 0 ? ` [${parts.join(' ')}]` : '';
+}
+
+function isConnectionClassFailure(error: unknown): boolean {
+  const kind = classifyDatabaseError(error);
+  return kind === 'unavailable' || kind === 'timeout' || kind === 'authentication';
 }
 
 function orderMigrations<T extends { version: number }>(migrations: T[]): T[] {
@@ -55,9 +109,9 @@ export async function discoverMigrations(directory: string): Promise<MigrationFi
   }));
 }
 
-async function ensureHistoryTable(pool: DatabasePool): Promise<void> {
-  await pool.query('CREATE SCHEMA IF NOT EXISTS control_plane');
-  await pool.query(`
+async function ensureHistoryTable(executor: QueryExecutor): Promise<void> {
+  await executor.query('CREATE SCHEMA IF NOT EXISTS control_plane');
+  await executor.query(`
     CREATE TABLE IF NOT EXISTS ${HISTORY_TABLE} (
       version BIGINT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -71,14 +125,31 @@ async function ensureHistoryTable(pool: DatabasePool): Promise<void> {
   `);
 }
 
-async function readHistory(pool: DatabasePool): Promise<Map<number, { checksum: string; status: string }>> {
-  const result = await pool.query<{ version: string; checksum: string; status: string }>(
+async function readHistory(executor: QueryExecutor): Promise<Map<number, { checksum: string; status: string }>> {
+  const result = await executor.query<{ version: string; checksum: string; status: string }>(
     `SELECT version, checksum, status FROM ${HISTORY_TABLE}`
   );
   return new Map(result.rows.map(row => [
     Number(row.version),
     { checksum: row.checksum.trim(), status: row.status }
   ]));
+}
+
+async function recordFailedMigration(
+  executor: QueryExecutor,
+  migration: MigrationFile,
+  startedAt: number,
+  safeMessage: string
+): Promise<void> {
+  await executor.query(
+    `INSERT INTO ${HISTORY_TABLE} (version, name, checksum, status, started_at, executed_at, duration_ms, error_message)
+     VALUES ($1, $2, $3, 'failed', $4, now(), $5, $6)
+     ON CONFLICT (version) DO UPDATE SET status = 'failed', started_at = EXCLUDED.started_at,
+       executed_at = now(), duration_ms = EXCLUDED.duration_ms, error_message = EXCLUDED.error_message
+     WHERE ${HISTORY_TABLE}.status <> 'applied'`,
+    [migration.version, migration.name, migration.checksum, new Date(startedAt),
+      Date.now() - startedAt, safeMessage]
+  );
 }
 
 export type Migration060Status =
@@ -226,16 +297,18 @@ export interface InspectMigrationsOptions {
   reportChecksumMismatch?: boolean;
 }
 
-export async function inspectMigrations(
-  pool: DatabasePool,
-  migrations: MigrationFile[],
+async function inspectMigrationsOnExecutor(
+  executor: QueryExecutor,
+  ordered: readonly MigrationFile[],
   options: InspectMigrationsOptions = {}
 ): Promise<MigrationStatus[]> {
-  const ordered = orderMigrations(migrations);
-  const historyExists = await pool.query<{ exists: boolean }>(
+  const historyExists = await executor.query<{ exists: boolean }>(
     `SELECT to_regclass('${HISTORY_TABLE}') IS NOT NULL AS exists`
   );
-  const history = historyExists.rows[0]?.exists ? await readHistory(pool) : new Map<number, { checksum: string; status: string }>();
+  const history = historyExists.rows[0]?.exists
+    ? await readHistory(executor)
+    : new Map<number, { checksum: string; status: string }>();
+
   return ordered.map(migration => {
     const applied = history.get(migration.version);
     if (!applied) {
@@ -293,6 +366,15 @@ export async function inspectMigrations(
   });
 }
 
+export async function inspectMigrations(
+  pool: DatabasePool,
+  migrations: MigrationFile[],
+  options: InspectMigrationsOptions = {}
+): Promise<MigrationStatus[]> {
+  const ordered = orderMigrations(migrations);
+  return inspectMigrationsOnExecutor(pool, ordered, options);
+}
+
 function preflightMigrationHistory(
   ordered: readonly MigrationFile[],
   history: ReadonlyMap<number, { checksum: string; status: string }>
@@ -324,16 +406,33 @@ export async function applyMigrations(
   options: { dryRun?: boolean } = {}
 ): Promise<MigrationStatus[]> {
   const ordered = orderMigrations(migrations);
-  if (options.dryRun) return inspectMigrations(pool, ordered);
-  const lockClient: DatabaseClient = await pool.connect();
+  if (options.dryRun) return inspectMigrationsOnExecutor(pool, ordered);
+
+  let lockClient: DatabaseClient = await pool.connect();
   let locked = false;
-  try {
-    await lockClient.query('SELECT pg_advisory_lock($1)', [ADVISORY_LOCK_KEY]);
+  let released = false;
+  let destroyClient = false;
+  let primaryError: unknown;
+
+  const acquireSessionLock = async (client: DatabaseClient): Promise<void> => {
+    await client.query('SELECT pg_advisory_lock($1)', [ADVISORY_LOCK_KEY]);
     locked = true;
-    await ensureHistoryTable(pool);
-    const history = await readHistory(pool);
+  };
+
+  const releaseCurrentClient = (destroy: boolean): void => {
+    if (released) return;
+    released = true;
+    lockClient.release(destroy ? true : undefined);
+  };
+
+  try {
+    await acquireSessionLock(lockClient);
+    await ensureHistoryTable(lockClient);
+    const history = await readHistory(lockClient);
     preflightMigrationHistory(ordered, history);
-    for (const migration of ordered) {
+
+    for (let idx = 0; idx < ordered.length; idx += 1) {
+      const migration = ordered[idx];
       const applied = history.get(migration.version);
       if (applied?.status === 'applied') {
         if (applied.checksum !== migration.checksum) {
@@ -343,52 +442,138 @@ export async function applyMigrations(
       }
 
       const startedAt = Date.now();
+      let phase: MigrationTransactionPhase = 'idle';
+
       try {
-        await inTransaction(pool, async client => {
-          await client.query(
-            `INSERT INTO ${HISTORY_TABLE} (version, name, checksum, status, started_at, executed_at, duration_ms, error_message)
-             VALUES ($1, $2, $3, 'running', now(), NULL, NULL, NULL)
-             ON CONFLICT (version) DO UPDATE SET
-               name = EXCLUDED.name, checksum = EXCLUDED.checksum, status = 'running',
-               started_at = now(), executed_at = NULL, duration_ms = NULL, error_message = NULL`,
-            [migration.version, migration.name, migration.checksum]
+        await lockClient.query('BEGIN');
+        phase = 'in_transaction';
+        await lockClient.query(
+          `INSERT INTO ${HISTORY_TABLE} (version, name, checksum, status, started_at, executed_at, duration_ms, error_message)
+           VALUES ($1, $2, $3, 'running', now(), NULL, NULL, NULL)
+           ON CONFLICT (version) DO UPDATE SET
+             name = EXCLUDED.name, checksum = EXCLUDED.checksum, status = 'running',
+             started_at = now(), executed_at = NULL, duration_ms = NULL, error_message = NULL`,
+          [migration.version, migration.name, migration.checksum]
+        );
+        await lockClient.query(migration.sql);
+        await lockClient.query(
+          `UPDATE ${HISTORY_TABLE}
+           SET status = 'applied', executed_at = now(), duration_ms = $2
+           WHERE version = $1`,
+          [migration.version, Date.now() - startedAt]
+        );
+        phase = 'committing';
+        await lockClient.query('COMMIT');
+        phase = 'committed';
+      } catch (migrationError: unknown) {
+        const diag = formatSafePostgresDiagnostics(migrationError);
+
+        if (phase === 'committing') {
+          // Ambiguous COMMIT outcome: destroy the uncertain socket first (freeing the
+          // connection slot even when PG_POOL_MAX=1 and letting PostgreSQL release any
+          // server-side lock on session disconnect), then probe schema_migrations.
+          destroyClient = true;
+          locked = false;
+          releaseCurrentClient(true);
+
+          let probeStatus: { checksum: string; status: string } | undefined;
+          let probeSucceeded = false;
+          try {
+            const refreshedHistory = await readHistory(pool);
+            probeStatus = refreshedHistory.get(migration.version);
+            probeSucceeded = true;
+          } catch {
+            probeSucceeded = false;
+          }
+
+          if (probeSucceeded && probeStatus?.status === 'applied') {
+            if (probeStatus.checksum !== migration.checksum) {
+              throw new DatabaseFailure(
+                'migration',
+                `Checksum mismatch for applied migration ${migration.name}.`
+              );
+            }
+            history.set(migration.version, { checksum: migration.checksum, status: 'applied' });
+            // Re-acquire a fresh session + advisory lock for remaining migrations or final inspection.
+            lockClient = await pool.connect();
+            released = false;
+            destroyClient = false;
+            await acquireSessionLock(lockClient);
+            continue;
+          }
+
+          if (probeSucceeded) {
+            const rolledBackMessage = `Migration ${migration.name} failed during COMMIT and did not persist${diag}; inspect PostgreSQL migration logs without exposing credentials.`;
+            try {
+              await recordFailedMigration(pool, migration, startedAt, rolledBackMessage);
+            } catch {
+              // Preserve the primary migration failure.
+            }
+            throw new DatabaseFailure('migration', rolledBackMessage);
+          }
+
+          throw new DatabaseFailure(
+            'migration',
+            `Migration ${migration.name} failed with ambiguous COMMIT outcome${diag}; inspect control_plane.schema_migrations without exposing credentials before retrying.`
           );
-          await client.query(migration.sql);
-          await client.query(
-            `UPDATE ${HISTORY_TABLE}
-             SET status = 'applied', executed_at = now(), duration_ms = $2
-             WHERE version = $1`,
-            [migration.version, Date.now() - startedAt]
-          );
-        });
-      } catch {
-        const safeMessage = `Migration ${migration.name} failed; inspect PostgreSQL migration logs without exposing credentials.`;
-        try {
-          await pool.query(
-            `INSERT INTO ${HISTORY_TABLE} (version, name, checksum, status, started_at, executed_at, duration_ms, error_message)
-             VALUES ($1, $2, $3, 'failed', $4, now(), $5, $6)
-             ON CONFLICT (version) DO UPDATE SET status = 'failed', started_at = EXCLUDED.started_at,
-               executed_at = now(), duration_ms = EXCLUDED.duration_ms, error_message = EXCLUDED.error_message`,
-            [migration.version, migration.name, migration.checksum, new Date(startedAt),
-              Date.now() - startedAt, safeMessage]
-          );
-        } catch {
-          // Preserve the migration failure as the primary error.
         }
+
+        const safeMessage = `Migration ${migration.name} failed${diag}; inspect PostgreSQL migration logs without exposing credentials.`;
+        let rollbackOk = phase === 'idle';
+
+        if (phase === 'in_transaction') {
+          try {
+            await lockClient.query('ROLLBACK');
+            phase = 'idle';
+            rollbackOk = true;
+          } catch {
+            destroyClient = true;
+            rollbackOk = false;
+          }
+        } else if (isConnectionClassFailure(migrationError)) {
+          destroyClient = true;
+        }
+
+        if (rollbackOk && !destroyClient) {
+          try {
+            await recordFailedMigration(lockClient, migration, startedAt, safeMessage);
+          } catch (recordError: unknown) {
+            if (isConnectionClassFailure(recordError)) {
+              destroyClient = true;
+            }
+            // Preserve the migration failure as the primary error.
+          }
+        }
+
         throw new DatabaseFailure('migration', safeMessage);
       }
+
       history.set(migration.version, { checksum: migration.checksum, status: 'applied' });
     }
-    return inspectMigrations(pool, ordered);
+
+    return await inspectMigrationsOnExecutor(lockClient, ordered);
+  } catch (error: unknown) {
+    primaryError = error;
+    throw error;
   } finally {
-    if (locked) {
-      try {
-        await lockClient.query('SELECT pg_advisory_unlock($1)', [ADVISORY_LOCK_KEY]);
-      } finally {
-        lockClient.release();
+    if (!released) {
+      let unlockError: unknown;
+      if (locked && !destroyClient) {
+        try {
+          await lockClient.query('SELECT pg_advisory_unlock($1)', [ADVISORY_LOCK_KEY]);
+          locked = false;
+        } catch (err: unknown) {
+          destroyClient = true;
+          unlockError = err;
+        }
       }
-    } else {
-      lockClient.release();
+      releaseCurrentClient(destroyClient);
+      if (unlockError && !primaryError) {
+        throw new DatabaseFailure(
+          'migration',
+          `Migration advisory lock release failed${formatSafePostgresDiagnostics(unlockError)}; connection destroyed.`
+        );
+      }
     }
   }
 }

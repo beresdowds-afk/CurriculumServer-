@@ -206,6 +206,8 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [customerStatusNotice, setCustomerStatusNotice] = useState<string>('');
   const [customerSubmission, setCustomerSubmission] = useState<CustomerSubmissionSummary | null>(null);
   const [customerEntitlementId, setCustomerEntitlementId] = useState<string>('');
+  const [approvedIiapeProfile, setApprovedIiapeProfile] = useState<{ id: string; version: number } | null>(null);
+  const [proposalBillingPeriod, setProposalBillingPeriod] = useState<'annual' | 'monthly' | 'lease_to_own'>('annual');
   const [customerPaymentStatus, setCustomerPaymentStatus] = useState<CustomerCommercialPaymentStatus | null>(null);
   const [selectedPaymentProvider, setSelectedPaymentProvider] = useState<'paystack' | 'flutterwave'>('paystack');
   const [paymentCheckoutUrl, setPaymentCheckoutUrl] = useState<string>('');
@@ -247,6 +249,28 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   useEffect(() => {
     planReferenceRef.current = planReference;
   }, [planReference]);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    // Detect payment checkout redirect reference strictly for server-side verification lookup.
+    // NEVER trust redirect query parameters such as status=success or paid=true.
+    const params = new URLSearchParams(window.location.search);
+    const returnedRef = (params.get('reference') || params.get('trxref') || '').trim();
+    const returnedEntitlementId = (params.get('entitlement_id') || params.get('entitlementId') || '').trim();
+    const returnedProvider = (params.get('provider') || '').trim().toLowerCase();
+    if (returnedProvider === 'paystack' || returnedProvider === 'flutterwave') {
+      setSelectedPaymentProvider(returnedProvider);
+    }
+    if (returnedEntitlementId && !customerEntitlementId) {
+      setCustomerEntitlementId(returnedEntitlementId);
+    }
+    if (returnedRef) {
+      setPaymentReferenceInput(returnedRef);
+      setCommercialActionNotice(
+        `Returned from payment checkout with reference ${returnedRef}. Browser redirect parameters are never trusted as proof of settlement — trigger independent server verification to confirm payment.`
+      );
+    }
+  }, [isOpen, customerEntitlementId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -742,6 +766,12 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
             }
           : prev
       );
+      if (typeof json.data.iiapeProfileId === 'string' && json.data.iiapeProfileId) {
+        setApprovedIiapeProfile({
+          id: json.data.iiapeProfileId,
+          version: Number(json.data.iiapeProfileVersion || 1)
+        });
+      }
       if (typeof json.data.commercialEntitlementId === 'string' && json.data.commercialEntitlementId) {
         setCustomerEntitlementId(json.data.commercialEntitlementId);
         try {
@@ -761,6 +791,42 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       setError('Unable to refresh your school registration request status.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleCreateCommercialProposal = async () => {
+    if (!customerToken || !customerSubmission?.applicationId || !approvedIiapeProfile) return;
+    setCommercialActionBusy(true);
+    setCommercialActionNotice('');
+    try {
+      // Strictly omit client-computed financial amounts; server derives authoritative pricing from published Price Book.
+      const created = await commercialBillingClient.createCustomerCommercialProposal(customerToken, {
+        onboardingApplicationId: customerSubmission.applicationId,
+        iiapeProfileId: approvedIiapeProfile.id,
+        iiapeProfileVersion: approvedIiapeProfile.version,
+        serviceId: planReference.startsWith('PLAN_') ? planReference : undefined,
+        expectedPriceBookVersionId: priceBookVersionId || undefined,
+        currency: configuration.currency || 'NGN',
+        billingPeriod: proposalBillingPeriod
+      });
+      const createdId = typeof created.id === 'string' ? created.id : '';
+      if (createdId) {
+        setCustomerEntitlementId(createdId);
+        const payStatus = await commercialBillingClient.getCustomerCommercialEntitlementStatus(
+          customerToken,
+          createdId
+        );
+        setCustomerPaymentStatus(payStatus);
+        setCommercialActionNotice(
+          'Authoritative commercial proposal generated from the published Price Book. Review and explicitly accept the agreement to issue your invoice.'
+        );
+      }
+    } catch (err) {
+      setCommercialActionNotice(
+        err instanceof Error ? err.message : 'Unable to generate authoritative commercial proposal.'
+      );
+    } finally {
+      setCommercialActionBusy(false);
     }
   };
 
@@ -2124,6 +2190,38 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                 <div><dt className="text-slate-400">Submitted At</dt><dd>{new Date(customerSubmission.submittedAt).toLocaleString()}</dd></div>
                 <div><dt className="text-slate-400">Autonomous Infrastructure</dt><dd>Disabled (Human-in-the-loop approval mandatory)</dd></div>
               </dl>
+              {!customerPaymentStatus && approvedIiapeProfile && (
+                <div className="border-t border-slate-800 pt-4 space-y-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-purple-300">
+                    Authoritative Commercial Proposal
+                  </h4>
+                  <p className="text-xs text-slate-300">
+                    Your architecture profile (v{approvedIiapeProfile.version}) is linked. Generate an immutable commercial quotation priced strictly from the published Price Book.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={proposalBillingPeriod}
+                      onChange={e => setProposalBillingPeriod(e.target.value as 'annual' | 'monthly' | 'lease_to_own')}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                    >
+                      <option value="annual">Annual Billing</option>
+                      <option value="monthly">Monthly Billing</option>
+                      <option value="lease_to_own">Lease-to-Own</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={commercialActionBusy}
+                      onClick={() => void handleCreateCommercialProposal()}
+                      className="rounded-lg bg-purple-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-60"
+                    >
+                      {commercialActionBusy ? 'Generating Proposal…' : 'Generate Authoritative Commercial Proposal'}
+                    </button>
+                  </div>
+                  {commercialActionNotice && (
+                    <p className="text-xs text-amber-200">{commercialActionNotice}</p>
+                  )}
+                </div>
+              )}
               {customerPaymentStatus && (
                 <div className="border-t border-slate-800 pt-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2156,6 +2254,35 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                       </dd>
                     </div>
                   </dl>
+                  {(customerPaymentStatus.commercialSnapshotHash ||
+                    customerPaymentStatus.receipts.length > 0 ||
+                    customerPaymentStatus.subscription) && (
+                    <dl className="grid gap-2 text-xs sm:grid-cols-3">
+                      {customerPaymentStatus.commercialSnapshotHash && (
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-2">
+                          <dt className="text-slate-400">Commercial Snapshot</dt>
+                          <dd className="font-mono text-slate-200">{customerPaymentStatus.commercialSnapshotHash.slice(0, 16)}…</dd>
+                        </div>
+                      )}
+                      {customerPaymentStatus.receipts.length > 0 && (
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-2">
+                          <dt className="text-slate-400">Verified Receipt</dt>
+                          <dd className="font-mono text-emerald-300">
+                            {String((customerPaymentStatus.receipts[0] as Record<string, unknown>)?.receiptNumber || 'Issued')}
+                          </dd>
+                        </div>
+                      )}
+                      {customerPaymentStatus.subscription && (
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-2">
+                          <dt className="text-slate-400">Subscription Lifecycle</dt>
+                          <dd className="text-emerald-200">
+                            {String((customerPaymentStatus.subscription as Record<string, unknown>)?.status || 'active')} · Next{' '}
+                            {String((customerPaymentStatus.subscription as Record<string, unknown>)?.nextBillingDate || 'scheduled')}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
                   {customerPaymentStatus.agreementStatus === 'proposed' && (
                     <button
                       type="button"

@@ -1,4 +1,4 @@
-export type EducationLevel = 'jss' | 'sss' | 'all';
+export type EducationLevel = 'primary' | 'jss' | 'sss' | 'all';
 
 export type SubjectField = 
   | 'core'
@@ -10,12 +10,21 @@ export type SubjectField =
   | 'vocational';
 
 export type ClassGrade = 
+  | 'Primary 1'
+  | 'Primary 2'
+  | 'Primary 3'
+  | 'Primary 4'
+  | 'Primary 5'
+  | 'Primary 6'
   | 'JSS 1' 
   | 'JSS 2' 
   | 'JSS 3' 
   | 'SS 1' 
   | 'SS 2' 
-  | 'SS 3';
+  | 'SS 3'
+  | 'SSS 1'
+  | 'SSS 2'
+  | 'SSS 3';
 
 export type Term = 'Term 1' | 'Term 2' | 'Term 3';
 
@@ -114,7 +123,7 @@ export interface SubjectCurriculum {
   id: string;
   name: string;
   code: string;
-  level: 'jss' | 'sss';
+  level: 'primary' | 'jss' | 'sss';
   field: SubjectField;
   description: string;
   isCompulsory: boolean;
@@ -177,7 +186,7 @@ export interface NerdcCurriculumDiff {
   subjectId: string;
   subjectName: string;
   subjectCode?: string;
-  level: 'jss' | 'sss';
+  level: 'primary' | 'jss' | 'sss';
   field: SubjectField;
   changeType: 'added' | 'updated' | 'verified' | 'realigned';
   details: string;
@@ -214,7 +223,7 @@ export interface NerdcAnnualSyncReport {
   executionId: string;
   timestamp: string;
   durationMs: number;
-  status: 'success' | 'failed';
+  status: 'success' | 'partial_success' | 'failed';
   subjectsProcessed: number;
   themesProcessed: number;
   topicsProcessed: number;

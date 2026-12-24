@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "node scripts/dev-server.mjs",
     "dev:server": "vite --config vite.server.config.ts",
     "dev:flow": "vite --config vite.flow.config.ts",
     "build": "npm run build:backend && npm run build:server && npm run build:server:runtime && npm run build:flow && npm run build:flow:runtime",

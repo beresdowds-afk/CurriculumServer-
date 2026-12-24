@@ -98,6 +98,7 @@ export interface CfipreAilOrchestratorSubmissionHook {
     optionalCapabilities?: readonly string[];
     compositionHash?: string;
     priceBookVersion?: string | null;
+    commercialEntitlementId?: string | null;
     correlationId?: string;
     actorUserId: string;
     actorEmail?: string;
@@ -1433,6 +1434,7 @@ export class CfipreAiIntelligenceService {
 
     const mutable = session as {
       internalApproval: CfipreAilSessionState['internalApproval'];
+      commercialStages: CfipreAilSessionState['commercialStages'];
       lifecycleState: CfipreAilSessionState['lifecycleState'];
       updatedAt: string;
     };
@@ -1446,6 +1448,16 @@ export class CfipreAiIntelligenceService {
       piamApprovalId: input.piamApprovalId ?? null,
       note: input.note?.trim() || null,
       recordedAt: now
+    };
+    mutable.commercialStages = {
+      ...session.commercialStages,
+      internalPlatformAdminApproval: input.decision,
+      provisioningAuthorization:
+        input.decision === 'rejected'
+          ? 'blocked'
+          : session.commercialEntitlement.active
+            ? 'authorized'
+            : 'awaiting_payment_or_entitlement'
     };
     if (input.decision === 'rejected') {
       mutable.lifecycleState = 'PROVISIONING_FAILED';
@@ -1552,7 +1564,12 @@ export class CfipreAiIntelligenceService {
         paymentInitialization:
           check.mode === 'authorized_zero_payment' ? session.commercialStages.paymentInitialization : 'initialized',
         paymentSettlement: check.mode === 'authorized_zero_payment' ? 'zero_payment_authorized' : 'verified',
-        provisioningAuthorization: 'authorized'
+        provisioningAuthorization:
+          selectedOption.requiresInternalHumanApproval && session.internalApproval.status !== 'approved'
+            ? session.internalApproval.status === 'rejected'
+              ? 'blocked'
+              : 'awaiting_internal_approval'
+            : 'authorized'
       };
     } else if (
       !session.commercialEntitlement.active ||
@@ -1651,6 +1668,7 @@ export class CfipreAiIntelligenceService {
       lifecycleState: CfipreAilSessionState['lifecycleState'];
       execution: CfipreAilSessionState['execution'];
       internalApproval: CfipreAilSessionState['internalApproval'];
+      commercialStages: CfipreAilSessionState['commercialStages'];
       updatedAt: string;
     };
 
@@ -1666,6 +1684,32 @@ export class CfipreAiIntelligenceService {
     const needsInternalHumanApproval =
       selectedOption.requiresInternalHumanApproval || contract.requiresHumanApproval;
 
+    if (needsInternalHumanApproval && session.internalApproval.status === 'rejected') {
+      mutable.commercialStages = {
+        ...session.commercialStages,
+        internalPlatformAdminApproval: 'rejected',
+        provisioningAuthorization: 'blocked'
+      };
+      mutable.lifecycleState = 'PROVISIONING_FAILED';
+      mutable.updatedAt = now;
+      this.emitAudit(
+        session,
+        caller.userId,
+        'PROVISIONING_OR_VERIFICATION_FAILED',
+        'Provisioning blocked: mandatory independent internal Platform Administrator / PIAM approval was rejected.',
+        {
+          contractId: contract.contractId,
+          contractHash: contract.contractHash,
+          deploymentTarget: selectedOption.deploymentTarget
+        }
+      );
+      throw new CfipreAilError(
+        'PROVISIONING_BLOCKED',
+        'Standalone dedicated infrastructure provisioning was rejected during internal Platform Administrator / PIAM governance review.',
+        403
+      );
+    }
+
     if (needsInternalHumanApproval && session.internalApproval.status !== 'approved') {
       mutable.internalApproval = {
         ...session.internalApproval,
@@ -1675,6 +1719,11 @@ export class CfipreAiIntelligenceService {
           selectedOption.internalApprovalReason ||
           'Standalone dedicated infrastructure requires independent internal human/PIAM approval.'
       };
+      mutable.commercialStages = {
+        ...session.commercialStages,
+        internalPlatformAdminApproval: 'pending_internal_approval',
+        provisioningAuthorization: 'awaiting_internal_approval'
+      };
       mutable.lifecycleState = 'AWAITING_INTERNAL_HUMAN_APPROVAL';
       mutable.updatedAt = now;
 
@@ -1682,7 +1731,7 @@ export class CfipreAiIntelligenceService {
         session,
         caller.userId,
         'INTERNAL_APPROVAL_REQUESTED',
-        'Customer billing approval recorded; standalone dedicated infrastructure queued for mandatory independent internal human/PIAM approval.',
+        'Customer commercial entitlement verified; standalone dedicated infrastructure queued for mandatory independent internal human/PIAM approval.',
         {
           contractId: contract.contractId,
           contractHash: contract.contractHash,
@@ -1695,13 +1744,19 @@ export class CfipreAiIntelligenceService {
         role: 'assistant',
         inputMode: 'text',
         content:
-          `Your billing approval has been recorded and CFIPRE contract ${contract.contractId} is locked. ` +
+          `Your commercial entitlement is verified and CFIPRE contract ${contract.contractId} is locked. ` +
           `Because ${selectedOption.label} provisions standalone dedicated infrastructure, it is now awaiting independent internal human/PIAM approval before execution begins. Customer billing approval does not bypass internal infrastructure governance.`,
         timestamp: now
       });
 
       return session;
     }
+
+    mutable.commercialStages = {
+      ...session.commercialStages,
+      internalPlatformAdminApproval: needsInternalHumanApproval ? 'approved' : 'not_required',
+      provisioningAuthorization: 'authorized'
+    };
 
     // 5. Mandatory handoff to the authoritative Feature Provisioning Orchestrator (WP3 invariant).
     // Direct CFIPRE execution without an authoritative Orchestrator run ID is strictly prohibited.
@@ -1759,6 +1814,7 @@ export class CfipreAiIntelligenceService {
         optionalCapabilities: [...campusLogisticsCapabilities],
         compositionHash: selectedOption.snapshotHash,
         priceBookVersion: selectedOption.financialBreakdown.priceBookVersionCode ?? null,
+        commercialEntitlementId: session.commercialEntitlement.entitlementId,
         correlationId: `corr_${session.sessionId}_${contract.contractHash.slice(0, 12)}`,
         actorUserId: caller.userId,
         actorEmail: caller.email,

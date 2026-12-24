@@ -282,7 +282,37 @@ TamperEvidentAuditService.setServerBackend(serverAuditLedger);
 
 const app = express();
 app.set('trust proxy', 1);
-const PORT = Number(process.env.PORT) || 3000;
+const resolveServerPort = (): number => {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--port' || arg === '-p') {
+      const parsed = Number(argv[i + 1]);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) return parsed;
+    } else if (arg.startsWith('--port=')) {
+      const parsed = Number(arg.slice('--port='.length));
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) return parsed;
+    }
+  }
+  const envPort = Number(process.env.PORT);
+  return Number.isInteger(envPort) && envPort > 0 && envPort <= 65535 ? envPort : 3000;
+};
+const resolveServerHost = (): string => {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--host' && argv[i + 1] && !argv[i + 1].startsWith('-')) {
+      return argv[i + 1];
+    }
+    if (arg.startsWith('--host=')) {
+      const val = arg.slice('--host='.length).trim();
+      if (val) return val;
+    }
+  }
+  return '0.0.0.0';
+};
+const PORT = resolveServerPort();
+const HOST = resolveServerHost();
 const requireTrustedTenantContext = (req: Request): VerifiedTenantPrincipal => {
   if (!req.trustedTenantContext) {
     throw new Error('Verified tenant security context is required.');
@@ -4971,21 +5001,193 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
     return;
   }
 
-  // 3. Enforce authoritative published Price Book and commercial payment / deferred credit authorization.
+  // 3. Enforce authoritative published Price Book, backend payment settlement, and commercial entitlement verification.
   const commercialEngine = getCommercialPlatformEngine();
+  const rawCommercialPayload =
+    req.body && typeof req.body === 'object' && req.body.commercial && typeof req.body.commercial === 'object'
+      ? (req.body.commercial as Record<string, unknown>)
+      : {};
+  const explicitEntitlementId =
+    typeof rawCommercialPayload.entitlementId === 'string' && rawCommercialPayload.entitlementId.trim()
+      ? rawCommercialPayload.entitlementId.trim()
+      : null;
   const referencesPriceBookPlan =
     Boolean(request.commercial.priceBookVersionId) ||
     Boolean(request.commercial.serviceId) ||
     request.commercial.planReference.startsWith('PLAN_') ||
     request.commercial.planReference.startsWith('plan_');
+  const hasCommercialProofOrEntitlement =
+    Boolean(request.commercial.paymentReference?.trim()) ||
+    Boolean(request.commercial.deferredPaymentAuthorization) ||
+    Boolean(explicitEntitlementId);
   const strictCommercialMode = process.env.STRICT_COMMERCIAL_AUTHORIZATION === 'true';
 
-  if (referencesPriceBookPlan || strictCommercialMode) {
+  if (referencesPriceBookPlan || strictCommercialMode || hasCommercialProofOrEntitlement) {
+    const billingEngine = getBillingRemediationEngine();
+    const pool = getOptionalPool();
     const commercialEval = await verifyCommercialAuthorization(
       request,
       {
-        priceBookAuthority: commercialEngine,
-        requirePaymentOrDeferredAuthorization: strictCommercialMode
+        priceBookAuthority: referencesPriceBookPlan ? commercialEngine : undefined,
+        requirePaymentOrDeferredAuthorization: strictCommercialMode || hasCommercialProofOrEntitlement,
+        verifyBackendPayment: async ({ paymentReference, expectedAmountMinor, currency }) => {
+          const tx = billingEngine.getTransactionByReference(paymentReference);
+          if (!tx) {
+            return {
+              settled: false,
+              reference: paymentReference,
+              reason: `Payment reference '${paymentReference}' was not found in the authoritative billing ledger.`
+            };
+          }
+          if (tx.currency.toUpperCase() !== currency.toUpperCase()) {
+            return {
+              settled: false,
+              reference: paymentReference,
+              provider: tx.provider,
+              currency: tx.currency,
+              settledAmountMinor: tx.amountMinor,
+              reason: `Settled currency '${tx.currency}' does not match provisioning currency '${currency}'.`
+            };
+          }
+          if (tx.status === 'pending') {
+            return {
+              settled: false,
+              reference: paymentReference,
+              provider: tx.provider,
+              currency: tx.currency,
+              settledAmountMinor: tx.amountMinor,
+              reason: `Payment reference '${paymentReference}' is still pending independent settlement confirmation.`
+            };
+          }
+          if (tx.status !== 'settled') {
+            return {
+              settled: false,
+              reference: paymentReference,
+              provider: tx.provider,
+              currency: tx.currency,
+              settledAmountMinor: tx.amountMinor,
+              reason: `Payment reference '${paymentReference}' is in non-settled status '${tx.status}'.`
+            };
+          }
+          if (expectedAmountMinor !== undefined && tx.amountMinor < expectedAmountMinor) {
+            return {
+              settled: false,
+              reference: paymentReference,
+              provider: tx.provider,
+              currency: tx.currency,
+              settledAmountMinor: tx.amountMinor,
+              reason: `Settled amount (${tx.amountMinor}) is less than authoritative invoice amount (${expectedAmountMinor}).`
+            };
+          }
+          const receipts = billingEngine.getReceiptsForInvoice(tx.invoiceId);
+          return {
+            settled: true,
+            reference: paymentReference,
+            provider: tx.provider,
+            settledAmountMinor: tx.amountMinor,
+            currency: tx.currency,
+            receiptNumber: receipts[0]?.receiptNumber
+          };
+        },
+        assertCommercialEntitlement: async ({ paymentReference, deferredAuthorizationId }) => {
+          if (!explicitEntitlementId && !strictCommercialMode) {
+            return { valid: true };
+          }
+          if (!pool) {
+            return {
+              valid: false,
+              httpStatus: 503,
+              code: 'DATABASE_UNAVAILABLE',
+              reason: 'PostgreSQL persistence is unavailable to verify commercial entitlement fail-closed.'
+            };
+          }
+          try {
+            const lookup = explicitEntitlementId
+              ? await pool.query<Record<string, unknown>>(
+                  `SELECT id, customer_id, onboarding_application_id, iiape_profile_id, iiape_profile_version,
+                          composition_hash, proposal_json, payment_reference, settlement_status, zero_payment_authorized_by
+                   FROM production.customer_commercial_entitlements
+                   WHERE id = $1
+                   LIMIT 1`,
+                  [explicitEntitlementId]
+                )
+              : paymentReference
+                ? await pool.query<Record<string, unknown>>(
+                    `SELECT id, customer_id, onboarding_application_id, iiape_profile_id, iiape_profile_version,
+                            composition_hash, proposal_json, payment_reference, settlement_status, zero_payment_authorized_by
+                     FROM production.customer_commercial_entitlements
+                     WHERE payment_reference = $1
+                     LIMIT 1`,
+                    [paymentReference]
+                  )
+                : { rows: [] as Record<string, unknown>[] };
+            const row = lookup.rows[0];
+            if (!row) {
+              return {
+                valid: false,
+                httpStatus: 402,
+                code: 'ENTITLEMENT_NOT_FOUND',
+                reason: explicitEntitlementId
+                  ? `Commercial entitlement '${explicitEntitlementId}' was not found.`
+                  : 'No active commercial entitlement exists for this school provisioning request.'
+              };
+            }
+            if (deferredAuthorizationId && String(row.settlement_status) !== 'zero_payment_authorized') {
+              return {
+                valid: false,
+                httpStatus: 403,
+                code: 'ZERO_PAYMENT_NOT_AUTHORIZED',
+                reason: 'Deferred or zero-payment provisioning requires an explicitly recorded Platform Administrator zero-payment authorization on the entitlement.'
+              };
+            }
+            const proposalJson =
+              row.proposal_json && typeof row.proposal_json === 'object'
+                ? (row.proposal_json as Record<string, unknown>)
+                : {};
+            const entitlementService = new CommercialEntitlementService(pool, {
+              priceBookAuthority: commercialEngine,
+              billingEngine
+            });
+            const verified = await entitlementService.assertProvisioningEntitlementValid({
+              entitlementId: String(row.id),
+              customerId: String(row.customer_id),
+              onboardingApplicationId: String(row.onboarding_application_id),
+              iiapeProfileId: String(row.iiape_profile_id),
+              iiapeProfileVersion: Number(row.iiape_profile_version),
+              compositionHash: String(row.composition_hash),
+              expectedSnapshotHash:
+                typeof proposalJson.commercialSnapshotHash === 'string'
+                  ? proposalJson.commercialSnapshotHash
+                  : undefined
+            });
+            return {
+              valid: true,
+              entitlementId: verified.id,
+              snapshotHash:
+                typeof verified.proposal.commercialSnapshotHash === 'string'
+                  ? verified.proposal.commercialSnapshotHash
+                  : undefined
+            };
+          } catch (err) {
+            if (err instanceof CommercialEntitlementError) {
+              return {
+                valid: false,
+                httpStatus: err.httpStatus,
+                code: err.code,
+                reason: err.message
+              };
+            }
+            return {
+              valid: false,
+              httpStatus: 503,
+              code: 'COMMERCIAL_ENTITLEMENT_VERIFICATION_ERROR',
+              reason:
+                err instanceof Error
+                  ? err.message
+                  : 'Unable to verify commercial entitlement; provisioning blocked fail-closed.'
+            };
+          }
+        }
       },
       req.body
     );
@@ -5772,7 +5974,12 @@ const rejectTenantCentralModification = (serviceName: 'curriculum' | 'textbooks'
 ];
 
 app.all('/api/v1/shared/curriculum*', (req: Request, res: Response, next: express.NextFunction) => {
-  if (req.method !== 'GET' && !(req.method === 'POST' && req.path === '/api/v1/shared/curriculum/authorization')) {
+  const tenantScopedWritePaths = new Set([
+    '/api/v1/shared/curriculum/authorization',
+    '/api/v1/shared/curriculum/adoptions',
+    '/api/v1/shared/curriculum/consumer-references'
+  ]);
+  if (req.method !== 'GET' && !(req.method === 'POST' && tenantScopedWritePaths.has(req.path))) {
     const handlers = rejectTenantCentralModification('curriculum');
     handlers[0](req, res, () => (handlers[1] as express.RequestHandler)(req, res, next));
     return;
@@ -6039,6 +6246,131 @@ app.get(
   }
 );
 
+app.get(
+  '/api/v1/shared/curriculum/authoritative',
+  requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await getCentralCurriculumService().retrieval.getAuthoritativePublishedCurriculum(
+        requireTrustedTenantContext(req),
+        {
+          educationLevel: req.query.educationLevel as 'primary' | 'jss' | 'sss' | 'all' | undefined,
+          classGrade: req.query.classGrade as string | undefined,
+          subjectId: req.query.subjectId as string | undefined,
+          subjectName: (req.query.subjectName || req.query.subjectCode) as string | undefined,
+          frameworkId: req.query.frameworkId as string | undefined,
+          versionId: req.query.versionId as string | undefined,
+          academicSession: (req.query.academicSession || req.query.academicYear) as string | undefined,
+          topicId: req.query.topicId as string | undefined,
+          objectiveId: req.query.objectiveId as string | undefined,
+          competencyId: req.query.competencyId as string | undefined,
+          allowHistoricalVersion: req.query.allowHistoricalVersion === 'true'
+        }
+      );
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+    } catch (err: unknown) {
+      const isBlocked = err instanceof CentralCurriculumError && (err.code === 'NOT_FOUND' || err.code === 'VALIDATION_ERROR');
+      res.status(isBlocked ? 422 : 503).json({
+        success: false,
+        error: (err instanceof Error ? err.message : String(err)) || 'Approved published curriculum unavailable',
+        code: isBlocked ? 'CURRICULUM_UNAVAILABLE_BLOCKED' : 'CURRICULUM_SERVICE_UNAVAILABLE'
+      });
+    }
+  }
+);
+
+app.get(
+  '/api/v1/shared/curriculum/adoptions',
+  requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
+  async (req: Request, res: Response) => {
+    try {
+      const levelRaw = req.query.educationLevelCode as string | undefined;
+      const educationLevelCode =
+        levelRaw === 'primary' || levelRaw === 'jss' || levelRaw === 'sss' || levelRaw === 'all'
+          ? levelRaw
+          : undefined;
+      const data = await getCentralCurriculumService().schoolAdoption.listAdoptions(
+        requireTrustedTenantContext(req),
+        {
+          applicationInstanceId: req.query.applicationInstanceId as string | undefined,
+          educationLevelCode,
+          classGradeName: req.query.classGradeName as string | undefined
+        }
+      );
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Curriculum adoption store unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    }
+  }
+);
+
+app.post(
+  '/api/v1/shared/curriculum/adoptions',
+  requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
+  async (req: Request, res: Response) => {
+    try {
+      const principal = requireTrustedTenantContext(req);
+      const levelRaw = String(req.body?.educationLevelCode || 'all');
+      const educationLevelCode: 'primary' | 'jss' | 'sss' | 'all' =
+        levelRaw === 'primary' || levelRaw === 'jss' || levelRaw === 'sss' || levelRaw === 'all'
+          ? levelRaw
+          : 'all';
+      const data = await getCentralCurriculumService().schoolAdoption.recordAdoptionDecision(principal, {
+        applicationInstanceId: String(req.body?.applicationInstanceId || principal.applicationInstanceId || ''),
+        schoolId: req.body?.schoolId ?? null,
+        frameworkId: String(req.body?.frameworkId || ''),
+        educationLevelCode,
+        classGradeName: String(req.body?.classGradeName || ''),
+        subjectId: req.body?.subjectId ?? null,
+        adoptedCurriculumVersionId: String(req.body?.adoptedCurriculumVersionId || ''),
+        effectiveDate: req.body?.effectiveDate
+      });
+      res.status(200).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+    } catch (err: unknown) {
+      const status = err instanceof CentralCurriculumError ? 400 : 503;
+      res.status(status).json({
+        success: false,
+        error: (err instanceof Error ? err.message : String(err)) || 'Failed to record curriculum adoption decision',
+        code: err instanceof CentralCurriculumError ? err.code : 'CURRICULUM_ADOPTION_FAILED'
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/v1/shared/curriculum/consumer-references',
+  requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
+  async (req: Request, res: Response) => {
+    try {
+      const principal = requireTrustedTenantContext(req);
+      const levelRaw = String(req.body?.educationLevelCode || 'all');
+      const educationLevelCode: 'primary' | 'jss' | 'sss' | 'all' =
+        levelRaw === 'primary' || levelRaw === 'jss' || levelRaw === 'sss' || levelRaw === 'all'
+          ? levelRaw
+          : 'all';
+      const data = await getCentralCurriculumService().schoolAdoption.recordConsumerReference(principal, {
+        applicationInstanceId: String(req.body?.applicationInstanceId || principal.applicationInstanceId || ''),
+        consumerType: req.body?.consumerType || req.body?.consumerModule || 'lesson_note',
+        consumerArtifactId: String(req.body?.consumerArtifactId || req.body?.consumerRecordId || ''),
+        curriculumVersionId: String(req.body?.curriculumVersionId || ''),
+        educationLevelCode,
+        classGradeName: String(req.body?.classGradeName || ''),
+        subjectId: String(req.body?.subjectId || ''),
+        topicIds: Array.isArray(req.body?.topicIds) ? req.body.topicIds : [],
+        objectiveIds: Array.isArray(req.body?.objectiveIds) ? req.body.objectiveIds : []
+      });
+      res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+    } catch (err: unknown) {
+      const status = err instanceof CentralCurriculumError ? 400 : 503;
+      res.status(status).json({
+        success: false,
+        error: (err instanceof Error ? err.message : String(err)) || 'Failed to record curriculum consumer provenance',
+        code: err instanceof CentralCurriculumError ? err.code : 'CURRICULUM_PROVENANCE_FAILED'
+      });
+    }
+  }
+);
+
 // -------------------------------------------------------------
 // STAGE 2: CENTRAL TEXTBOOK RETRIEVAL API (/api/v1/shared/textbooks/*)
 // Published-only visibility for school tenants.
@@ -6239,6 +6571,164 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/supersede', requirePro
     const errObj = (err ?? {}) as { code?: string; message?: string };
     const status = err instanceof CentralCurriculumError && errObj.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Supersession failed', code: errObj?.code || 'SUPERSESSION_FAILED' });
+  }
+});
+
+// -------------------------------------------------------------
+// FOUNDATIONAL NERDC CURRICULUM ACQUISITION & GOVERNANCE APIS (Platform Admin Only)
+// -------------------------------------------------------------
+app.get('/api/v1/platform/shared/curriculum/acquisition/sources', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(requireTrustedTenantContext(req));
+    await orchestrator.seedOfficialNerdcSourcesIfEmpty();
+    const sources = await orchestrator.listSources({
+      activeOnly: req.query.activeOnly === 'true',
+      educationLevelCode: req.query.educationLevel as 'primary' | 'jss' | 'sss' | 'all' | undefined
+    });
+    res.json({ success: true, data: { total: sources.length, sources }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Acquisition sources unavailable', code: 'ACQUISITION_SERVICE_UNAVAILABLE' });
+  }
+});
+
+app.post('/api/v1/platform/shared/curriculum/acquisition/sources', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(requireTrustedTenantContext(req));
+    const source = await orchestrator.registerOfficialSource(req.body);
+    res.status(201).json({ success: true, data: source, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(400).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Source registration rejected', code: 'SOURCE_VALIDATION_FAILED' });
+  }
+});
+
+app.post('/api/v1/platform/shared/curriculum/acquisition/jobs', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const principal = requireTrustedTenantContext(req);
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(principal);
+    const job = await orchestrator.runAcquisitionJob({
+      jobType: req.body?.jobType || 'ANNUAL_FULL_ACQUISITION',
+      triggerMode: req.body?.triggerMode || 'MANUAL_ADMIN',
+      actor: principal.email || principal.userId || 'platform_admin',
+      idempotencyKey: req.body?.idempotencyKey,
+      sourceIds: Array.isArray(req.body?.sourceIds) ? req.body.sourceIds : undefined,
+      educationLevelCode: req.body?.targetEducationLevel || req.body?.educationLevelCode,
+      classGradeName: req.body?.targetClassGrade || req.body?.classGradeName,
+      subjectName: req.body?.targetSubjectName || req.body?.subjectName,
+      maxRetries: typeof req.body?.maxRetries === 'number' ? req.body.maxRetries : undefined
+    });
+    res.status(200).json({ success: true, data: job, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(400).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Acquisition job failed', code: 'ACQUISITION_JOB_FAILED' });
+  }
+});
+
+app.get('/api/v1/platform/shared/curriculum/acquisition/jobs', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(requireTrustedTenantContext(req));
+    const jobs = await orchestrator.listJobs({
+      status: req.query.status as Parameters<typeof orchestrator.listJobs>[0] extends { status?: infer S } ? S : undefined
+    });
+    const limit = parsePositiveInt(req.query.limit);
+    const sliced = limit ? jobs.slice(0, limit) : jobs;
+    res.json({ success: true, data: { total: jobs.length, jobs: sliced }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Acquisition jobs unavailable', code: 'ACQUISITION_SERVICE_UNAVAILABLE' });
+  }
+});
+
+app.post('/api/v1/platform/shared/curriculum/acquisition/jobs/:jobId/retry', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const principal = requireTrustedTenantContext(req);
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(principal);
+    const job = await orchestrator.resumeOrRetryJob(req.params.jobId, principal.email || principal.userId || 'platform_admin');
+    res.json({ success: true, data: job, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(400).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Job retry failed', code: 'ACQUISITION_JOB_RETRY_FAILED' });
+  }
+});
+
+app.get('/api/v1/platform/shared/curriculum/acquisition/documents', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(requireTrustedTenantContext(req));
+    const documents = await orchestrator.listDocuments({
+      sourceId: req.query.sourceId as string | undefined,
+      status: (req.query.status || req.query.lifecycleStatus) as Parameters<typeof orchestrator.listDocuments>[0] extends { status?: infer L } ? L : undefined
+    });
+    res.json({ success: true, data: { total: documents.length, documents }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Acquired documents unavailable', code: 'ACQUISITION_SERVICE_UNAVAILABLE' });
+  }
+});
+
+app.get('/api/v1/platform/shared/curriculum/acquisition/documents/:documentId/verify', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(requireTrustedTenantContext(req));
+    const verification = await orchestrator.verifyDocumentIntegrity(req.params.documentId);
+    res.json({ success: true, data: verification, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes('NOT_FOUND') ? 404 : 500).json({ success: false, error: msg, code: 'DOCUMENT_VERIFICATION_FAILED' });
+  }
+});
+
+app.post('/api/v1/platform/shared/curriculum/acquisition/documents/:documentId/reprocess', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const principal = requireTrustedTenantContext(req);
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(principal);
+    const result = await orchestrator.reprocessAcquiredDocument(
+      req.params.documentId,
+      principal.email || principal.userId || 'platform_admin'
+    );
+    res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(400).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Document reprocessing failed', code: 'DOCUMENT_REPROCESS_FAILED' });
+  }
+});
+
+app.get('/api/v1/platform/shared/curriculum/acquisition/changes', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(requireTrustedTenantContext(req));
+    const changes = await orchestrator.listChangeRecords({
+      jobId: req.query.jobId as string | undefined,
+      editorialReviewStatus: req.query.editorialReviewStatus as Parameters<typeof orchestrator.listChangeRecords>[0] extends { editorialReviewStatus?: infer E } ? E : undefined
+    });
+    res.json({ success: true, data: { total: changes.length, changes }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Change records unavailable', code: 'ACQUISITION_SERVICE_UNAVAILABLE' });
+  }
+});
+
+app.post('/api/v1/platform/shared/curriculum/acquisition/changes/:changeId/review', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const principal = requireTrustedTenantContext(req);
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(principal);
+    const decision = req.body?.decision;
+    if (decision !== 'APPROVED' && decision !== 'REJECTED' && decision !== 'REQUEST_REPROCESSING') {
+      res.status(400).json({ success: false, error: 'decision must be APPROVED, REJECTED, or REQUEST_REPROCESSING', code: 'VALIDATION_FAILED' });
+      return;
+    }
+    const updated = await orchestrator.reviewChangeRecord({
+      changeId: req.params.changeId,
+      decision,
+      reviewerId: principal.userId || principal.tenantId || 'platform_admin',
+      reviewerEmail: principal.email || 'platform_admin',
+      reviewerRole: principal.role || 'platform_admin',
+      notes: String(req.body?.notes || '')
+    });
+    res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes('NOT_FOUND') ? 404 : 400).json({ success: false, error: msg, code: 'CHANGE_REVIEW_FAILED' });
+  }
+});
+
+app.get('/api/v1/platform/shared/curriculum/acquisition/coverage', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const orchestrator = getCentralCurriculumService().getAcquisitionOrchestrator(requireTrustedTenantContext(req));
+    const report = await orchestrator.getClassCoverageMatrix();
+    res.json({ success: true, data: report, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Coverage matrix unavailable', code: 'ACQUISITION_SERVICE_UNAVAILABLE' });
   }
 });
 
@@ -9258,7 +9748,8 @@ const sharedCfipreAilService = new CfipreAiIntelligenceService({
           selectedSuites: input.selectedSuites ?? [],
           selectedFeatureCount: input.selectedFeatures.length,
           deploymentTarget: input.deploymentTarget,
-          priceBookVersion: input.priceBookVersion ?? null
+          priceBookVersion: input.priceBookVersion ?? null,
+          commercialEntitlementId: input.commercialEntitlementId ?? null
         })
       });
       return { orchestratorRunId: run.runId };
@@ -9939,26 +10430,53 @@ async function startServer() {
   // Production unified-backend operates strictly as an API service (legacy combined root frontend retired).
   // In non-production local/sandbox preview, mount ONLY the standalone Curriculum Server application
   // (apps/curriculum-server via vite.server.config.ts) as the default preview while preserving /api/*.
+  // Initialize Vite asynchronously while binding the HTTP listener immediately so health checks and
+  // dev-server readiness probes succeed without waiting on Vite's cold startup.
+  let viteServerRef: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
   if (process.env.NODE_ENV !== 'production' && process.env.UNIFIED_BACKEND_API_ONLY !== 'true') {
-    const { createServer: createStandaloneServerPreview } = await import('vite');
-    const vite = await createStandaloneServerPreview({
-      configFile: path.resolve(process.cwd(), 'vite.server.config.ts'),
-      server: {
-        middlewareMode: true,
-        hmr: false,
-        fs: {
-          allow: [process.cwd()]
-        }
-      },
-      appType: 'spa'
+    const viteReadyPromise = import('vite')
+      .then(({ createServer: createStandaloneServerPreview }) =>
+        createStandaloneServerPreview({
+          configFile: path.resolve(process.cwd(), 'vite.server.config.ts'),
+          server: {
+            middlewareMode: true,
+            hmr: false,
+            ws: false,
+            watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
+            fs: {
+              allow: [process.cwd()]
+            }
+          },
+          appType: 'spa'
+        })
+      )
+      .then(vite => {
+        viteServerRef = vite;
+        return vite;
+      });
+    viteReadyPromise.catch(err => {
+      const safeMsg = err instanceof Error ? err.message : 'Vite preview initialization failed';
+      console.error(`[VitePreview] Initialization failed: ${safeMsg}`);
     });
+
     app.use((req: Request, res: Response, next: NextFunction) => {
-      if (!req.path.startsWith('/api') && req.path !== '/healthz' && req.path !== '/livez' && req.path !== '/readyz') {
-        res.setHeader('X-Curriculum-App', 'curriculum_server');
+      if (req.path.startsWith('/api') || req.path === '/healthz' || req.path === '/livez' || req.path === '/readyz') {
+        next();
+        return;
       }
-      next();
+      res.setHeader('X-Curriculum-App', 'curriculum_server');
+      if (viteServerRef) {
+        viteServerRef.middlewares(req, res, next);
+        return;
+      }
+      viteReadyPromise
+        .then(vite => {
+          vite.middlewares(req, res, next);
+        })
+        .catch(err => {
+          next(err);
+        });
     });
-    app.use(vite.middlewares);
   } else {
     app.get('/', (_req: Request, res: Response) => {
       res.status(200).json({
@@ -9976,14 +10494,22 @@ async function startServer() {
   // consistently maps to HTTP 503 and unexpected internal errors never leak stack traces or paths.
   app.use(expressGlobalErrorHandler);
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`CurriculumFlow Academic Server running on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`CurriculumFlow Academic Server running on http://${HOST}:${PORT}`);
   });
 
   const shutdown = () => {
-    getCmagRouters().getDeliveryEngine().stopWorker();
+    if (postgresRuntime.configured) {
+      try {
+        getCmagRouters().getDeliveryEngine().stopWorker();
+      } catch (err) {
+        console.error('CMAG worker shutdown failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
+    const closeVite = viteServerRef ? viteServerRef.close().catch(() => undefined) : Promise.resolve();
     server.close(() => {
       void Promise.allSettled([
+        closeVite,
         serverAuditLedger.flushPendingDurableWrites().catch(() => {
           console.error('Pending durable audit write flush failed during shutdown.');
         }),
@@ -10022,11 +10548,19 @@ async function startServer() {
             ]
           : [])
       ]).finally(() => {
-        void postgresRuntime.close().catch(() => {
-          console.error('PostgreSQL pool shutdown failed.');
-        });
+        void postgresRuntime
+          .close()
+          .catch(() => {
+            console.error('PostgreSQL pool shutdown failed.');
+          })
+          .finally(() => {
+            process.exit(0);
+          });
       });
     });
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
   };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
