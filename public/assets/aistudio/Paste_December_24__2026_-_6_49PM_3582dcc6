@@ -1,0 +1,882 @@
+MASTER IMPLEMENTATION DIRECTIVE
+
+Curriculum Server — CS-IIME Infrastructure Implementation, Management and Execution Engine
+
+1. YOUR ROLE
+
+Act as the principal software architect, senior backend engineer, infrastructure automation engineer, security engineer and integration-testing engineer responsible for implementing the complete CS-IIME integration within the existing Curriculum Server repository.
+
+Your assignment is to implement the CS-IIME architecture, integrate its governance and authorization dependencies, establish infrastructure execution adapters, and connect the system to Google Cloud Build as its authoritative execution component.
+
+This is an implementation assignment, not an architecture proposal.
+
+Your objective is to deliver working, tested application code and an evidence-backed integration-readiness report.
+
+2. FUNDAMENTAL ARCHITECTURAL AUTHORITY
+
+The following responsibility boundaries are mandatory and must be reflected throughout the implementation.
+
+Component| Exclusive or authoritative responsibility
+GitHub| Source-code repository, version control and source history
+CS-IIME| Infrastructure implementation orchestration and execution coordination
+Cloud Shell Governance Service| Script inventory, classification, integrity and execution eligibility
+PIAM| Identity, permissions, authorization and approval verification
+Execution Adapter Registry| Adapter registration and routing
+Infrastructure Execution Adapters| Provider-specific operation preparation and verification
+Google Cloud Build| Authoritative CI/CD, build, deployment and infrastructure execution
+Execution Verification Service| Independent infrastructure outcome verification
+Execution Ledger| Durable execution and governance records
+Audit Service| Traceable governance and execution evidence
+
+Cloud Build is the authoritative execution component of Curriculum Server.
+
+GitHub is strictly the source-code repository. It must not become an alternative execution environment.
+
+All application builds, controlled deployments, infrastructure scripts, provisioning operations and governed infrastructure mutations must be executed through their approved Google Cloud Build configurations.
+
+CS-IIME must coordinate and govern execution, but must not independently execute infrastructure mutations.
+
+No application service, developer tool or external integration may establish an alternative privileged execution route.
+
+3. CRITICAL IMPLEMENTATION CONSTRAINTS
+
+The implementation must distinguish between:
+
+1. Application code that can be implemented and tested in AI Studio.
+2. External integrations that can be implemented in code but require authenticated connectivity.
+3. Google Cloud infrastructure configurations that require GCP permissions.
+4. Privileged operations that require explicit human approval.
+
+Do not interpret unavailable GCP permissions as permission to bypass infrastructure requirements.
+
+Do not invent successful external integration results.
+
+Do not mark an integration operational merely because its adapter or API has been implemented.
+
+AI Studio must complete all feasible repository-level engineering work.
+
+However:
+
+- Do not assume AI Studio has unrestricted access to the user's GCP project.
+- Do not assume AI Studio can modify Cloud Build triggers or IAM policies.
+- Do not assume AI Studio can access production secrets.
+- Do not assume successful compilation proves Cloud Build connectivity.
+- Do not deploy production infrastructure to demonstrate integration.
+- Do not substitute AI Studio deployment for the approved Cloud Build delivery architecture.
+- Do not create alternative infrastructure execution services.
+
+Where GCP access is unavailable, implement the integration completely at code level, provide test doubles and integration tests, and produce exact operational instructions for subsequent authenticated testing.
+
+4. PHASE ZERO — REPOSITORY INSPECTION
+
+Before modifying anything, inspect the existing repository architecture.
+
+Prioritize:
+
+- "server/csiime/"
+- "deploy/cloud-build/"
+- "scripts/governance/"
+
+Also inspect:
+
+- Existing PIAM implementation.
+- Authentication and authorization middleware.
+- Approval-management services.
+- Infrastructure provisioning services.
+- Cloud Build integration.
+- Existing execution adapters.
+- Audit and logging infrastructure.
+- Database models and persistence mechanisms.
+- Existing infrastructure configuration.
+- Cloud Build triggers and build configurations.
+- Existing test suites.
+- Existing service-account references.
+
+Specifically inspect:
+
+"server/csiime/shellScriptGovernanceService.ts"
+
+"deploy/cloud-build/shell-script-controlled-execution.cloudbuild.yaml"
+
+"deploy/cloud-build/shell-script-governance-audit.cloudbuild.yaml"
+
+"deploy/cloud-build/shell-script-governance-triggers.yaml"
+
+These are existing implementation references, not permission to replace them blindly.
+
+Produce an implementation gap report identifying:
+
+1. Existing working components.
+2. Incomplete components.
+3. Missing components.
+4. Existing integration interfaces.
+5. Duplicate functionality.
+6. Required modifications.
+7. Dependencies on external GCP configuration.
+8. Dependencies on PIAM availability.
+9. Cloud Build integration requirements.
+10. Security and execution-authority risks.
+
+Preserve existing working functionality.
+
+Do not create duplicate services where an existing implementation can be extended.
+
+5. CS-IIME ORCHESTRATION IMPLEMENTATION
+
+Implement or complete the central CS-IIME orchestration service.
+
+Required capabilities:
+
+- Receive infrastructure implementation requests.
+- Validate request structure.
+- Generate unique execution IDs.
+- Resolve infrastructure providers.
+- Identify applicable scripts.
+- Identify execution adapters.
+- Invoke Cloud Shell Governance.
+- Request PIAM authorization.
+- Enforce approval requirements.
+- Generate execution contracts.
+- Submit approved executions to Cloud Build.
+- Monitor Cloud Build execution.
+- Verify results.
+- Update execution records.
+- Produce audit evidence.
+
+Implement a reliable execution state machine.
+
+Required states:
+
+REQUESTED
+GOVERNANCE_PENDING
+AUTHORIZATION_PENDING
+APPROVAL_PENDING
+READY_FOR_EXECUTION
+SUBMITTED
+BUILD_QUEUED
+EXECUTING
+EXECUTION_SUCCEEDED
+VERIFICATION_PENDING
+VERIFIED
+FAILED
+REJECTED
+CANCELLED
+
+Enforce valid state transitions.
+
+Prevent unauthorized transitions and duplicate submissions.
+
+A successful Cloud Build must not automatically be interpreted as successful infrastructure provisioning.
+
+6. CLOUD SHELL GOVERNANCE INTEGRATION
+
+Extend the existing Cloud Shell Governance Service.
+
+Implement:
+
+A. Script inventory.
+
+B. Script classification.
+
+C. SHA-256 integrity verification.
+
+D. Repository commit verification.
+
+E. Script-to-resource binding.
+
+F. Risk classification.
+
+G. Execution eligibility evaluation.
+
+H. Approval requirements.
+
+I. Adopt-before-create infrastructure checks.
+
+J. Governance audit records.
+
+Support these classifications:
+
+READ_ONLY
+VALIDATION
+CONFIGURATION
+PROVISIONING
+MODIFICATION
+DESTRUCTIVE
+MIGRATION
+
+Implement explicit eligibility outcomes:
+
+ELIGIBLE
+INELIGIBLE
+REQUIRES_APPROVAL
+REQUIRES_REVALIDATION
+REJECTED
+
+Fail closed.
+
+A modified script must not inherit an earlier approval.
+
+The approved script hash must be bound to the execution contract and reverified before execution.
+
+7. PIAM INTEGRATION
+
+Integrate with the actual existing PIAM implementation.
+
+Do not create an alternative authorization engine.
+
+Implement an appropriate PIAM adapter supporting:
+
+- Principal identity verification.
+- Principal status verification.
+- Service identity verification.
+- Permission evaluation.
+- Resource-level authorization.
+- Environment-level authorization.
+- Risk-based authorization.
+- Approval verification.
+- Authorization expiry.
+- Policy-version verification.
+
+Use the actual PIAM API contracts and existing authorization models.
+
+Do not invent API endpoints or claim that proposed response structures already exist.
+
+If an interface is missing, implement a clearly documented adapter boundary and identify the required PIAM-side implementation.
+
+Human approval must remain mandatory for:
+
+- Standalone school infrastructure provisioning.
+- Destructive infrastructure operations.
+- Privileged IAM modifications.
+- Other explicitly classified high-risk production operations.
+
+Approval must be bound to the exact execution plan and target resources.
+
+Any material execution-plan modification must invalidate the previous approval.
+
+8. INFRASTRUCTURE EXECUTION ADAPTER FRAMEWORK
+
+Implement a provider-independent execution adapter interface.
+
+Each adapter must support appropriate operations for:
+
+- Provider identification.
+- Resource inspection.
+- Resource adoption.
+- Configuration validation.
+- Execution-plan preparation.
+- Execution-contract generation.
+- Post-execution verification.
+
+Implement the initial adapters:
+
+A. Google Cloud infrastructure adapter.
+
+B. Cloud Build submission adapter.
+
+C. Database execution adapter.
+
+D. Application deployment adapter.
+
+The Google Cloud adapter should cover:
+
+- Cloud Run.
+- Cloud Build.
+- Artifact Registry.
+- IAM.
+- Secret Manager.
+- Cloud KMS.
+- Networking.
+- Cloud SQL where applicable.
+
+Respect existing Curriculum Server architecture decisions.
+
+The central Curriculum Server database remains on Supabase PostgreSQL.
+
+Do not migrate it to Cloud SQL.
+
+Do not introduce new service accounts unnecessarily.
+
+Reuse existing authorized identities wherever possible.
+
+Execution boundary: Infrastructure adapters prepare, validate and verify operations. Cloud Build executes approved infrastructure mutations.
+
+9. CLOUD BUILD — AUTHORITATIVE EXECUTION INTEGRATION
+
+This is the most important integration requirement.
+
+Implement the actual application-side Cloud Build submission adapter.
+
+Cloud Build must be the authoritative execution component for all approved CI/CD and infrastructure operations.
+
+The adapter must support:
+
+1. Authenticated Cloud Build access.
+2. Target project resolution.
+3. Build configuration resolution.
+4. Build service-account validation.
+5. Repository and commit verification.
+6. Script SHA-256 verification.
+7. CS-IIME decision verification.
+8. PIAM authorization verification.
+9. Approval verification.
+10. Execution-contract validation.
+11. Build submission.
+12. Build ID capture.
+13. Build status retrieval.
+14. Build result processing.
+15. Failure handling.
+16. Execution ledger updates.
+
+Use official Google Cloud Build APIs and supported authentication mechanisms.
+
+Do not embed service-account keys or credentials in application source code.
+
+Use Google-managed authentication where supported.
+
+The adapter must reject:
+
+- Missing governance decisions.
+- Missing authorization references.
+- Invalid approvals.
+- Expired authorization.
+- Modified scripts.
+- Invalid execution targets.
+- Unapproved build configurations.
+- Unsupported operations.
+
+The application must distinguish:
+
+SUBMISSION_SUCCEEDED
+BUILD_SUCCEEDED
+INFRASTRUCTURE_VERIFIED
+
+These represent three different stages.
+
+10. CLOUD BUILD CI/CD AUTHORITY
+
+Establish Cloud Build as the single authoritative execution environment for Curriculum Server.
+
+This authority must cover:
+
+- Application builds.
+- Container image builds.
+- Artifact Registry publishing.
+- Approved application deployments.
+- Infrastructure provisioning.
+- Infrastructure modifications.
+- Governed shell-script execution.
+- Approved database and infrastructure migrations.
+- Infrastructure validation and audit builds.
+
+GitHub must serve as the source repository connected to Cloud Build.
+
+Implement and verify the appropriate repository connection and trigger architecture.
+
+Where suitable, use the existing Developer Connect repository connection and existing Cloud Build infrastructure.
+
+Do not introduce another source-code hosting platform.
+
+Do not make application code depend on a second CI/CD authority.
+
+All Cloud Build configurations must:
+
+- Reference the approved GitHub repository.
+- Use verified source revisions.
+- Use approved build configurations.
+- Use the correct service accounts.
+- Enforce appropriate approval requirements.
+- Produce auditable build records.
+- Support build-status retrieval.
+- Preserve separation between routine deployments and privileged infrastructure execution.
+
+Cloud Build triggers must not become an alternative mechanism for bypassing CS-IIME and PIAM governance.
+
+Routine application deployment may use its designated approved Cloud Build pipeline.
+
+Privileged infrastructure execution must pass through CS-IIME governance and PIAM authorization.
+
+11. EXECUTION CONTRACT
+
+Implement a structured, immutable execution contract.
+
+It must bind:
+
+- Execution ID.
+- CS-IIME decision ID.
+- PIAM authorization ID.
+- Approval reference.
+- Operation type.
+- Script path.
+- Script SHA-256.
+- GitHub repository identity.
+- Full Git commit SHA.
+- Target GCP project.
+- Target environment.
+- Cloud Build configuration.
+- Build service account.
+- Execution mode.
+- Resource scope.
+- Policy version.
+
+The contract must be validated before submission and independently revalidated within the Cloud Build execution process.
+
+Do not trust caller-supplied authorization claims.
+
+Use authenticated verification against the authoritative governance and authorization records.
+
+12. THREE OPERATING MODES
+
+Implement three explicit execution modes.
+
+SIMULATION
+
+- Generate execution plans.
+- Evaluate governance.
+- Evaluate authorization requirements.
+- Produce execution contracts.
+- Do not submit infrastructure mutation builds.
+- Do not mutate infrastructure.
+
+VALIDATION
+
+- Execute permitted validation operations.
+- Submit controlled non-mutating validation builds where appropriate.
+- Verify governance and authorization integration.
+- Collect Cloud Build execution evidence.
+- Do not provision or modify production infrastructure.
+
+LIVE_EXECUTION
+
+- Require all governance checks.
+- Require valid PIAM authorization.
+- Require applicable human approvals.
+- Require valid execution contracts.
+- Submit through Cloud Build only.
+- Verify actual infrastructure outcomes.
+
+Default to SIMULATION.
+
+Never automatically promote an execution from SIMULATION or VALIDATION into LIVE_EXECUTION.
+
+13. CLOUD BUILD CONNECTIVITY TESTING
+
+Do not stop at implementing the submission adapter.
+
+Create a comprehensive testing framework that can demonstrate actual connectivity when valid credentials and permissions become available.
+
+Required testing sequence:
+
+1. Authentication availability.
+2. Target GCP project resolution.
+3. Cloud Build API accessibility.
+4. Repository connection verification.
+5. Build configuration resolution.
+6. Build service-account permission verification.
+7. Execution-contract validation.
+8. Governance reference validation.
+9. PIAM authorization validation.
+10. Controlled Cloud Build submission.
+11. Build ID retrieval.
+12. Build status monitoring.
+13. Build result retrieval.
+14. Execution ledger update.
+15. Audit evidence verification.
+
+For actual integration testing, use a dedicated non-mutating validation build.
+
+Do not submit production provisioning or destructive operations merely to test connectivity.
+
+If AI Studio cannot authenticate against the target GCP project:
+
+- Complete the adapter implementation.
+- Complete unit tests.
+- Complete mocked integration tests.
+- Complete contract tests.
+- Prepare a real connectivity test procedure.
+- Identify exact missing IAM permissions or configuration.
+- Mark live connectivity as NOT TESTED.
+
+Never report a simulated result as a live GCP test.
+
+14. EXECUTION LEDGER AND AUDIT
+
+Implement durable execution records.
+
+Each record should capture:
+
+- Execution ID.
+- Requesting principal.
+- Request timestamp.
+- Infrastructure operation.
+- Target resource.
+- Governance decision.
+- Script hash.
+- GitHub commit.
+- PIAM authorization.
+- Approval reference.
+- Execution adapter.
+- Cloud Build ID.
+- Build status.
+- Execution result.
+- Verification result.
+- Failure details.
+- Audit references.
+
+Use the existing database and persistence architecture.
+
+Do not introduce an unrelated database.
+
+Protect audit records against unauthorized modification.
+
+Implement idempotency and duplicate-submission protection.
+
+15. SECURITY REQUIREMENTS
+
+Implement:
+
+- Fail-closed authorization.
+- Least-privilege access.
+- Authenticated internal service communication.
+- Input validation.
+- Resource-level authorization.
+- Immutable execution references.
+- Replay protection.
+- Execution timeouts.
+- Controlled retry mechanisms.
+- Secret redaction.
+- Audit logging.
+- Secure credential handling.
+
+Do not expose:
+
+- Production secrets.
+- Master encryption keys.
+- Service-account credentials.
+- Other tenants' infrastructure information.
+
+Preserve the established Curriculum Server security architecture.
+
+SCME remains subject to its separate production-readiness requirements.
+
+Do not bypass SCME or introduce alternative central-secret access mechanisms.
+
+16. GCP INFRASTRUCTURE LIMITATIONS
+
+This section is mandatory.
+
+AI Studio must distinguish between implementation and operational activation.
+
+The following can be implemented in the repository without privileged GCP access:
+
+- CS-IIME services.
+- Governance services.
+- PIAM adapters.
+- Execution adapters.
+- Cloud Build API integration.
+- Execution contracts.
+- Execution ledger.
+- Audit services.
+- API endpoints.
+- Test suites.
+- Cloud Build YAML improvements.
+- IAM validation scripts.
+- Infrastructure inspection scripts.
+- Integration documentation.
+
+The following may require separate authenticated GCP operations:
+
+- Enabling Google Cloud APIs.
+- Configuring Developer Connect repository connections.
+- Creating or modifying Cloud Build triggers.
+- Changing IAM bindings.
+- Granting service-account permissions.
+- Configuring Secret Manager access.
+- Configuring KMS permissions.
+- Changing production service configurations.
+- Enabling production execution.
+- Provisioning or modifying infrastructure.
+
+Do not attempt these operations without the required permissions and explicit authorization.
+
+For every missing GCP prerequisite, produce:
+
+1. Exact resource name.
+2. Current observed status, if accessible.
+3. Required configuration.
+4. Required permission.
+5. Responsible service identity.
+6. Exact proposed operation.
+7. Whether human approval is required.
+8. Verification command.
+9. Expected successful result.
+
+Where the actual state cannot be inspected, label it UNKNOWN rather than ABSENT.
+
+Do not confuse permission-denied inspection with proof that a resource does not exist.
+
+17. CLOUD BUILD EXECUTION AUTHORITY VALIDATION
+
+Produce an explicit assessment demonstrating that Cloud Build is the authoritative execution component.
+
+Inspect and verify:
+
+- Existing Cloud Build pipelines.
+- Existing Cloud Build triggers.
+- Repository connections.
+- Build service accounts.
+- Build configurations.
+- Execution permissions.
+- Deployment configurations.
+- Infrastructure execution configurations.
+- Build approval requirements.
+- Build audit records.
+- Existing application deployment paths.
+
+Identify any execution path that could bypass the approved Cloud Build architecture.
+
+For every identified bypass risk:
+
+1. Document the affected component.
+2. Explain the execution risk.
+3. Identify the required architectural correction.
+4. Implement feasible repository-level corrections.
+5. Identify external GCP changes requiring approval.
+6. Define verification evidence.
+
+Do not disable or delete existing infrastructure configurations without inspection and an approved migration procedure.
+
+The final architecture must have one authoritative execution component: Google Cloud Build.
+
+18. TESTING REQUIREMENTS
+
+Implement:
+
+- Unit tests.
+- Integration tests.
+- API contract tests.
+- Authorization tests.
+- Governance tests.
+- Adapter tests.
+- Cloud Build submission tests.
+- Failure-handling tests.
+- Idempotency tests.
+- Security tests.
+- End-to-end workflow tests.
+
+Mandatory negative tests:
+
+A. Invalid script hash.
+
+B. Missing PIAM authorization.
+
+C. Expired authorization.
+
+D. Missing human approval.
+
+E. Unauthorized resource.
+
+F. Modified execution plan.
+
+G. Unsupported adapter.
+
+H. Invalid Cloud Build configuration.
+
+I. Invalid build service account.
+
+J. Duplicate submission.
+
+K. Cloud Build execution failure.
+
+L. Infrastructure verification failure.
+
+Every negative test must establish that unauthorized live execution is prevented.
+
+19. IMPLEMENTATION QUALITY REQUIREMENTS
+
+- Follow the existing project language and framework.
+- Reuse existing dependencies.
+- Avoid unnecessary packages.
+- Preserve existing API contracts.
+- Avoid unrelated refactoring.
+- Preserve database migration history 001–087.
+- Do not modify unrelated migrations.
+- Preserve existing working Cloud Build configurations.
+- Maintain backward compatibility where required.
+- Use typed interfaces.
+- Implement structured error handling.
+- Use consistent logging.
+- Document new environment variables.
+- Never hardcode credentials.
+- Keep changes small and reviewable.
+
+Do not claim tests passed unless they were actually executed.
+
+20. IMPLEMENTATION EXECUTION ORDER
+
+Execute the work in this sequence:
+
+PHASE 0 — Repository inspection and gap analysis.
+
+PHASE 1 — CS-IIME orchestration foundation.
+
+PHASE 2 — Cloud Shell Governance integration.
+
+PHASE 3 — PIAM integration.
+
+PHASE 4 — Infrastructure execution adapter framework.
+
+PHASE 5 — Cloud Build submission adapter.
+
+PHASE 6 — Cloud Build monitoring and result integration.
+
+PHASE 7 — Execution ledger and infrastructure verification.
+
+PHASE 8 — Security and end-to-end testing.
+
+PHASE 9 — Cloud Build execution authority validation.
+
+PHASE 10 — GCP integration-readiness assessment.
+
+PHASE 11 — Production-readiness documentation.
+
+Do not skip phases.
+
+Do not declare the entire assignment complete because individual modules have been generated.
+
+21. REQUIRED FINAL DELIVERABLES
+
+Produce:
+
+1. Repository architecture assessment.
+2. Implementation gap report.
+3. Completed CS-IIME orchestration implementation.
+4. Cloud Shell Governance integration.
+5. PIAM integration.
+6. Execution adapter framework.
+7. Google Cloud infrastructure adapter.
+8. Cloud Build submission adapter.
+9. Cloud Build monitoring adapter.
+10. Execution contract specification.
+11. Execution ledger implementation.
+12. Audit integration.
+13. Updated Cloud Build configurations where necessary.
+14. Automated test suite.
+15. Test execution report.
+16. Security assessment.
+17. GCP infrastructure prerequisites report.
+18. Cloud Build connectivity test report.
+19. Cloud Build execution authority validation report.
+20. Production-readiness assessment.
+
+22. FINAL ACCEPTANCE CLASSIFICATION
+
+At completion, classify every component into one of these categories:
+
+IMPLEMENTED_AND_TESTED
+
+Implemented and successfully tested locally or with an available integration environment.
+
+IMPLEMENTED_BUT_EXTERNAL_TEST_PENDING
+
+Code is complete, but actual external connectivity requires credentials, permissions or infrastructure configuration.
+
+IMPLEMENTED_BUT_HUMAN_APPROVAL_REQUIRED
+
+Code is complete, but the required privileged operation awaits authorized human approval.
+
+NOT_IMPLEMENTED
+
+The required code or integration remains incomplete.
+
+BLOCKED
+
+Implementation or testing cannot proceed because of a documented dependency.
+
+Do not use vague labels such as READY or COMPLETE without supporting evidence.
+
+23. FINAL ARCHITECTURAL ACCEPTANCE CONDITION
+
+The completed system must establish the following permanent architecture:
+
+              GITHUB
+        SOURCE CODE ONLY
+                |
+                v
+         GOOGLE CLOUD BUILD
+       AUTHORITATIVE EXECUTION
+                |
+                v
+       APPROVED BUILD PIPELINES
+                |
+                v
+       APPLICATION / INFRASTRUCTURE
+              OPERATIONS
+
+
+       GOVERNED INFRASTRUCTURE PATH
+
+       INFRASTRUCTURE REQUEST
+                |
+                v
+              CS-IIME
+                |
+                v
+       CLOUD SHELL GOVERNANCE
+                |
+                v
+               PIAM
+                |
+                v
+       EXECUTION ADAPTERS
+                |
+                v
+        EXECUTION CONTRACT
+                |
+                v
+         GOOGLE CLOUD BUILD
+                |
+                v
+       EXECUTION VERIFICATION
+                |
+                v
+        EXECUTION LEDGER
+                |
+                v
+             AUDIT
+
+GitHub supplies source code.
+
+Cloud Build executes approved code and infrastructure operations.
+
+CS-IIME governs and coordinates infrastructure implementation.
+
+Cloud Shell Governance determines script eligibility.
+
+PIAM determines authorization.
+
+Execution adapters prepare and verify operations.
+
+No infrastructure mutation may bypass the approved Cloud Build execution architecture.
+
+24. FINAL INSTRUCTION
+
+Begin with PHASE 0.
+
+Inspect the actual repository and report the findings before modifying files.
+
+Then proceed with implementation using the existing architecture.
+
+Do not ask the user to manually implement code that you can implement within the repository.
+
+Do not stop at generating an architecture document.
+
+Your responsibility is to deliver the actual code-level implementation, tests, integration contracts and operational readiness documentation.
+
+The final objective is:
+
+A fully implemented CS-IIME system capable of receiving governed infrastructure requests, validating them through Cloud Shell Governance, obtaining authorization through PIAM, preparing execution through infrastructure adapters, submitting authenticated and approved operations to Google Cloud Build, monitoring execution, independently verifying infrastructure outcomes and maintaining complete audit evidence.
+
+Google Cloud Build must remain the authoritative execution component. GitHub must remain the source-code repository and version-control platform.
+
+All production infrastructure mutations remain subject to established human approval and GCP governance requirements.

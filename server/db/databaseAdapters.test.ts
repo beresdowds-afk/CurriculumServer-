@@ -1106,9 +1106,13 @@ test('Tenant provisioning enforces Supabase for shared schools and Cloud SQL for
         decision: 'approved',
         databaseStrategy: input.databaseStrategy,
         databaseProvider: 'supabase_postgres',
+        isolationModel: 'shared_schema_isolated',
+        postgresqlVersion: 'PostgreSQL 17',
         storageStrategy: input.storageStrategy,
         region: input.region,
-        customerProjectId: null
+        customerProjectId: null,
+        approvedAt: new Date(Date.now() - 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 600_000).toISOString()
       };
     },
     async recordPiamVerification() {},

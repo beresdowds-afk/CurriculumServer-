@@ -109,10 +109,10 @@ function createMockCloudBuildClient(options?: {
 // =============================================================================
 // 1. Stage 4.1 — Canonical Migration Registry 001–090 Closure
 // =============================================================================
-test('Stage 4.1: CANONICAL_MIGRATION_REGISTRY covers all 93 disk migrations (001–093) with zero unregistered files', () => {
+test('Stage 4.1: CANONICAL_MIGRATION_REGISTRY covers all 94 disk migrations (001–094) with zero unregistered files', () => {
   const report = generateF0ToF15MigrationCoverageReport(REPO_ROOT);
-  assert.equal(report.totalDiskMigrations, 93);
-  assert.equal(report.totalRegistryMigrations, 93);
+  assert.equal(report.totalDiskMigrations, 94);
+  assert.equal(report.totalRegistryMigrations, 94);
   assert.equal(report.unregisteredDiskFiles.length, 0);
   assert.equal(report.missingRegistryFiles.length, 0);
   assert.equal(report.allValid, true);
@@ -127,6 +127,11 @@ test('Stage 4.1: CANONICAL_MIGRATION_REGISTRY covers all 93 disk migrations (001
   assert.ok(entry93);
   assert.equal(entry93.filename, '093_reconcile_051_052_tenant_and_session_constraints.sql');
   assert.equal(entry93.postgresql17Compatible, true);
+
+  const entry94 = CANONICAL_MIGRATION_REGISTRY.find(m => m.version === 94);
+  assert.ok(entry94);
+  assert.equal(entry94.filename, '094_approval_bound_database_provider_hardening.sql');
+  assert.equal(entry94.postgresql17Compatible, true);
 });
 
 // =============================================================================

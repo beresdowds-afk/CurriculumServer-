@@ -203,6 +203,15 @@ export interface CloudBuildExecutionStatusSnapshot {
   readonly serviceAccount?: string | null;
 }
 
+export interface CloudBuildRepositoryConnectionInfo {
+  readonly connected: boolean;
+  readonly connectionName: string;
+  readonly repositoryLinkName: string;
+  readonly gitRepositoryLinkResource: string;
+  readonly cloneUri?: string | null;
+  readonly detail: string;
+}
+
 export interface CloudBuildApiClient {
   getTriggerProtection(input: {
     projectId: string;
@@ -228,23 +237,39 @@ export interface CloudBuildApiClient {
     projectId: string;
     region: string;
   }): Promise<readonly CloudBuildTriggerProtectionInfo[]>;
+
+  verifyRepositoryConnection?(input: {
+    projectId: string;
+    region: string;
+    connectionName?: string;
+    repositoryLinkName?: string;
+  }): Promise<CloudBuildRepositoryConnectionInfo>;
 }
+
+const SAFE_DEVCONNECT_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
 /**
  * Real Google Cloud Build REST API v1 client using hardcoded https://cloudbuild.googleapis.com
- * (zero SSRF) and Application Default Credentials / metadata OIDC bearer token (zero static keys,
- * zero GitHub Actions dispatch tokens). Fails closed if unconfigured.
+ * and https://developerconnect.googleapis.com (zero SSRF) with Application Default Credentials /
+ * metadata OIDC bearer token (zero static keys, zero GitHub Actions dispatch tokens),
+ * bounded AbortController timeouts, and controlled read-only retries. Fails closed if unconfigured.
  */
 export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
   private readonly tokenProvider: GcpAccessTokenProvider;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
+  private readonly maxReadRetries: number;
 
   constructor(options?: {
     tokenProvider?: GcpAccessTokenProvider;
     fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    maxReadRetries?: number;
   }) {
     this.tokenProvider = options?.tokenProvider ?? defaultGcpAccessTokenProvider;
     this.fetchImpl = options?.fetchImpl ?? fetch;
+    this.timeoutMs = Math.min(30_000, Math.max(1_000, Math.floor(options?.timeoutMs ?? 10_000)));
+    this.maxReadRetries = Math.min(2, Math.max(0, Math.floor(options?.maxReadRetries ?? 1)));
   }
 
   private assertSafeGcpIdentifiers(projectId: string, region: string, triggerName: string): void {
@@ -283,6 +308,59 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
     return token;
   }
 
+  /**
+   * Executes a fetch call with bounded AbortController timeout.
+   * Controlled retries on transient 502/503/504/network failures are permitted ONLY when
+   * `allowTransientRetry === true` (strictly idempotent read-only GET endpoints; NEVER on POST :run).
+   */
+  private async fetchWithTimeoutAndRetry(
+    url: string,
+    init: RequestInit,
+    allowTransientRetry: boolean
+  ): Promise<Response> {
+    const maxAttempts = allowTransientRetry ? 1 + this.maxReadRetries : 1;
+    let lastError: unknown = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const res = await this.fetchImpl(url, {
+          ...init,
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (
+          allowTransientRetry &&
+          (res.status === 502 || res.status === 503 || res.status === 504) &&
+          attempt + 1 < maxAttempts
+        ) {
+          continue;
+        }
+        return res;
+      } catch (err: unknown) {
+        clearTimeout(timer);
+        lastError = err;
+        if (!allowTransientRetry || attempt + 1 >= maxAttempts) {
+          const isTimeout = err instanceof Error && err.name === 'AbortError';
+          throw new CsIimeCloudBuildError(
+            'CLOUD_BUILD_UNAVAILABLE',
+            isTimeout
+              ? `Google Cloud Build API request timed out after ${this.timeoutMs}ms.`
+              : `Google Cloud Build API request failed: ${err instanceof Error ? err.message : 'network error'}.`,
+            504
+          );
+        }
+      }
+    }
+
+    throw new CsIimeCloudBuildError(
+      'CLOUD_BUILD_UNAVAILABLE',
+      `Google Cloud Build API request failed after retries: ${lastError instanceof Error ? lastError.message : 'unknown error'}.`,
+      502
+    );
+  }
+
   async getTriggerProtection(input: {
     projectId: string;
     region: string;
@@ -294,14 +372,18 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
       `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(input.projectId)}` +
       `/locations/${encodeURIComponent(input.region)}` +
       `/triggers/${encodeURIComponent(input.triggerName)}`;
-    const res = await this.fetchImpl(url, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-        'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
-      }
-    });
+    const res = await this.fetchWithTimeoutAndRetry(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
+        }
+      },
+      true
+    );
     if (!res.ok) {
       throw new CsIimeCloudBuildError(
         'TRIGGER_PROTECTION_INVALID',
@@ -332,19 +414,24 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
       `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(input.projectId)}` +
       `/locations/${encodeURIComponent(input.region)}` +
       `/triggers/${encodeURIComponent(input.triggerName)}:run`;
-    const res = await this.fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
+    // Non-idempotent POST :run NEVER retries automatically to prevent duplicate build submissions
+    const res = await this.fetchWithTimeoutAndRetry(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
+        },
+        body: JSON.stringify({
+          branchName: input.branchName,
+          substitutions: input.substitutions
+        })
       },
-      body: JSON.stringify({
-        branchName: input.branchName,
-        substitutions: input.substitutions
-      })
-    });
+      false
+    );
     if (!res.ok) {
       throw new CsIimeCloudBuildError(
         'CLOUD_BUILD_UNAVAILABLE',
@@ -391,14 +478,18 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
       `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(input.projectId)}` +
       `/locations/${encodeURIComponent(input.region)}` +
       `/builds/${encodeURIComponent(buildId)}`;
-    const res = await this.fetchImpl(url, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-        'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
-      }
-    });
+    const res = await this.fetchWithTimeoutAndRetry(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
+        }
+      },
+      true
+    );
     if (!res.ok) {
       throw new CsIimeCloudBuildError(
         'CLOUD_BUILD_UNAVAILABLE',
@@ -445,14 +536,18 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
     const url =
       `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(input.projectId)}` +
       `/locations/${encodeURIComponent(input.region)}/triggers`;
-    const res = await this.fetchImpl(url, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-        'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
-      }
-    });
+    const res = await this.fetchWithTimeoutAndRetry(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
+        }
+      },
+      true
+    );
     if (!res.ok) {
       throw new CsIimeCloudBuildError(
         'CLOUD_BUILD_UNAVAILABLE',
@@ -462,6 +557,74 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
     }
     const body = (await res.json()) as { triggers?: CloudBuildTriggerProtectionInfo[] };
     return Array.isArray(body.triggers) ? body.triggers : [];
+  }
+
+  async verifyRepositoryConnection(input: {
+    projectId: string;
+    region: string;
+    connectionName?: string;
+    repositoryLinkName?: string;
+  }): Promise<CloudBuildRepositoryConnectionInfo> {
+    const connectionName = (input.connectionName || CSIIME_DEVELOPER_CONNECT_CONNECTION).trim();
+    const repositoryLinkName = (input.repositoryLinkName || CSIIME_DEVELOPER_CONNECT_REPO_LINK).trim();
+    if (
+      !SAFE_GCP_PROJECT_PATTERN.test(input.projectId) ||
+      !SAFE_GCP_REGION_PATTERN.test(input.region) ||
+      !SAFE_DEVCONNECT_NAME_PATTERN.test(connectionName) ||
+      !SAFE_DEVCONNECT_NAME_PATTERN.test(repositoryLinkName)
+    ) {
+      throw new CsIimeCloudBuildError(
+        'INVALID_REPOSITORY_OR_REF',
+        'Invalid GCP project, region, or Developer Connect repository link identifier.',
+        400
+      );
+    }
+    const token = await this.requireToken();
+    const gitRepositoryLinkResource =
+      `projects/${input.projectId}/locations/${input.region}` +
+      `/connections/${connectionName}/gitRepositoryLinks/${repositoryLinkName}`;
+    const url =
+      `https://developerconnect.googleapis.com/v1/projects/${encodeURIComponent(input.projectId)}` +
+      `/locations/${encodeURIComponent(input.region)}` +
+      `/connections/${encodeURIComponent(connectionName)}` +
+      `/gitRepositoryLinks/${encodeURIComponent(repositoryLinkName)}`;
+    const res = await this.fetchWithTimeoutAndRetry(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
+        }
+      },
+      true
+    );
+    if (!res.ok) {
+      throw new CsIimeCloudBuildError(
+        'INVALID_REPOSITORY_OR_REF',
+        `Failed to verify Developer Connect GitHub link '${gitRepositoryLinkResource}' (HTTP ${res.status}).`,
+        502
+      );
+    }
+    const body = (await res.json()) as { name?: string; cloneUri?: string };
+    const cloneUri = typeof body.cloneUri === 'string' ? body.cloneUri : null;
+    const matchesRepo = !cloneUri || cloneUri.includes(CSIIME_DEFAULT_GITHUB_REPO);
+    if (!matchesRepo) {
+      throw new CsIimeCloudBuildError(
+        'INVALID_REPOSITORY_OR_REF',
+        `Developer Connect link '${gitRepositoryLinkResource}' points to unexpected cloneUri '${cloneUri}'.`,
+        403
+      );
+    }
+    return {
+      connected: true,
+      connectionName,
+      repositoryLinkName,
+      gitRepositoryLinkResource: body.name || gitRepositoryLinkResource,
+      cloneUri,
+      detail: `Verified Developer Connect repository link '${gitRepositoryLinkResource}' (${cloneUri ?? CSIIME_DEFAULT_GITHUB_REPO}).`
+    };
   }
 }
 

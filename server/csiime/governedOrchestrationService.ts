@@ -19,6 +19,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import type { CsIimeExecutionCheckpointRecord } from '../../packages/shared-types/src/csiime';
 import type {
   ShellScriptEligibilityDecision,
   ShellScriptOperation
@@ -35,6 +36,7 @@ import {
 import {
   createDefaultGovernedAdapterRegistry,
   ExecutionVerificationService,
+  verifyExecutionContractIntegrity,
   type GeneratedExecutionContract,
   type GovernedAdapterKind,
   type GovernedExecutionAdapterRegistry,
@@ -276,8 +278,113 @@ export class CsIimeGovernedOrchestrationService {
       options.verificationService ?? new ExecutionVerificationService(this.adapterRegistry);
   }
 
+  private static readonly UUID_RE =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  private static toDeterministicUuid(seed: string): string {
+    if (CsIimeGovernedOrchestrationService.UUID_RE.test(seed)) {
+      return seed.toLowerCase();
+    }
+    const hex = sha256Hex({ kind: 'csiime_orchestration_uuid', seed });
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  }
+
+  private static mapStateToCheckpointStatus(
+    state: GovernedOrchestrationState
+  ): CsIimeExecutionCheckpointRecord['status'] {
+    if (state === 'VERIFIED') return 'COMPLETED';
+    if (state === 'FAILED') return 'FAILED';
+    if (state === 'REJECTED' || state === 'CANCELLED' || state === 'APPROVAL_PENDING') return 'BLOCKED';
+    if (state === 'VERIFICATION_PENDING') return 'VERIFICATION_PENDING';
+    return 'IN_PROGRESS';
+  }
+
+  private static extractOrchestrationFromCheckpoint(
+    checkpoint: CsIimeExecutionCheckpointRecord | null | undefined
+  ): GovernedOrchestrationRecord | null {
+    if (!checkpoint || !checkpoint.stateSnapshot || typeof checkpoint.stateSnapshot !== 'object') {
+      return null;
+    }
+    const snapshot = checkpoint.stateSnapshot as Record<string, unknown>;
+    if (snapshot.kind !== 'csiime_governed_orchestration' || !snapshot.orchestrationRecord) {
+      return null;
+    }
+    return snapshot.orchestrationRecord as GovernedOrchestrationRecord;
+  }
+
+  private async persistRecordToLedger(
+    record: GovernedOrchestrationRecord,
+    verifiedPrincipal?: VerifiedTenantPrincipal
+  ): Promise<void> {
+    const workflowExecutionId = CsIimeGovernedOrchestrationService.toDeterministicUuid(record.executionId);
+    const checkpointId = CsIimeGovernedOrchestrationService.toDeterministicUuid(`cp:${record.executionId}`);
+    const tenantId =
+      record.target.tenantId && CsIimeGovernedOrchestrationService.UUID_RE.test(record.target.tenantId)
+        ? record.target.tenantId
+        : null;
+    const stepNumber = Math.max(1, GOVERNED_ORCHESTRATION_STATES.indexOf(record.state) + 1);
+    const checkpoint: CsIimeExecutionCheckpointRecord = {
+      checkpointId,
+      workflowExecutionId,
+      workflowType: 'operation_sequence',
+      projectId: record.target.projectId,
+      tenantId,
+      idempotencyKey: record.idempotencyKey,
+      currentStepNumber: stepNumber,
+      totalSteps: GOVERNED_ORCHESTRATION_STATES.length,
+      currentStepKey: record.state,
+      status: CsIimeGovernedOrchestrationService.mapStateToCheckpointStatus(record.state),
+      completedSteps: record.stateHistory.map((h, idx) => ({
+        stepNumber: idx + 1,
+        stepKey: h.to,
+        operationName: 'WORKFLOW_GATE',
+        operationExecutionId: null,
+        status:
+          h.to === 'FAILED' || h.to === 'REJECTED' || h.to === 'CANCELLED'
+            ? 'FAILED'
+            : h.to === 'VERIFICATION_PENDING'
+              ? 'VERIFICATION_PENDING'
+              : 'COMPLETED',
+        reversible: false,
+        resourceIdentifier: record.target.resourceIdentifier,
+        completedAt: h.timestamp,
+        verifiedAt: h.to === 'VERIFIED' ? h.timestamp : null,
+        evidenceHash: record.contract?.contractHash ?? null
+      })),
+      stateSnapshot: {
+        kind: 'csiime_governed_orchestration',
+        orchestrationRecord: record
+      },
+      failureCode: record.failureCode,
+      failureMessage: record.failureReason,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt
+    };
+    await this.ledger.saveExecutionCheckpoint(checkpoint, verifiedPrincipal);
+  }
+
   getRecord(executionId: string): GovernedOrchestrationRecord | null {
     return this.records.get(executionId) ?? null;
+  }
+
+  /**
+   * Retrieves a governed orchestration record from in-memory cache or hydrates it
+   * from the durable CsIimeLedgerStore execution checkpoint table.
+   */
+  async getRecordAsync(
+    executionId: string,
+    verifiedPrincipal?: VerifiedTenantPrincipal
+  ): Promise<GovernedOrchestrationRecord | null> {
+    const cached = this.records.get(executionId);
+    if (cached) return cached;
+    const workflowExecutionId = CsIimeGovernedOrchestrationService.toDeterministicUuid(executionId);
+    const checkpoint = await this.ledger.getExecutionCheckpoint(workflowExecutionId, verifiedPrincipal);
+    const hydrated = CsIimeGovernedOrchestrationService.extractOrchestrationFromCheckpoint(checkpoint);
+    if (hydrated) {
+      this.records.set(hydrated.executionId, hydrated);
+      this.idempotencyIndex.set(hydrated.idempotencyKey, hydrated.executionId);
+    }
+    return hydrated;
   }
 
   listRecords(filter?: {
@@ -292,6 +399,24 @@ export class CsIimeGovernedOrchestrationService {
       items = items.filter((r) => r.state === filter.state);
     }
     return items;
+  }
+
+  async listRecordsAsync(
+    filter?: {
+      operatingMode?: GovernedOperatingMode;
+      state?: GovernedOrchestrationState;
+    },
+    verifiedPrincipal?: VerifiedTenantPrincipal
+  ): Promise<readonly GovernedOrchestrationRecord[]> {
+    const checkpoints = await this.ledger.listExecutionCheckpoints({}, verifiedPrincipal);
+    for (const cp of checkpoints) {
+      const hydrated = CsIimeGovernedOrchestrationService.extractOrchestrationFromCheckpoint(cp);
+      if (hydrated && !this.records.has(hydrated.executionId)) {
+        this.records.set(hydrated.executionId, hydrated);
+        this.idempotencyIndex.set(hydrated.idempotencyKey, hydrated.executionId);
+      }
+    }
+    return this.listRecords(filter);
   }
 
   /**
@@ -372,6 +497,9 @@ export class CsIimeGovernedOrchestrationService {
       );
     }
 
+    if (request.priorExecutionId) {
+      await this.getRecordAsync(request.priorExecutionId, verifiedPrincipal);
+    }
     this.assertNoAutoPromotion(request.priorExecutionId, operatingMode);
 
     // Compute deterministic fingerprint for duplicate-submission protection
@@ -384,39 +512,58 @@ export class CsIimeGovernedOrchestrationService {
       commitSha: request.commitSha ?? 'UNSPECIFIED_COMMIT'
     });
 
+    let existing: GovernedOrchestrationRecord | null = null;
     const existingExecutionId = this.idempotencyIndex.get(idempotencyKey);
     if (existingExecutionId) {
-      const existing = this.records.get(existingExecutionId);
-      if (existing) {
-        if (existing.requestFingerprint !== requestFingerprint || existing.state === 'SUBMITTED' || existing.state === 'BUILD_QUEUED' || existing.state === 'EXECUTING' || existing.state === 'VERIFIED') {
-          await this.ledger.appendAuditEvent(
-            {
-              executionId: existing.executionId,
-              tenantId: request.target.tenantId ?? null,
-              targetProjectId: request.target.projectId,
-              requestedBy: request.principal?.userId || 'unknown',
-              authorizedBy: null,
-              executionIdentity: request.buildServiceAccount ?? existing.buildServiceAccount,
-              action: 'DUPLICATE_SUBMISSION_BLOCKED',
-              resourceIdentifier: request.target.resourceIdentifier,
-              verificationOutcome: 'failed',
-              outcome: 'blocked',
-              details: {
-                idempotencyKey,
-                existingExecutionId: existing.executionId,
-                existingState: existing.state
-              }
-            },
-            verifiedPrincipal
-          );
-          throw new GovernedOrchestrationError(
-            'DUPLICATE_SUBMISSION',
-            `Duplicate submission rejected for idempotencyKey '${idempotencyKey}' (existing execution '${existing.executionId}' in state '${existing.state}').`,
-            409
-          );
-        }
-        return existing;
+      existing = this.records.get(existingExecutionId) ?? null;
+    }
+    if (!existing) {
+      const durableCheckpoint = await this.ledger.getExecutionCheckpointByIdempotencyKey(
+        idempotencyKey,
+        verifiedPrincipal
+      );
+      const hydrated = CsIimeGovernedOrchestrationService.extractOrchestrationFromCheckpoint(durableCheckpoint);
+      if (hydrated) {
+        this.records.set(hydrated.executionId, hydrated);
+        this.idempotencyIndex.set(hydrated.idempotencyKey, hydrated.executionId);
+        existing = hydrated;
       }
+    }
+    if (existing) {
+      if (
+        existing.requestFingerprint !== requestFingerprint ||
+        existing.state === 'SUBMITTED' ||
+        existing.state === 'BUILD_QUEUED' ||
+        existing.state === 'EXECUTING' ||
+        existing.state === 'VERIFIED'
+      ) {
+        await this.ledger.appendAuditEvent(
+          {
+            executionId: existing.executionId,
+            tenantId: request.target.tenantId ?? null,
+            targetProjectId: request.target.projectId,
+            requestedBy: request.principal?.userId || 'unknown',
+            authorizedBy: null,
+            executionIdentity: request.buildServiceAccount ?? existing.buildServiceAccount,
+            action: 'DUPLICATE_SUBMISSION_BLOCKED',
+            resourceIdentifier: request.target.resourceIdentifier,
+            verificationOutcome: 'failed',
+            outcome: 'blocked',
+            details: {
+              idempotencyKey,
+              existingExecutionId: existing.executionId,
+              existingState: existing.state
+            }
+          },
+          verifiedPrincipal
+        );
+        throw new GovernedOrchestrationError(
+          'DUPLICATE_SUBMISSION',
+          `Duplicate submission rejected for idempotencyKey '${idempotencyKey}' (existing execution '${existing.executionId}' in state '${existing.state}').`,
+          409
+        );
+      }
+      return existing;
     }
 
     // Resolve registered adapter (fail closed on UNSUPPORTED_ADAPTER)
@@ -671,7 +818,7 @@ export class CsIimeGovernedOrchestrationService {
       );
     }
 
-    // Step 3: Generate immutable Execution Contract bound to planHash, scriptSha256, CS-IIME decision & PIAM decision
+    // Step 3: Generate immutable Section 11 Execution Contract binding all 16 required fields
     const contractPlan: PreparedExecutionPlan = {
       ...plan,
       buildConfigPath: effectiveBuildConfigPath,
@@ -683,12 +830,34 @@ export class CsIimeGovernedOrchestrationService {
       plan: contractPlan,
       targetEnvironment: request.target.environment,
       commitSha,
+      repository,
+      operationType: request.operation,
+      executionMode: operatingMode,
+      policyVersion: request.policyVersion ?? AUTHORITATIVE_PIAM_POLICY_VERSION,
       scriptPath: request.scriptPath ?? null,
       scriptSha256: verifiedScriptSha256,
       csiimeDecisionId: effectiveDecisionId,
       piamAuthorizationId: piamDecision.decisionId,
       approvalRef: piamDecision.approvalId ?? request.piamApprovalId ?? null
     });
+
+    const contractIntegrity = verifyExecutionContractIntegrity(contract);
+    if (!contractIntegrity.valid) {
+      record = this.transitionState(
+        executionId,
+        'REJECTED',
+        `Execution contract failed Section 11 integrity validation: ${contractIntegrity.errors.join(' ')}`,
+        {
+          piamDecision,
+          plan: contractPlan,
+          contract,
+          failureCode: 'INVALID_EXECUTION_CONTRACT',
+          failureReason: contractIntegrity.errors.join('; ')
+        }
+      );
+      await this.appendOrchestrationAudit(record, 'EXECUTION_CONTRACT_REJECTED', 'failed', 'blocked', verifiedPrincipal);
+      return record;
+    }
 
     // Transition -> READY_FOR_EXECUTION
     record = this.transitionState(
@@ -801,7 +970,7 @@ export class CsIimeGovernedOrchestrationService {
     executionId: string,
     verifiedPrincipal?: VerifiedTenantPrincipal
   ): Promise<GovernedOrchestrationRecord> {
-    const existing = this.records.get(executionId);
+    const existing = await this.getRecordAsync(executionId, verifiedPrincipal);
     if (!existing) {
       throw new GovernedOrchestrationError('EXECUTION_NOT_FOUND', `Execution '${executionId}' not found.`, 404);
     }
@@ -880,7 +1049,7 @@ export class CsIimeGovernedOrchestrationService {
     executionId: string,
     verifiedPrincipal?: VerifiedTenantPrincipal
   ): Promise<GovernedOrchestrationRecord> {
-    let existing = this.records.get(executionId);
+    let existing = await this.getRecordAsync(executionId, verifiedPrincipal);
     if (!existing) {
       throw new GovernedOrchestrationError('EXECUTION_NOT_FOUND', `Execution '${executionId}' not found.`, 404);
     }
@@ -963,6 +1132,10 @@ export class CsIimeGovernedOrchestrationService {
     reason: string,
     verifiedPrincipal?: VerifiedTenantPrincipal
   ): Promise<GovernedOrchestrationRecord> {
+    const hydrated = await this.getRecordAsync(executionId, verifiedPrincipal);
+    if (!hydrated) {
+      throw new GovernedOrchestrationError('EXECUTION_NOT_FOUND', `Execution '${executionId}' not found.`, 404);
+    }
     const cancelled = this.transitionState(executionId, 'CANCELLED', reason || 'Cancelled by administrator.', {
       failureCode: 'CANCELLED_BY_OPERATOR',
       failureReason: reason || 'Cancelled by administrator.'
@@ -978,6 +1151,10 @@ export class CsIimeGovernedOrchestrationService {
     outcome: 'succeeded' | 'failed' | 'blocked' | 'reconciliation_required',
     verifiedPrincipal?: VerifiedTenantPrincipal
   ): Promise<void> {
+    // Persist the durable orchestration record into the existing execution ledger checkpoint store
+    // before appending the tamper-evident hash-chained audit event.
+    await this.persistRecordToLedger(record, verifiedPrincipal);
+
     await this.ledger.appendAuditEvent(
       {
         executionId: record.executionId,
@@ -998,6 +1175,8 @@ export class CsIimeGovernedOrchestrationService {
           state: record.state,
           milestone: record.milestone,
           adapterKind: record.adapterKind,
+          operationType: record.operation,
+          policyVersion: record.contract?.policyVersion ?? AUTHORITATIVE_PIAM_POLICY_VERSION,
           repository: record.repository,
           commitSha: record.commitSha,
           scriptPath: record.scriptPath,

@@ -52,21 +52,31 @@ VERIFY_ONLY="false"
 SKIP_MIGRATE="false"
 SEED_NERDC_BASELINE="false"
 
-# Scope Governance:
+# Scope Governance (DB-04 / DB-05):
 #   - Strictly PostgreSQL 17+ provisioning & migration script.
 #   - Firestore is EXPRESSLY EXCLUDED; central Firebase Auth/Storage are out of scope here.
-#   - WIF / CI service-account bindings are unchanged.
-PROJECT_ID="${PROJECT_ID:-curious-subject-477114-e4}"
+#   - Central Curriculum Server remains on Supabase PostgreSQL 17 and is HARD-BLOCKED from
+#     EastForte Cloud SQL allocation. Rentmaikar is HARD-BLOCKED from EastForte Cloud SQL.
+#   - In --mode=gcp-cloudsql, implicit 'curriculum_platform' / 'curriculum-postgres-prod'
+#     defaults are REMOVED; explicit DEPLOYMENT_CATEGORY, PROJECT_ID, REGION,
+#     CLOUD_SQL_INSTANCE, PG_DATABASE, DATABASE_STRATEGY, TENANT_OWNER, and PG_VERSION=17
+#     are mandatory.
+DEPLOYMENT_CATEGORY="${DEPLOYMENT_CATEGORY:-}"
+DATABASE_STRATEGY="${DATABASE_STRATEGY:-}"
+TENANT_OWNER="${TENANT_OWNER:-}"
+PG_VERSION="${PG_VERSION:-17}"
+PROJECT_ID="${PROJECT_ID:-}"
 REGION="${REGION:-europe-west1}"
-CLOUD_SQL_INSTANCE="${CLOUD_SQL_INSTANCE:-curriculum-postgres-prod}"
+CLOUD_SQL_INSTANCE="${CLOUD_SQL_INSTANCE:-}"
 CLOUD_SQL_TIER="${CLOUD_SQL_TIER:-db-custom-2-7680}"
 CLOUD_SQL_DISK_SIZE_GB="${CLOUD_SQL_DISK_SIZE_GB:-50}"
 CLOUD_SQL_EDITION="${CLOUD_SQL_EDITION:-ENTERPRISE}"
 CLOUD_SQL_AVAILABILITY="${CLOUD_SQL_AVAILABILITY:-REGIONAL}"
-PG_DATABASE="${PG_DATABASE:-curriculum_platform}"
+PG_DATABASE="${PG_DATABASE:-}"
 MIGRATOR_ROLE="${MIGRATOR_ROLE:-postgres}"
 RUNTIME_ROLE="${RUNTIME_ROLE:-curriculum_runtime}"
 CLOUD_SQL_PROXY_PORT="${CLOUD_SQL_PROXY_PORT:-15432}"
+CLOUD_SQL_AUTH_PROXY_ACTIVE="0"
 
 # Secret Manager identifiers (containers + versions managed safely via Secret Manager)
 SECRET_MIGRATION_URL="${SECRET_MIGRATION_URL:-curriculum-postgres-migration-url}"
@@ -104,6 +114,14 @@ usage() {
 for arg in "$@"; do
   case "$arg" in
     --mode=*) MODE="${arg#*=}" ;;
+    --deployment-category=*) DEPLOYMENT_CATEGORY="${arg#*=}" ;;
+    --database-strategy=*) DATABASE_STRATEGY="${arg#*=}" ;;
+    --database-name=*) PG_DATABASE="${arg#*=}" ;;
+    --cloud-sql-instance=*) CLOUD_SQL_INSTANCE="${arg#*=}" ;;
+    --project-id=*) PROJECT_ID="${arg#*=}" ;;
+    --region=*) REGION="${arg#*=}" ;;
+    --tenant-owner=*) TENANT_OWNER="${arg#*=}" ;;
+    --pg-version=*) PG_VERSION="${arg#*=}" ;;
     --action=dry-run) ACTION="dry-run" ;;
     --action=apply) ACTION="apply" ;;
     --apply) ACTION="apply" ;;
@@ -129,6 +147,11 @@ case "$MODE" in
     exit 2
     ;;
 esac
+
+if [[ "$PG_VERSION" != "17" && "$PG_VERSION" != "POSTGRES_17" ]]; then
+  echo "ERROR: PostgreSQL 17 is required (received PG_VERSION='$PG_VERSION')." >&2
+  exit 2
+fi
 
 log() {
   printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"
@@ -176,7 +199,7 @@ validate_control_plane_secret() {
   return 0
 }
 
-# Build psql or Node.js SQL execution helper (never logs passwords)
+# Build psql or strict-TLS Node.js SQL execution helper (DB-01: NEVER disables TLS verification; never logs passwords)
 run_sql_file_or_stdin() {
   local db_url="$1"
   local sql_content="$2"
@@ -188,15 +211,64 @@ SQL
     return $?
   fi
 
-  # Fallback using repository Node 'pg' package
-  SQL_TARGET_URL="$db_url" SQL_STATEMENT="$sql_content" node --input-type=module <<'NODE'
+  # Fallback using repository Node 'pg' package with strict certificate & hostname verification
+  SQL_TARGET_URL="$db_url" SQL_STATEMENT="$sql_content" CLOUD_SQL_AUTH_PROXY_ACTIVE="${CLOUD_SQL_AUTH_PROXY_ACTIVE:-0}" \
+    node --input-type=module <<'NODE'
+import { existsSync, readFileSync } from 'node:fs';
 import { Client } from 'pg';
-const url = process.env.SQL_TARGET_URL;
-const statement = process.env.SQL_STATEMENT;
-const sslDisabled = /sslmode=disable/i.test(url) || /127\.0\.0\.1|localhost/i.test(url);
+
+const rawUrl = (process.env.SQL_TARGET_URL || '').trim();
+const statement = process.env.SQL_STATEMENT || '';
+const u = new URL(rawUrl);
+const host = (u.hostname || u.searchParams.get('host') || '').toLowerCase();
+const isUnixSocket = host.startsWith('/');
+const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+const sslMode = (u.searchParams.get('sslmode') || process.env.PGSSLMODE || 'verify-full').toLowerCase();
+
+let ssl;
+if (isUnixSocket) {
+  ssl = false;
+} else if (sslMode === 'disable') {
+  const proxyOk = process.env.CLOUD_SQL_AUTH_PROXY_ACTIVE === '1' && isLoopback;
+  const disposableTestOk = isLoopback && process.env.NODE_ENV !== 'production' && (process.env.DATABASE_TEST_DISPOSABLE === '1' || process.env.TEST_DATABASE_SSLMODE === 'disable');
+  if (!proxyOk && !disposableTestOk) {
+    console.error('FATAL: sslmode=disable is strictly forbidden outside local Cloud SQL Auth Proxy loopback or disposable non-production test databases.');
+    process.exit(1);
+  }
+  ssl = false;
+} else {
+  let ca;
+  const inlinePem = (process.env.DATABASE_SSL_CA_CERT || '').trim();
+  const rootCertPath = (process.env.PGSSLROOTCERT || '').trim();
+  if (inlinePem) {
+    ca = inlinePem.replace(/\\n/g, '\n');
+    if (!ca.includes('-----BEGIN CERTIFICATE-----')) {
+      console.error('FATAL: DATABASE_SSL_CA_CERT is malformed.');
+      process.exit(1);
+    }
+  } else if (rootCertPath) {
+    if (!existsSync(rootCertPath)) {
+      console.error('FATAL: PGSSLROOTCERT file does not exist.');
+      process.exit(1);
+    }
+    ca = readFileSync(rootCertPath, 'utf8');
+    if (!ca.includes('-----BEGIN CERTIFICATE-----')) {
+      console.error('FATAL: PGSSLROOTCERT file is malformed.');
+      process.exit(1);
+    }
+  }
+  ssl = {
+    rejectUnauthorized: true,
+    ...(isLoopback ? {} : { servername: host }),
+    ...(ca ? { ca } : {})
+  };
+}
+
+u.searchParams.delete('sslmode');
 const client = new Client({
-  connectionString: url,
-  ssl: sslDisabled ? false : { rejectUnauthorized: false }
+  connectionString: u.toString(),
+  ssl,
+  connectionTimeoutMillis: 10000
 });
 await client.connect();
 try {
@@ -216,14 +288,63 @@ run_sql_scalar() {
     return $?
   fi
 
-  SQL_TARGET_URL="$db_url" SQL_STATEMENT="$query" node --input-type=module <<'NODE'
+  SQL_TARGET_URL="$db_url" SQL_STATEMENT="$query" CLOUD_SQL_AUTH_PROXY_ACTIVE="${CLOUD_SQL_AUTH_PROXY_ACTIVE:-0}" \
+    node --input-type=module <<'NODE'
+import { existsSync, readFileSync } from 'node:fs';
 import { Client } from 'pg';
-const url = process.env.SQL_TARGET_URL;
-const statement = process.env.SQL_STATEMENT;
-const sslDisabled = /sslmode=disable/i.test(url) || /127\.0\.0\.1|localhost/i.test(url);
+
+const rawUrl = (process.env.SQL_TARGET_URL || '').trim();
+const statement = process.env.SQL_STATEMENT || '';
+const u = new URL(rawUrl);
+const host = (u.hostname || u.searchParams.get('host') || '').toLowerCase();
+const isUnixSocket = host.startsWith('/');
+const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+const sslMode = (u.searchParams.get('sslmode') || process.env.PGSSLMODE || 'verify-full').toLowerCase();
+
+let ssl;
+if (isUnixSocket) {
+  ssl = false;
+} else if (sslMode === 'disable') {
+  const proxyOk = process.env.CLOUD_SQL_AUTH_PROXY_ACTIVE === '1' && isLoopback;
+  const disposableTestOk = isLoopback && process.env.NODE_ENV !== 'production' && (process.env.DATABASE_TEST_DISPOSABLE === '1' || process.env.TEST_DATABASE_SSLMODE === 'disable');
+  if (!proxyOk && !disposableTestOk) {
+    console.error('FATAL: sslmode=disable is strictly forbidden outside local Cloud SQL Auth Proxy loopback or disposable non-production test databases.');
+    process.exit(1);
+  }
+  ssl = false;
+} else {
+  let ca;
+  const inlinePem = (process.env.DATABASE_SSL_CA_CERT || '').trim();
+  const rootCertPath = (process.env.PGSSLROOTCERT || '').trim();
+  if (inlinePem) {
+    ca = inlinePem.replace(/\\n/g, '\n');
+    if (!ca.includes('-----BEGIN CERTIFICATE-----')) {
+      console.error('FATAL: DATABASE_SSL_CA_CERT is malformed.');
+      process.exit(1);
+    }
+  } else if (rootCertPath) {
+    if (!existsSync(rootCertPath)) {
+      console.error('FATAL: PGSSLROOTCERT file does not exist.');
+      process.exit(1);
+    }
+    ca = readFileSync(rootCertPath, 'utf8');
+    if (!ca.includes('-----BEGIN CERTIFICATE-----')) {
+      console.error('FATAL: PGSSLROOTCERT file is malformed.');
+      process.exit(1);
+    }
+  }
+  ssl = {
+    rejectUnauthorized: true,
+    ...(isLoopback ? {} : { servername: host }),
+    ...(ca ? { ca } : {})
+  };
+}
+
+u.searchParams.delete('sslmode');
 const client = new Client({
-  connectionString: url,
-  ssl: sslDisabled ? false : { rejectUnauthorized: false }
+  connectionString: u.toString(),
+  ssl,
+  connectionTimeoutMillis: 10000
 });
 await client.connect();
 try {
@@ -599,7 +720,7 @@ SELECT
   (( institutional_verification_rls_count == 9 )) || die "Expected 9 Migration 082 institutional verification tables with Forced RLS, found ${institutional_verification_rls_count}"
   (( supabase_api_exposure_count == 0 )) || die "Expected 0 Supabase anon/authenticated internal schema USAGE grants, found ${supabase_api_exposure_count}"
   (( migrations_applied_count >= 82 )) || die "Expected >= 82 baseline applied migrations, found ${migrations_applied_count}"
-  (( migrations_applied_count >= 93 )) || die "Expected >= 93 applied migrations (001–093), found ${migrations_applied_count}"
+  (( migrations_applied_count >= 94 )) || die "Expected >= 94 applied migrations (001–094), found ${migrations_applied_count}"
 }
 
 ensure_gcp_secret_container() {
@@ -759,7 +880,42 @@ run_direct_postgres_mode() {
 }
 
 run_gcp_cloudsql_mode() {
-  log "Mode: gcp-cloudsql | Project: ${PROJECT_ID} | Region: ${REGION} | Instance: ${CLOUD_SQL_INSTANCE} | Database: ${PG_DATABASE} | Action: ${ACTION}"
+  # DB-04: Hard architectural allocation safety — reject implicit defaults, central platform, and Rentmaikar
+  [[ -n "$DEPLOYMENT_CATEGORY" ]] || die "DEPLOYMENT_CATEGORY (--deployment-category) is mandatory in gcp-cloudsql mode. Supported: curriculum_flow_standalone_school, customer_owned_standalone_school, eastforte_organisational_project."
+  case "$DEPLOYMENT_CATEGORY" in
+    central_curriculum_server)
+      die "BLOCKED (DB-04): Central Curriculum Server MUST remain on Supabase PostgreSQL 17 and is strictly prohibited from EastForte Cloud SQL allocation."
+      ;;
+    curriculum_flow_standalone_school|customer_owned_standalone_school|eastforte_organisational_project)
+      ;;
+    *)
+      die "BLOCKED (DB-04): Ambiguous or unsupported DEPLOYMENT_CATEGORY='${DEPLOYMENT_CATEGORY}'."
+      ;;
+  esac
+
+  [[ -n "$PROJECT_ID" ]] || die "PROJECT_ID (--project-id) must be explicitly specified in gcp-cloudsql mode."
+  [[ -n "$CLOUD_SQL_INSTANCE" ]] || die "CLOUD_SQL_INSTANCE (--cloud-sql-instance) must be explicitly specified in gcp-cloudsql mode (do not guess between curriculum-postgres-prod and curriculum-postgres-primary)."
+  [[ -n "$PG_DATABASE" ]] || die "PG_DATABASE (--database-name) must be explicitly specified in gcp-cloudsql mode (implicit 'curriculum_platform' default is prohibited)."
+  [[ -n "$DATABASE_STRATEGY" ]] || die "DATABASE_STRATEGY (--database-strategy) must be explicitly specified in gcp-cloudsql mode."
+  [[ -n "$TENANT_OWNER" ]] || die "TENANT_OWNER (--tenant-owner) must be explicitly specified in gcp-cloudsql mode."
+
+  local db_lower owner_lower
+  db_lower="$(printf '%s' "$PG_DATABASE" | tr '[:upper:]' '[:lower:]')"
+  owner_lower="$(printf '%s' "$TENANT_OWNER" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$db_lower" == "curriculum_platform" ]]; then
+    die "BLOCKED (DB-04): 'curriculum_platform' is prohibited as a Cloud SQL production database target (central platform remains on Supabase PostgreSQL 17)."
+  fi
+  if [[ "$db_lower" == *rentmaikar* || "$owner_lower" == *rentmaikar* ]]; then
+    die "BLOCKED (DB-04): Rentmaikar must remain on its existing database allocation and cannot be provisioned on EastForte Cloud SQL."
+  fi
+
+  RUNTIME_SERVICE_ACCOUNTS=(
+    "backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
+    "scme-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
+    "curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
+  )
+
+  log "Mode: gcp-cloudsql | Category: ${DEPLOYMENT_CATEGORY} | Owner: ${TENANT_OWNER} | Project: ${PROJECT_ID} | Region: ${REGION} | Instance: ${CLOUD_SQL_INSTANCE} | Database: ${PG_DATABASE} | Action: ${ACTION}"
 
   require_cmd gcloud
   require_cmd jq
@@ -772,8 +928,8 @@ run_gcp_cloudsql_mode() {
   if [[ "$ACTION" == "apply" && "$VERIFY_ONLY" != "true" && "$AUTO_APPROVE" != "true" ]]; then
     echo
     echo "This will provision/reconcile Cloud SQL PostgreSQL 17 (${CLOUD_SQL_INSTANCE}),"
-    echo "create database '${PG_DATABASE}', manage Secret Manager secrets, apply all verified"
-    echo "migrations, and verify restricted runtime role '${RUNTIME_ROLE}'."
+    echo "create database '${PG_DATABASE}' (category=${DEPLOYMENT_CATEGORY}, owner=${TENANT_OWNER}),"
+    echo "manage Secret Manager secrets, apply all verified migrations, and verify restricted runtime role '${RUNTIME_ROLE}'."
     read -r -p "Type exactly 'APPLY POSTGRES PROVISIONING': " confirm
     [[ "$confirm" == "APPLY POSTGRES PROVISIONING" ]] || die "Confirmation failed."
   fi
@@ -926,6 +1082,7 @@ run_gcp_cloudsql_mode() {
 
   log "Step 5 — Open encrypted Cloud SQL Auth Proxy tunnel & apply PostgreSQL schema provisioning"
   start_cloud_sql_proxy "$connection_name"
+  CLOUD_SQL_AUTH_PROXY_ACTIVE="1"
   provision_postgresql_internals "$migration_proxy_url" "$runtime_proxy_url" "$runtime_pw" "$cp_secret"
 }
 

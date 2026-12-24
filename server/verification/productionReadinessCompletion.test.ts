@@ -9,7 +9,7 @@
  *      and invariant infrastructureVerified === false).
  *   3. Canonical Migration Registry v2026.12.20-m090 (001–090 contiguous, 0 disk drift, SCME/central isolation).
  *   4. Shell Script Governance atomic concurrent single-use approval replay protection (`Promise.all`).
- *   5. 14-Step Cloud Build Connectivity Suite strict separation (mocked vs BLOCKED_LIVE_AUTHORIZATION).
+ *   5. 15-Step Cloud Build Connectivity Suite strict separation (mocked vs BLOCKED_LIVE_AUTHORIZATION).
  *   6. Machine-enforced non-bypassable Production Readiness Gate + read-only/private operator scripts.
  */
 
@@ -314,19 +314,19 @@ test('Phase 4.1: Cloud Build monitor handles SUCCESS, TIMEOUT, CANCELLED, STATUS
 });
 
 // =============================================================================
-// 3. Migration Registry Consistency (v2026.12.24-m093, 001–093)
+// 3. Migration Registry Consistency (v2026.12.24-m094, 001–094)
 // =============================================================================
-test('Phase 1.2: CANONICAL_MIGRATION_REGISTRY v2026.12.24-m093 is contiguous 001–093 and isolates central SCME/textbook migrations', () => {
-  assert.equal(CANONICAL_MIGRATION_REGISTRY_VERSION, '2026.12.24-m093');
-  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 93);
+test('Phase 1.2: CANONICAL_MIGRATION_REGISTRY v2026.12.24-m094 is contiguous 001–094 and isolates central SCME/textbook migrations', () => {
+  assert.equal(CANONICAL_MIGRATION_REGISTRY_VERSION, '2026.12.24-m094');
+  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 94);
   for (let i = 0; i < CANONICAL_MIGRATION_REGISTRY.length; i += 1) {
     assert.equal(CANONICAL_MIGRATION_REGISTRY[i].version, i + 1);
   }
 
   const report = generateF0ToF15MigrationCoverageReport(REPO_ROOT);
-  assert.equal(report.registryVersion, '2026.12.24-m093');
-  assert.equal(report.totalDiskMigrations, 93);
-  assert.equal(report.totalRegistryMigrations, 93);
+  assert.equal(report.registryVersion, '2026.12.24-m094');
+  assert.equal(report.totalDiskMigrations, 94);
+  assert.equal(report.totalRegistryMigrations, 94);
   assert.equal(report.unregisteredDiskFiles.length, 0);
   assert.equal(report.missingRegistryFiles.length, 0);
   assert.equal(report.allValid, true);
@@ -470,15 +470,15 @@ test('Phase 3.1: Shell Script Governance atomically blocks concurrent single-use
 });
 
 // =============================================================================
-// 5. 14-Step Cloud Build Connectivity Suite Separation
+// 5. 15-Step Cloud Build Connectivity Suite Separation
 // =============================================================================
 test('Phase 4.2: Cloud Build connectivity suite separates mocked contract runs from unauthenticated live BLOCKED_LIVE_AUTHORIZATION', async () => {
   const mocked = await runCloudBuildConnectivitySuite({ mode: 'mocked_contract' });
   assert.equal(mocked.overallStatus, 'PASS');
   assert.equal(mocked.readinessClassification, 'PASS_REPOSITORY_MOCKED');
   assert.equal(mocked.liveConnectivityVerified, false);
-  assert.equal(mocked.summary.total, 14);
-  assert.equal(mocked.summary.passed, 14);
+  assert.equal(mocked.summary.total, 15);
+  assert.equal(mocked.summary.passed, 15);
 
   const liveNoCreds = await runCloudBuildConnectivitySuite({
     mode: 'live',
@@ -487,7 +487,7 @@ test('Phase 4.2: Cloud Build connectivity suite separates mocked contract runs f
   assert.equal(liveNoCreds.overallStatus, 'NOT_TESTED');
   assert.equal(liveNoCreds.readinessClassification, 'BLOCKED_LIVE_AUTHORIZATION');
   assert.equal(liveNoCreds.liveConnectivityVerified, false);
-  assert.equal(liveNoCreds.summary.total, 14);
+  assert.equal(liveNoCreds.summary.total, 15);
 });
 
 // =============================================================================

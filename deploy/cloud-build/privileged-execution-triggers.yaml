@@ -261,12 +261,16 @@ triggers:
       _REGION: europe-west1
       _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
       _PROVISION_MODE: supabase-postgres
+      _DEPLOYMENT_CATEGORY: central_curriculum_server
+      _DATABASE_STRATEGY: shared_schema_isolated
+      _TENANT_OWNER: curriculum_server_central
+      _PG_VERSION: "17"
       _DRY_RUN: "true"
       _CONFIRM_GCP_INFRASTRUCTURE: "false"
       _PIAM_APPROVAL_REF: UNSET
       _SEED_NERDC_BASELINE: "false"
-      _CLOUD_SQL_INSTANCE: curriculum-postgres-prod
-      _PG_DATABASE: curriculum_platform
+      _CLOUD_SQL_INSTANCE: UNSET
+      _PG_DATABASE: UNSET
       _TRIGGER_CONTEXT: manual_approved
       _PR_NUMBER: ""
     replacesGithubWorkflow: .github/workflows/provision-postgresql-databases.yml

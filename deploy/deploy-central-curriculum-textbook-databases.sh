@@ -239,14 +239,62 @@ resolve_target_url() {
 run_sql() {
   local db_url="$1"
   local statement="$2"
-  SQL_TARGET_URL="$db_url" SQL_STATEMENT="$statement" node --input-type=module <<'NODE'
+  SQL_TARGET_URL="$db_url" SQL_STATEMENT="$statement" CLOUD_SQL_AUTH_PROXY_ACTIVE="${PROXY_PID:+1}" node --input-type=module <<'NODE'
+import { existsSync, readFileSync } from 'node:fs';
 import { Client } from 'pg';
-const url = process.env.SQL_TARGET_URL;
-const statement = process.env.SQL_STATEMENT;
-const sslDisabled = /sslmode=disable/i.test(url) || /127\.0\.0\.1|localhost/i.test(url);
+
+const rawUrl = (process.env.SQL_TARGET_URL || '').trim();
+const statement = process.env.SQL_STATEMENT || '';
+const u = new URL(rawUrl);
+const host = (u.hostname || u.searchParams.get('host') || '').toLowerCase();
+const isUnixSocket = host.startsWith('/');
+const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+const sslMode = (u.searchParams.get('sslmode') || process.env.PGSSLMODE || 'verify-full').toLowerCase();
+
+let ssl;
+if (isUnixSocket) {
+  ssl = false;
+} else if (sslMode === 'disable') {
+  const proxyOk = process.env.CLOUD_SQL_AUTH_PROXY_ACTIVE === '1' && isLoopback;
+  const disposableTestOk = isLoopback && process.env.NODE_ENV !== 'production' && (process.env.DATABASE_TEST_DISPOSABLE === '1' || process.env.TEST_DATABASE_SSLMODE === 'disable');
+  if (!proxyOk && !disposableTestOk) {
+    console.error('FATAL: sslmode=disable is strictly forbidden outside local Cloud SQL Auth Proxy loopback or disposable non-production test databases.');
+    process.exit(1);
+  }
+  ssl = false;
+} else {
+  let ca;
+  const inlinePem = (process.env.DATABASE_SSL_CA_CERT || '').trim();
+  const rootCertPath = (process.env.PGSSLROOTCERT || '').trim();
+  if (inlinePem) {
+    ca = inlinePem.replace(/\\n/g, '\n');
+    if (!ca.includes('-----BEGIN CERTIFICATE-----')) {
+      console.error('FATAL: DATABASE_SSL_CA_CERT is malformed.');
+      process.exit(1);
+    }
+  } else if (rootCertPath) {
+    if (!existsSync(rootCertPath)) {
+      console.error('FATAL: PGSSLROOTCERT file does not exist.');
+      process.exit(1);
+    }
+    ca = readFileSync(rootCertPath, 'utf8');
+    if (!ca.includes('-----BEGIN CERTIFICATE-----')) {
+      console.error('FATAL: PGSSLROOTCERT file is malformed.');
+      process.exit(1);
+    }
+  }
+  ssl = {
+    rejectUnauthorized: true,
+    ...(isLoopback ? {} : { servername: host }),
+    ...(ca ? { ca } : {})
+  };
+}
+
+u.searchParams.delete('sslmode');
 const client = new Client({
-  connectionString: url,
-  ssl: sslDisabled ? false : { rejectUnauthorized: false }
+  connectionString: u.toString(),
+  ssl,
+  connectionTimeoutMillis: 10000
 });
 await client.connect();
 try {

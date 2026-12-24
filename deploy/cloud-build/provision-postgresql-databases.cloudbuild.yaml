@@ -26,22 +26,28 @@
 #   4. Fail-closed defaults: `_DRY_RUN: 'true'`, `_CONFIRM_GCP_INFRASTRUCTURE: 'false'`,
 #      `_PIAM_APPROVAL_REF: UNSET`. Live apply requires native Cloud Build human
 #      approval + verified `_PIAM_APPROVAL_REF` + clean ephemeral PG17 acceptance pass.
-#   5. Instance-name discrepancy preserved transparently without silent rename:
-#      `deploy/provision-postgresql-databases.sh` defaults to `curriculum-postgres-prod`
-#      while Phase 1 planning docs note `curriculum-postgres-primary`.
-# ==============================================================================
+  #   5. Instance-name discrepancy preserved transparently without silent rename:
+  #      `curriculum-postgres-prod` vs `curriculum-postgres-primary` remains unresolved
+  #      until live GCP reconciliation confirms the authoritative instance; therefore
+  #      `_CLOUD_SQL_INSTANCE` and `_PG_DATABASE` default fail-closed to `UNSET` so
+  #      no implicit Cloud SQL allocation can occur.
+  # ==============================================================================
 
 substitutions:
   _PROJECT_ID: curious-subject-477114-e4
   _REGION: europe-west1
   _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
   _PROVISION_MODE: supabase-postgres
+  _DEPLOYMENT_CATEGORY: central_curriculum_server
+  _DATABASE_STRATEGY: shared_schema_isolated
+  _TENANT_OWNER: curriculum_server_central
+  _PG_VERSION: '17'
   _DRY_RUN: 'true'
   _CONFIRM_GCP_INFRASTRUCTURE: 'false'
   _PIAM_APPROVAL_REF: UNSET
   _SEED_NERDC_BASELINE: 'false'
-  _CLOUD_SQL_INSTANCE: curriculum-postgres-prod
-  _PG_DATABASE: curriculum_platform
+  _CLOUD_SQL_INSTANCE: UNSET
+  _PG_DATABASE: UNSET
   _TRIGGER_CONTEXT: manual_approved
   _PR_NUMBER: ''
 
@@ -140,7 +146,7 @@ steps:
     name: gcr.io/cloud-builders/docker
     env:
       - 'CB_BUILD_ID=$BUILD_ID'
-      - 'CB_PG_DATABASE=$_PG_DATABASE'
+      - 'CB_EPHEMERAL_PG_DB=curriculum_ci_ephemeral'
     script: |
       #!/usr/bin/env bash
       set -euo pipefail
@@ -150,13 +156,13 @@ steps:
       docker run -d --rm \
         --name "${PG_CONTAINER}" \
         --network cloudbuild \
-        -e POSTGRES_DB="${CB_PG_DATABASE}" \
+        -e POSTGRES_DB="${CB_EPHEMERAL_PG_DB}" \
         -e POSTGRES_USER=postgres \
         -e POSTGRES_PASSWORD=postgres \
         postgres:17-alpine
 
       for attempt in $(seq 1 30); do
-        if docker exec "${PG_CONTAINER}" pg_isready -U postgres -d "${CB_PG_DATABASE}" >/dev/null 2>&1; then
+        if docker exec "${PG_CONTAINER}" pg_isready -U postgres -d "${CB_EPHEMERAL_PG_DB}" >/dev/null 2>&1; then
           echo "Ephemeral PostgreSQL 17 ready (${PG_CONTAINER})."
           exit 0
         fi
@@ -176,22 +182,35 @@ steps:
       - 'CONTROL_PLANE_SECRET=ci-only-hmac-context-signing-key-32chars'
       - 'RUNTIME_DB_PASSWORD=ci-runtime-password-32-characters'
       - 'CB_BUILD_ID=$BUILD_ID'
-      - 'CB_PG_DATABASE=$_PG_DATABASE'
+      - 'CB_EPHEMERAL_PG_DB=curriculum_ci_ephemeral'
     script: |
       #!/usr/bin/env bash
       set -euo pipefail
 
       PG_HOST="cb-dbprov-pg17-${CB_BUILD_ID}"
-      export MIGRATION_DATABASE_URL="postgres://postgres:postgres@${PG_HOST}:5432/${CB_PG_DATABASE}?sslmode=disable"
-      export TEST_DATABASE_URL="postgres://curriculum_runtime:ci-runtime-password-32-characters@${PG_HOST}:5432/${CB_PG_DATABASE}?sslmode=disable"
+      export MIGRATION_DATABASE_URL="postgres://postgres:postgres@${PG_HOST}:5432/${CB_EPHEMERAL_PG_DB}?sslmode=disable"
+      export TEST_DATABASE_URL="postgres://curriculum_runtime:ci-runtime-password-32-characters@${PG_HOST}:5432/${CB_EPHEMERAL_PG_DB}?sslmode=disable"
 
-      bash deploy/provision-postgresql-databases.sh --mode=direct-postgres --apply --yes
-      bash deploy/provision-postgresql-databases.sh --mode=direct-postgres --verify-only
+      bash deploy/provision-postgresql-databases.sh \
+        --mode=direct-postgres \
+        --deployment-category=central_curriculum_server \
+        --database-strategy=shared_schema_isolated \
+        --tenant-owner=curriculum_ci_ephemeral \
+        --pg-version=17 \
+        --apply --yes
+      bash deploy/provision-postgresql-databases.sh \
+        --mode=direct-postgres \
+        --deployment-category=central_curriculum_server \
+        --database-strategy=shared_schema_isolated \
+        --tenant-owner=curriculum_ci_ephemeral \
+        --pg-version=17 \
+        --verify-only
       npm run db:migrate:status
       npm run test:postgres:acceptance
       npx tsx --test \
         server/p3SecurityIntegrity.test.ts \
         server/tenantDatabaseProvisioner.test.ts \
+        server/db/databaseProductionReadinessRemediation.test.ts \
         server/csiime/*.test.ts \
         server/curriculum/*.test.ts \
         server/textbooks/*.test.ts \
@@ -224,6 +243,10 @@ steps:
       - 'CLOUD_SQL_INSTANCE=$_CLOUD_SQL_INSTANCE'
       - 'PG_DATABASE=$_PG_DATABASE'
       - 'CB_PROVISION_MODE=$_PROVISION_MODE'
+      - 'CB_DEPLOYMENT_CATEGORY=$_DEPLOYMENT_CATEGORY'
+      - 'CB_DATABASE_STRATEGY=$_DATABASE_STRATEGY'
+      - 'CB_TENANT_OWNER=$_TENANT_OWNER'
+      - 'CB_PG_VERSION=$_PG_VERSION'
       - 'CB_DRY_RUN=$_DRY_RUN'
       - 'CB_CONFIRM_GCP_INFRA=$_CONFIRM_GCP_INFRASTRUCTURE'
       - 'CB_PIAM_APPROVAL_REF=$_PIAM_APPROVAL_REF'
@@ -253,13 +276,34 @@ steps:
         ACTION_FLAG="--apply"
       fi
 
-      EXTRA_ARGS=()
+      EXTRA_ARGS=(
+        --deployment-category="${CB_DEPLOYMENT_CATEGORY}"
+        --database-strategy="${CB_DATABASE_STRATEGY}"
+        --tenant-owner="${CB_TENANT_OWNER}"
+        --pg-version="${CB_PG_VERSION}"
+        --project-id="${PROJECT_ID}"
+        --region="${REGION}"
+      )
+      if [[ "${CB_PROVISION_MODE}" == "gcp-cloudsql" ]]; then
+        if [[ "${CLOUD_SQL_INSTANCE}" == "UNSET" || -z "${CLOUD_SQL_INSTANCE}" ]]; then
+          echo "ERROR: gcp-cloudsql mode requires explicit _CLOUD_SQL_INSTANCE (implicit default prohibited)." >&2
+          exit 1
+        fi
+        if [[ "${PG_DATABASE}" == "UNSET" || -z "${PG_DATABASE}" ]]; then
+          echo "ERROR: gcp-cloudsql mode requires explicit _PG_DATABASE (implicit default prohibited)." >&2
+          exit 1
+        fi
+        EXTRA_ARGS+=(
+          --cloud-sql-instance="${CLOUD_SQL_INSTANCE}"
+          --database-name="${PG_DATABASE}"
+        )
+      fi
       if [[ "${CB_SEED_NERDC_BASELINE}" == "true" ]]; then
         EXTRA_ARGS+=(--seed-nerdc-baseline)
       fi
 
       export TEST_DATABASE_URL="${RUNTIME_DATABASE_URL:-}"
-      echo "Executing deploy/provision-postgresql-databases.sh mode=${CB_PROVISION_MODE} action=${ACTION_FLAG} piam_ref=${CB_PIAM_APPROVAL_REF}"
+      echo "Executing deploy/provision-postgresql-databases.sh mode=${CB_PROVISION_MODE} category=${CB_DEPLOYMENT_CATEGORY} action=${ACTION_FLAG} piam_ref=${CB_PIAM_APPROVAL_REF}"
       bash deploy/provision-postgresql-databases.sh \
         --mode="${CB_PROVISION_MODE}" \
         "${ACTION_FLAG}" \

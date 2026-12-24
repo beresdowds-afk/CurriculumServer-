@@ -154,7 +154,7 @@
     },
     {
       "path": "deploy/deploy-central-curriculum-textbook-databases.sh",
-      "sha256": "d8f9741df738b59afaedf2825791e918beebbf1ae556efb798bf37362026b40f",
+      "sha256": "fe863bc9aaf5f11847dbdc1203c7ffd913700417a28aa70c663c4546fec80b48",
       "baselineSha256": null,
       "category": "CENTRAL_CURRICULUM_TEXTBOOK_DATABASE",
       "risk": "CRITICAL",
@@ -192,7 +192,7 @@
     },
     {
       "path": "deploy/provision-postgresql-databases.sh",
-      "sha256": "9e347974b3dbdd07d4841298a84c0557435ad40db809212d7fa339c38a75783f",
+      "sha256": "722bf5000deb2091ebd100b86e714c8ff5adb5848b42f8e8fe1ef685b7e2c95f",
       "baselineSha256": null,
       "category": "DATABASE_INFRASTRUCTURE_AND_MIGRATION",
       "risk": "CRITICAL",
@@ -476,7 +476,5 @@
       "notes": "Verifies domain & Cloud Run service separation."
     }
   ],
-  "missingBaselineScripts": [
-
-  ]
+  "missingBaselineScripts": []
 }

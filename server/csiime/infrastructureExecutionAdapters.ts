@@ -95,6 +95,9 @@ export interface GeneratedExecutionContract {
   readonly planHash: string;
   readonly adapterKind: GovernedAdapterKind;
   readonly providerId: string;
+  readonly operationType: string;
+  readonly executionMode: 'SIMULATION' | 'VALIDATION' | 'LIVE_EXECUTION';
+  readonly policyVersion: string;
   readonly targetProjectId: string;
   readonly targetRegion: string;
   readonly targetEnvironment: 'ci' | 'staging' | 'production';
@@ -110,6 +113,12 @@ export interface GeneratedExecutionContract {
   readonly piamAuthorizationId: string;
   readonly approvalRef: string | null;
   readonly issuedAt: string;
+}
+
+export interface ExecutionContractIntegrityResult {
+  readonly valid: boolean;
+  readonly errors: readonly string[];
+  readonly expectedHash: string;
 }
 
 export interface PostExecutionVerificationResult {
@@ -141,6 +150,10 @@ export interface GovernedInfrastructureAdapter {
     plan: PreparedExecutionPlan;
     targetEnvironment: 'ci' | 'staging' | 'production';
     commitSha: string;
+    repository?: string;
+    operationType?: string;
+    executionMode?: 'SIMULATION' | 'VALIDATION' | 'LIVE_EXECUTION';
+    policyVersion?: string;
     scriptPath?: string | null;
     scriptSha256?: string | null;
     csiimeDecisionId: string;
@@ -156,6 +169,9 @@ export interface GovernedInfrastructureAdapter {
 }
 
 const IMMUTABLE_DIGEST_RE = /^[a-z0-9._/-]+(?::[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$/;
+const SAFE_GCP_PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,29}$/;
+const SAFE_GCP_REGION_RE = /^[a-z]+-[a-z]+[0-9]+$/;
+const SAFE_GCP_RESOURCE_SEGMENT_RE = /^[A-Za-z0-9._/-]{1,256}$/;
 const PRESERVED_APP_RUNTIME_SAS: Readonly<Record<string, string>> = Object.freeze({
   'curriculum-server': 'cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
   'curriculum-flow': 'cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
@@ -163,11 +179,88 @@ const PRESERVED_APP_RUNTIME_SAS: Readonly<Record<string, string>> = Object.freez
   'curriculum-scme': 'scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com'
 });
 
+function buildContractPreimage(contract: Omit<GeneratedExecutionContract, 'contractHash'>) {
+  return {
+    contractVersion: contract.contractVersion,
+    executionId: contract.executionId,
+    planHash: contract.planHash,
+    adapterKind: contract.adapterKind,
+    providerId: contract.providerId,
+    operationType: contract.operationType,
+    executionMode: contract.executionMode,
+    policyVersion: contract.policyVersion,
+    targetProjectId: contract.targetProjectId,
+    targetRegion: contract.targetRegion,
+    targetEnvironment: contract.targetEnvironment,
+    targetResource: contract.targetResource,
+    repository: contract.repository,
+    commitSha: contract.commitSha,
+    buildConfigPath: contract.buildConfigPath,
+    triggerName: contract.triggerName,
+    buildServiceAccount: contract.buildServiceAccount,
+    scriptPath: contract.scriptPath,
+    scriptSha256: contract.scriptSha256,
+    csiimeDecisionId: contract.csiimeDecisionId,
+    piamAuthorizationId: contract.piamAuthorizationId,
+    approvalRef: contract.approvalRef,
+    issuedAt: contract.issuedAt
+  };
+}
+
+/**
+ * Cryptographically verifies all 16 Section 11 Execution Contract bindings and SHA-256 contractHash.
+ * Fails closed on any missing mandatory binding or hash tampering.
+ */
+export function verifyExecutionContractIntegrity(
+  contract: GeneratedExecutionContract | null | undefined
+): ExecutionContractIntegrityResult {
+  if (!contract || typeof contract !== 'object') {
+    return { valid: false, errors: ['Execution contract is missing.'], expectedHash: '' };
+  }
+  const errors: string[] = [];
+  if (contract.contractVersion !== 'cs-iime-contract-v3') {
+    errors.push(`Unsupported contractVersion '${String(contract.contractVersion)}'.`);
+  }
+  if (!contract.executionId?.trim()) errors.push('executionId is required.');
+  if (!contract.csiimeDecisionId?.trim()) errors.push('csiimeDecisionId is required.');
+  if (!contract.piamAuthorizationId?.trim()) errors.push('piamAuthorizationId is required.');
+  if (!contract.operationType?.trim()) errors.push('operationType is required.');
+  if (!['SIMULATION', 'VALIDATION', 'LIVE_EXECUTION'].includes(contract.executionMode)) {
+    errors.push(`Invalid executionMode '${String(contract.executionMode)}'.`);
+  }
+  if (!contract.policyVersion?.trim()) errors.push('policyVersion is required.');
+  if (!contract.repository?.trim()) errors.push('repository is required.');
+  if (!contract.commitSha?.trim()) errors.push('commitSha is required.');
+  if (!contract.targetProjectId?.trim()) errors.push('targetProjectId is required.');
+  if (!['ci', 'staging', 'production'].includes(contract.targetEnvironment)) {
+    errors.push(`Invalid targetEnvironment '${String(contract.targetEnvironment)}'.`);
+  }
+  if (!contract.buildConfigPath?.trim()) errors.push('buildConfigPath is required.');
+  if (!contract.buildServiceAccount?.trim()) errors.push('buildServiceAccount is required.');
+  if (!contract.targetResource?.trim()) errors.push('targetResource (resource scope) is required.');
+  if ((contract.scriptPath && !contract.scriptSha256) || (!contract.scriptPath && contract.scriptSha256)) {
+    errors.push('scriptPath and scriptSha256 must both be present or both null.');
+  }
+  if (contract.scriptSha256 && !/^[a-f0-9]{64}$/i.test(contract.scriptSha256)) {
+    errors.push('scriptSha256 must be a valid 64-character SHA-256 hex digest.');
+  }
+
+  const expectedHash = sha256Hex(buildContractPreimage(contract));
+  if (!contract.contractHash || contract.contractHash.toLowerCase() !== expectedHash.toLowerCase()) {
+    errors.push('Execution contract SHA-256 contractHash mismatch (possible tampering).');
+  }
+  return { valid: errors.length === 0, errors, expectedHash };
+}
+
 function buildStandardContract(input: {
   executionId: string;
   plan: PreparedExecutionPlan;
   targetEnvironment: 'ci' | 'staging' | 'production';
   commitSha: string;
+  repository?: string;
+  operationType?: string;
+  executionMode?: 'SIMULATION' | 'VALIDATION' | 'LIVE_EXECUTION';
+  policyVersion?: string;
   scriptPath?: string | null;
   scriptSha256?: string | null;
   csiimeDecisionId: string;
@@ -175,17 +268,20 @@ function buildStandardContract(input: {
   approvalRef?: string | null;
 }): GeneratedExecutionContract {
   const issuedAt = new Date().toISOString();
-  const base = {
+  const base: Omit<GeneratedExecutionContract, 'contractHash'> = {
     contractVersion: 'cs-iime-contract-v3' as const,
     executionId: input.executionId,
     planHash: input.plan.planHash,
     adapterKind: input.plan.adapterKind,
     providerId: input.plan.providerId,
+    operationType: (input.operationType || input.plan.steps[0]?.operation || 'execute').trim(),
+    executionMode: input.executionMode ?? 'SIMULATION',
+    policyVersion: (input.policyVersion || 'piam-policy-v2.0').trim(),
     targetProjectId: input.plan.targetProjectId,
     targetRegion: input.plan.targetRegion,
     targetEnvironment: input.targetEnvironment,
     targetResource: input.plan.targetResource,
-    repository: CSIIME_DEFAULT_GITHUB_REPO,
+    repository: (input.repository || CSIIME_DEFAULT_GITHUB_REPO).trim(),
     commitSha: input.commitSha,
     buildConfigPath: input.plan.buildConfigPath,
     triggerName: input.plan.triggerName,
@@ -199,7 +295,7 @@ function buildStandardContract(input: {
   };
   return {
     ...base,
-    contractHash: sha256Hex(base)
+    contractHash: sha256Hex(buildContractPreimage(base))
   };
 }
 
@@ -230,17 +326,24 @@ export class GoogleCloudInfrastructureAdapter implements GovernedInfrastructureA
   ];
 
   private readonly gcpAdapter: GcpRestInfrastructureAdapter;
+  private readonly tokenProvider?: () => Promise<string | null>;
+  private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
 
-  constructor(options?: { gcpAdapter?: GcpRestInfrastructureAdapter }) {
+  constructor(options?: {
+    gcpAdapter?: GcpRestInfrastructureAdapter;
+    tokenProvider?: () => Promise<string | null>;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+  }) {
     this.gcpAdapter = options?.gcpAdapter ?? new GcpRestInfrastructureAdapter();
+    this.tokenProvider = options?.tokenProvider;
+    this.fetchImpl = options?.fetchImpl ?? fetch;
+    this.timeoutMs = Math.min(15_000, Math.max(1_000, Math.floor(options?.timeoutMs ?? 8_000)));
   }
 
-  async inspectResource(target: GovernedResourceTarget): Promise<AdapterInspectionResult> {
-    if (
-      target.resourceType === 'cloud_kms_key' ||
-      target.resourceType === 'cloud_build_trigger' ||
-      target.resourceType === 'vpc_network'
-    ) {
+  private async inspectExtendedGcpResource(target: GovernedResourceTarget): Promise<AdapterInspectionResult> {
+    if (!this.tokenProvider) {
       return {
         exists: false,
         adoptable: true,
@@ -249,6 +352,124 @@ export class GoogleCloudInfrastructureAdapter implements GovernedInfrastructureA
         providerObservedState: null,
         detail: `Live provider inspection for '${target.resourceType}' requires authenticated GCP credentials; offline state is UNKNOWN.`
       };
+    }
+    const token = (await this.tokenProvider())?.trim();
+    if (!token) {
+      return {
+        exists: false,
+        adoptable: true,
+        compliant: false,
+        liveCheckAvailable: false,
+        providerObservedState: null,
+        detail: `Live provider inspection for '${target.resourceType}' requires authenticated GCP credentials; offline state is UNKNOWN.`
+      };
+    }
+    if (
+      !SAFE_GCP_PROJECT_ID_RE.test(target.projectId) ||
+      !SAFE_GCP_REGION_RE.test(target.region) ||
+      !SAFE_GCP_RESOURCE_SEGMENT_RE.test(target.resourceIdentifier) ||
+      target.resourceIdentifier.includes('..')
+    ) {
+      return {
+        exists: false,
+        adoptable: false,
+        compliant: false,
+        liveCheckAvailable: false,
+        providerObservedState: null,
+        detail: `Invalid GCP identifier format for '${target.resourceType}/${target.resourceIdentifier}'.`
+      };
+    }
+
+    let url: string;
+    if (target.resourceType === 'cloud_build_trigger') {
+      url =
+        `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(target.projectId)}` +
+        `/locations/${encodeURIComponent(target.region)}` +
+        `/triggers/${encodeURIComponent(target.resourceIdentifier)}`;
+    } else if (target.resourceType === 'vpc_network') {
+      url =
+        `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(target.projectId)}` +
+        `/global/networks/${encodeURIComponent(target.resourceIdentifier)}`;
+    } else {
+      // cloud_kms_key — metadata-only inspection (format: <keyRing>/<cryptoKey> or key name)
+      const [keyRing, cryptoKey] = target.resourceIdentifier.includes('/')
+        ? target.resourceIdentifier.split('/', 2)
+        : [String(target.configuration.keyRing || 'curriculum-keyring'), target.resourceIdentifier];
+      url =
+        `https://cloudkms.googleapis.com/v1/projects/${encodeURIComponent(target.projectId)}` +
+        `/locations/${encodeURIComponent(target.region)}` +
+        `/keyRings/${encodeURIComponent(keyRing)}/cryptoKeys/${encodeURIComponent(cryptoKey)}`;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'curriculum-server-csiime-adapter/3.0'
+        },
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (res.status === 404) {
+        return {
+          exists: false,
+          adoptable: false,
+          compliant: false,
+          liveCheckAvailable: true,
+          providerObservedState: null,
+          detail: `GCP ${target.resourceType} '${target.resourceIdentifier}' does not exist in ${target.projectId}.`
+        };
+      }
+      if (!res.ok) {
+        return {
+          exists: false,
+          adoptable: true,
+          compliant: false,
+          liveCheckAvailable: false,
+          providerObservedState: null,
+          detail: `GCP ${target.resourceType} inspection returned HTTP ${res.status}; state remains UNKNOWN.`
+        };
+      }
+      const body = (await res.json()) as Record<string, unknown>;
+      // Metadata-only projection (never retains raw key material or secrets)
+      const metadataState: Record<string, unknown> = {
+        name: body.name ?? target.resourceIdentifier,
+        purpose: body.purpose ?? undefined,
+        disabled: body.disabled ?? undefined,
+        createTime: body.createTime ?? body.creationTimestamp ?? undefined
+      };
+      return {
+        exists: true,
+        adoptable: true,
+        compliant: body.disabled !== true,
+        liveCheckAvailable: true,
+        providerObservedState: metadataState,
+        detail: `Observed live GCP ${target.resourceType} metadata for '${target.resourceIdentifier}'.`
+      };
+    } catch (err: unknown) {
+      clearTimeout(timer);
+      return {
+        exists: false,
+        adoptable: true,
+        compliant: false,
+        liveCheckAvailable: false,
+        providerObservedState: null,
+        detail: err instanceof Error ? err.message : `Live GCP ${target.resourceType} inspection failed.`
+      };
+    }
+  }
+
+  async inspectResource(target: GovernedResourceTarget): Promise<AdapterInspectionResult> {
+    if (
+      target.resourceType === 'cloud_kms_key' ||
+      target.resourceType === 'cloud_build_trigger' ||
+      target.resourceType === 'vpc_network'
+    ) {
+      return this.inspectExtendedGcpResource(target);
     }
 
     try {
@@ -965,6 +1186,19 @@ export class ExecutionVerificationService {
     cloudBuildId: string | null;
     buildSucceeded: boolean;
   }): Promise<PostExecutionVerificationResult> {
+    const integrity = verifyExecutionContractIntegrity(input.contract);
+    if (!integrity.valid) {
+      return {
+        verified: false,
+        status: 'VERIFICATION_FAILED',
+        checkedAt: new Date().toISOString(),
+        adapterKind: input.adapterKind,
+        resourceIdentifier: input.target.resourceIdentifier,
+        observedStateHash: null,
+        driftItems: integrity.errors,
+        detail: `Execution contract failed Section 11 integrity verification: ${integrity.errors.join(' ')}`
+      };
+    }
     const adapter = this.registry.require(input.adapterKind);
     return adapter.verifyPostExecution({
       target: input.target,

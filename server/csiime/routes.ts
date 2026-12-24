@@ -73,6 +73,7 @@ import {
   GovernedOrchestrationError
 } from './governedOrchestrationService';
 import { CloudBuildSubmissionError } from './cloudBuildSubmissionAdapter';
+import { verifyExecutionContractIntegrity } from './infrastructureExecutionAdapters';
 import {
   CsIimePiamGovernanceAdapter,
   PiamGovernanceBridgeError
@@ -434,7 +435,7 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     next();
   };
 
-  // Authenticate GitHub Actions worker token strictly on the 3 narrow worker endpoints first
+  // Authenticate Google Cloud Build worker token strictly on the 3 narrow worker endpoints first
   router.use(authenticateWorkerIfApplicable);
 
   // Apply platform-administrator middleware if provided (bypassed ONLY for authenticated worker calls on worker endpoints)
@@ -1956,22 +1957,24 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     }
   });
 
-  router.get('/orchestrations', (req: Request, res: Response) => {
+  router.get('/orchestrations', async (req: Request, res: Response) => {
     try {
+      const caller = resolveCaller(req);
       const operatingMode =
         typeof req.query.operatingMode === 'string'
           ? (req.query.operatingMode as 'SIMULATION' | 'VALIDATION' | 'LIVE_EXECUTION')
           : undefined;
-      const records = getGovernedOrchestration().listRecords({ operatingMode });
+      const records = await getGovernedOrchestration().listRecordsAsync({ operatingMode }, caller.principal);
       res.json({ success: true, orchestrations: records });
     } catch (err) {
       handleCsIimeError(res, err);
     }
   });
 
-  router.get('/orchestrations/:executionId', (req: Request, res: Response) => {
+  router.get('/orchestrations/:executionId', async (req: Request, res: Response) => {
     try {
-      const record = getGovernedOrchestration().getRecord(req.params.executionId);
+      const caller = resolveCaller(req);
+      const record = await getGovernedOrchestration().getRecordAsync(req.params.executionId, caller.principal);
       if (!record) {
         res.status(404).json({
           success: false,
@@ -1981,6 +1984,29 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
         return;
       }
       res.json({ success: true, orchestration: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/orchestrations/:executionId/contract', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getGovernedOrchestration().getRecordAsync(req.params.executionId, caller.principal);
+      if (!record || !record.contract) {
+        res.status(404).json({
+          success: false,
+          code: 'CONTRACT_NOT_FOUND',
+          error: `Execution contract for governed execution '${req.params.executionId}' not found.`
+        });
+        return;
+      }
+      const integrity = verifyExecutionContractIntegrity(record.contract);
+      res.status(integrity.valid ? 200 : 409).json({
+        success: integrity.valid,
+        contract: record.contract,
+        integrity
+      });
     } catch (err) {
       handleCsIimeError(res, err);
     }

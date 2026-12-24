@@ -10,7 +10,11 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import express from 'express';
 import type { PiamVerificationAdapter, PiamVerificationRequest, PiamVerificationResult } from '../piamVerificationAdapter';
-import type { CloudBuildApiClient, CloudBuildExecutionStatusSnapshot } from './cloudBuildExecutionAdapter';
+import {
+  GoogleCloudBuildApiClient,
+  type CloudBuildApiClient,
+  type CloudBuildExecutionStatusSnapshot
+} from './cloudBuildExecutionAdapter';
 import {
   CloudBuildSubmissionError,
   GoogleCloudBuildSubmissionAdapter
@@ -29,7 +33,9 @@ import {
   ApplicationDeploymentAdapter,
   createDefaultGovernedAdapterRegistry,
   DatabaseExecutionAdapter,
+  ExecutionVerificationService,
   GoogleCloudInfrastructureAdapter,
+  verifyExecutionContractIntegrity,
   type GovernedInfrastructureAdapter,
   type PostExecutionVerificationResult
 } from './infrastructureExecutionAdapters';
@@ -918,23 +924,29 @@ test('Negative Test L: Infrastructure verification failure after BUILD_SUCCEEDED
 });
 
 // =============================================================================
-// 7. 14-Step Cloud Build Connectivity Suite (Mocked Contract vs Live NOT_TESTED)
+// 7. 15-Step Cloud Build Connectivity Suite (Mocked Contract vs Live NOT_TESTED)
 // =============================================================================
-test('Master 7: 14-step Cloud Build connectivity suite passes mocked contract & honestly marks unauthenticated live run NOT_TESTED', async () => {
+test('Master 7: 15-step Section 13 Cloud Build connectivity suite passes mocked contract & honestly marks unauthenticated live run NOT_TESTED', async () => {
   const mockedReport = await runCloudBuildConnectivitySuite({
     mode: 'mocked_contract',
     apiClient: createMockedCloudBuildConnectivityClient()
   });
-  assert.equal(mockedReport.tests.length, 14);
+  assert.equal(mockedReport.tests.length, 15);
   assert.equal(mockedReport.overallStatus, 'PASS');
-  assert.equal(mockedReport.summary.passed, 14);
+  assert.equal(mockedReport.summary.passed, 15);
   assert.equal(mockedReport.liveConnectivityVerified, false);
+  const ids = mockedReport.tests.map((t) => t.id);
+  assert.ok(ids.includes('TEST_4_REPOSITORY_CONNECTION_VERIFICATION'));
+  assert.ok(ids.includes('TEST_7_EXECUTION_CONTRACT_VALIDATION'));
+  assert.ok(ids.includes('TEST_8_GOVERNANCE_REFERENCE_VALIDATION'));
+  assert.ok(ids.includes('TEST_9_PIAM_AUTHORIZATION_VALIDATION'));
+  assert.ok(ids.includes('TEST_15_AUDIT_EVIDENCE_VERIFICATION'));
 
   const liveNoCredsReport = await runCloudBuildConnectivitySuite({
     mode: 'live',
     tokenProvider: async () => null
   });
-  assert.equal(liveNoCredsReport.tests.length, 14);
+  assert.equal(liveNoCredsReport.tests.length, 15);
   assert.equal(liveNoCredsReport.overallStatus, 'NOT_TESTED');
   assert.equal(liveNoCredsReport.liveConnectivityVerified, false);
   assert.equal(liveNoCredsReport.tests[0].status, 'NOT_TESTED');
@@ -1104,6 +1116,33 @@ test('Master 9: /api/v1/csiime/orchestrations/* enforces admin auth, defaults to
     assert.equal(verBody.orchestration.state, 'VERIFIED');
     assert.equal(verBody.orchestration.milestone, 'INFRASTRUCTURE_VERIFIED');
 
+    // 4b. GET /orchestrations/:executionId/contract returns intact 16-field Section 11 Execution Contract
+    const contractRes = await fetch(
+      `${srv.baseUrl}/api/v1/csiime/orchestrations/${liveBody.orchestration.executionId}/contract`,
+      { headers: { 'x-test-role': 'super_admin' } }
+    );
+    assert.equal(contractRes.status, 200);
+    const contractBody = (await contractRes.json()) as {
+      success: boolean;
+      contract: {
+        executionId: string;
+        repository: string;
+        operationType: string;
+        executionMode: string;
+        policyVersion: string;
+        contractHash: string;
+      };
+      integrity: { valid: boolean; errors: string[] };
+    };
+    assert.equal(contractBody.success, true);
+    assert.equal(contractBody.integrity.valid, true);
+    assert.deepEqual(contractBody.integrity.errors, []);
+    assert.equal(contractBody.contract.executionId, liveBody.orchestration.executionId);
+    assert.equal(contractBody.contract.repository, 'beresdowds-afk/CurriculumServer-');
+    assert.equal(contractBody.contract.operationType, 'configure');
+    assert.equal(contractBody.contract.executionMode, 'LIVE_EXECUTION');
+    assert.equal(contractBody.contract.policyVersion, AUTHORITATIVE_PIAM_POLICY_VERSION);
+
     // 5. Live connectivity endpoint returns honest 503 NOT_TESTED without GCP credentials
     const connRes = await fetch(`${srv.baseUrl}/api/v1/csiime/connectivity/cloud-build`, {
       method: 'POST',
@@ -1119,3 +1158,278 @@ test('Master 9: /api/v1/csiime/orchestrations/* enforces admin auth, defaults to
     await srv.close();
   }
 });
+
+// =============================================================================
+// 10. Section 11 16-Field Execution Contract Integrity & Tamper Rejection
+// =============================================================================
+test('Master 10: 16-field Section 11 Execution Contract binds all required fields and fails closed on tampering', async () => {
+  const adapter = new GoogleCloudInfrastructureAdapter();
+  const target = {
+    projectId: PROJECT_ID,
+    region: REGION,
+    resourceType: 'cloud_run_service' as const,
+    resourceIdentifier: 'curriculum-server',
+    environment: 'production' as const,
+    configuration: {}
+  };
+  const plan = adapter.prepareExecutionPlan({ target, operation: 'configure' });
+  const contract = adapter.generateExecutionContract({
+    executionId: 'exec-contract-16-001',
+    plan,
+    targetEnvironment: 'production',
+    operationType: 'configure',
+    executionMode: 'LIVE_EXECUTION',
+    repository: 'beresdowds-afk/CurriculumServer-',
+    commitSha: VALID_COMMIT,
+    csiimeDecisionId: 'dec-contract-001',
+    piamAuthorizationId: 'PIAM-CONTRACT-001',
+    policyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION,
+    approvalRef: 'APR-CONTRACT-001'
+  });
+
+  // Verify all 16 Section 11 fields are populated and intact
+  assert.equal(contract.executionId, 'exec-contract-16-001');
+  assert.equal(contract.operationType, 'configure');
+  assert.equal(contract.executionMode, 'LIVE_EXECUTION');
+  assert.equal(contract.repository, 'beresdowds-afk/CurriculumServer-');
+  assert.equal(contract.policyVersion, AUTHORITATIVE_PIAM_POLICY_VERSION);
+  assert.match(contract.contractHash, /^[0-9a-f]{64}$/);
+  assert.equal(verifyExecutionContractIntegrity(contract).valid, true);
+
+  // Tampering any bound field (e.g., policyVersion or executionMode) invalidates the contract hash
+  const tampered = { ...contract, policyVersion: 'piam-policy-v0.0-tampered' };
+  const tamperedCheck = verifyExecutionContractIntegrity(tampered);
+  assert.equal(tamperedCheck.valid, false);
+  assert.ok(tamperedCheck.errors.some((e) => e.includes('contractHash mismatch')));
+
+  // Independent ExecutionVerificationService fails closed if given a tampered contract
+  const verifier = new ExecutionVerificationService(createDefaultGovernedAdapterRegistry());
+  const outcome = await verifier.verifyInfrastructureOutcome({
+    adapterKind: 'google_cloud_infrastructure',
+    contract: tampered,
+    cloudBuildId: 'cb-tamper-001',
+    buildSucceeded: true,
+    target
+  });
+  assert.equal(outcome.verified, false);
+  assert.equal(outcome.status, 'VERIFICATION_FAILED');
+  assert.ok(outcome.driftItems.some((d) => d.includes('contractHash mismatch')));
+});
+
+// =============================================================================
+// 11. Durable Execution Ledger Persistence & Cross-Restart Hydration
+// =============================================================================
+test('Master 11: GovernedOrchestrationService hydrates durable checkpoints across restarts and blocks cross-restart replay/auto-promotion', async () => {
+  const { client } = createScriptedCloudBuildApiClient(['SUCCESS']);
+  const sharedLedger = new InMemoryCsIimeLedgerStore();
+  const makeService = () => {
+    const submissionAdapter = new GoogleCloudBuildSubmissionAdapter({ apiClient: client, ledger: sharedLedger });
+    const registry = createDefaultGovernedAdapterRegistry({ submissionAdapter });
+    registry.register(
+      createVerifiableGcpAdapter({
+        verified: true,
+        status: 'INFRASTRUCTURE_VERIFIED',
+        checkedAt: new Date().toISOString(),
+        adapterKind: 'google_cloud_infrastructure',
+        resourceIdentifier: 'curriculum-server',
+        observedStateHash: 'd'.repeat(64),
+        driftItems: [],
+        detail: 'Cross-restart verified.'
+      })
+    );
+    return new CsIimeGovernedOrchestrationService({
+      ledger: sharedLedger,
+      piamAdapter: new CsIimePiamGovernanceAdapter({
+        piamAdapter: createApprovingPiamAdapter(),
+        expectedPolicyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION
+      }),
+      adapterRegistry: registry,
+      cloudBuildSubmissionAdapter: submissionAdapter
+    });
+  };
+
+  // Process instance 1 initiates a LIVE_EXECUTION and a SIMULATION record
+  const svc1 = makeService();
+  const submitted = await svc1.initiateOrchestration({
+    idempotencyKey: 'restart-live-key-001',
+    operatingMode: 'LIVE_EXECUTION',
+    adapterKind: 'google_cloud_infrastructure',
+    operation: 'configure',
+    target: {
+      projectId: PROJECT_ID,
+      region: REGION,
+      resourceType: 'cloud_run_service',
+      resourceIdentifier: 'curriculum-server',
+      environment: 'production',
+      configuration: {}
+    },
+    principal: ADMIN_PRINCIPAL,
+    piamApprovalId: 'PIAM-RESTART-001',
+    commitSha: VALID_COMMIT
+  });
+  assert.equal(submitted.state, 'SUBMITTED');
+
+  const simulated = await svc1.initiateOrchestration({
+    idempotencyKey: 'restart-sim-key-001',
+    operatingMode: 'SIMULATION',
+    adapterKind: 'google_cloud_infrastructure',
+    operation: 'verify',
+    target: {
+      projectId: PROJECT_ID,
+      region: REGION,
+      resourceType: 'cloud_run_service',
+      resourceIdentifier: 'curriculum-server',
+      environment: 'staging',
+      configuration: {}
+    },
+    principal: ADMIN_PRINCIPAL
+  });
+  assert.equal(simulated.state, 'READY_FOR_EXECUTION');
+
+  // Simulate process restart: brand-new service instance with empty in-memory Map, backed by sharedLedger
+  const svc2 = makeService();
+  assert.equal(svc2.getRecord(submitted.executionId), null, 'Fresh instance starts with empty memory cache');
+
+  const hydrated = await svc2.getRecordAsync(submitted.executionId);
+  assert.ok(hydrated, 'Fresh instance hydrates record from durable ledger checkpoint');
+  assert.equal(hydrated.executionId, submitted.executionId);
+  assert.equal(hydrated.state, 'SUBMITTED');
+
+  // Cross-restart duplicate submission fails closed with 409 DUPLICATE_SUBMISSION
+  await assert.rejects(
+    () =>
+      svc2.initiateOrchestration({
+        idempotencyKey: 'restart-live-key-001',
+        operatingMode: 'LIVE_EXECUTION',
+        adapterKind: 'google_cloud_infrastructure',
+        operation: 'configure',
+        target: {
+          projectId: PROJECT_ID,
+          region: REGION,
+          resourceType: 'cloud_run_service',
+          resourceIdentifier: 'curriculum-server',
+          environment: 'production',
+          configuration: {}
+        },
+        principal: ADMIN_PRINCIPAL,
+        piamApprovalId: 'PIAM-RESTART-001',
+        commitSha: VALID_COMMIT
+      }),
+    (err: unknown) => err instanceof GovernedOrchestrationError && err.code === 'DUPLICATE_SUBMISSION' && err.httpStatus === 409
+  );
+
+  // Cross-restart auto-promotion from SIMULATION -> LIVE_EXECUTION via priorExecutionId fails closed
+  await assert.rejects(
+    () =>
+      svc2.initiateOrchestration({
+        idempotencyKey: 'restart-promote-attempt-001',
+        priorExecutionId: simulated.executionId,
+        operatingMode: 'LIVE_EXECUTION',
+        adapterKind: 'google_cloud_infrastructure',
+        operation: 'verify',
+        target: {
+          projectId: PROJECT_ID,
+          region: REGION,
+          resourceType: 'cloud_run_service',
+          resourceIdentifier: 'curriculum-server',
+          environment: 'staging',
+          configuration: {}
+        },
+        principal: ADMIN_PRINCIPAL,
+        piamApprovalId: 'PIAM-RESTART-002',
+        commitSha: VALID_COMMIT
+      }),
+    (err: unknown) => err instanceof GovernedOrchestrationError && err.code === 'AUTO_PROMOTION_PROHIBITED'
+  );
+
+  // Fresh instance can monitor and verify the hydrated SUBMITTED execution to completion
+  const monitored = await svc2.monitorExecution(submitted.executionId);
+  assert.equal(monitored.state, 'EXECUTION_SUCCEEDED');
+  const verified = await svc2.verifyExecution(submitted.executionId);
+  assert.equal(verified.state, 'VERIFIED');
+  assert.equal(verified.milestone, 'INFRASTRUCTURE_VERIFIED');
+});
+
+// =============================================================================
+// 12. Cloud Build API Client Controlled Read Retries, No POST Retry & Developer Connect
+// =============================================================================
+test('Master 12: GoogleCloudBuildApiClient retries idempotent GET once on 503, never retries POST runTrigger, enforces timeouts, and verifies Developer Connect repo links', async () => {
+  // 1. Idempotent GET retries transient 503 and succeeds on attempt 2
+  let getAttempts = 0;
+  const getApi = new GoogleCloudBuildApiClient({
+    tokenProvider: async () => 'ya29.test-token',
+    timeoutMs: 2_000,
+    maxReadRetries: 1,
+    fetchImpl: (async () => {
+      getAttempts += 1;
+      if (getAttempts === 1) {
+        return new Response('temporary unavailable', { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          id: 'build-retry-ok',
+          status: 'SUCCESS',
+          logUrl: 'https://console.cloud.google.com/cloud-build/builds/build-retry-ok'
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch
+  });
+  const snap = await getApi.getBuild({ projectId: PROJECT_ID, region: REGION, buildId: 'build-retry-ok' });
+  assert.equal(getAttempts, 2);
+  assert.equal(snap.status, 'SUCCESS');
+
+  // 2. Non-idempotent POST runTrigger NEVER retries on 503 (prevents duplicate build dispatch)
+  let postAttempts = 0;
+  const postApi = new GoogleCloudBuildApiClient({
+    tokenProvider: async () => 'ya29.test-token',
+    timeoutMs: 2_000,
+    maxReadRetries: 2,
+    fetchImpl: (async () => {
+      postAttempts += 1;
+      return new Response('service unavailable', { status: 503 });
+    }) as typeof fetch
+  });
+
+  await assert.rejects(
+    () =>
+      postApi.runTrigger({
+        projectId: PROJECT_ID,
+        region: REGION,
+        triggerName: 'shell-script-controlled-execution',
+        branchName: 'main',
+        substitutions: { _EXECUTION_ID: 'exec-no-retry' }
+      }),
+    /503/
+  );
+  assert.equal(postAttempts, 1, 'Non-idempotent POST runTrigger must never auto-retry');
+
+  // 3. Developer Connect repository link inspection hits official developerconnect.googleapis.com
+  let requestedUrl = '';
+  const devConnectApi = new GoogleCloudBuildApiClient({
+    tokenProvider: async () => 'ya29.test-token',
+    timeoutMs: 2_000,
+    maxReadRetries: 1,
+    fetchImpl: (async (input: string | URL | Request) => {
+      requestedUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      return new Response(
+        JSON.stringify({
+          name: `projects/${PROJECT_ID}/locations/${REGION}/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo`,
+          cloneUri: 'https://github.com/beresdowds-afk/CurriculumServer-.git'
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch
+  });
+
+  const repoConn = await devConnectApi.verifyRepositoryConnection({
+    projectId: PROJECT_ID,
+    region: REGION,
+    connectionName: 'curriculumserver-github',
+    repositoryLinkName: 'curriculumserver-repo'
+  });
+  assert.ok(requestedUrl.startsWith('https://developerconnect.googleapis.com/v1/projects/'));
+  assert.equal(repoConn.connected, true);
+  assert.equal(repoConn.cloneUri, 'https://github.com/beresdowds-afk/CurriculumServer-.git');
+});
+

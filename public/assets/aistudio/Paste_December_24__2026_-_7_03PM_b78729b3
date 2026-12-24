@@ -1,0 +1,1052 @@
+GOOGLE AI STUDIO — MASTER REMEDIATION PROMPT
+
+Curriculum Server: Database Production Readiness & Database Provisioning Production Readiness
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Authoritative branch: "main"
+
+Target architecture: PostgreSQL 17, Supabase PostgreSQL, Google Cloud SQL PostgreSQL 17, Google Cloud Build, PIAM-governed provisioning.
+
+Mission: Perform a comprehensive, end-to-end engineering remediation of all identified database production readiness and database provisioning production readiness gaps in the Curriculum Server repository.
+
+This is an implementation assignment, not merely a code review or recommendations exercise.
+
+You must inspect the actual repository, trace the complete implementation, remediate verified defects, add comprehensive tests, update operational documentation, and produce a final evidence-backed production readiness report.
+
+---
+
+1. NON-NEGOTIABLE ARCHITECTURAL DECISIONS
+
+Preserve the following established architectural decisions.
+
+1.1 Database allocation
+
+The database allocation is authoritative:
+
+A. Curriculum Server central platform
+
+- Supabase PostgreSQL 17.
+- Remains on the existing central Supabase database.
+- Must not be migrated to the EastForte Cloud SQL instance.
+- Its existing database, migrations, and operational data must be preserved.
+
+B. Curriculum Flow standalone school instances
+
+- Use the approved EastForte corporate Cloud SQL PostgreSQL infrastructure where the approved deployment strategy requires it.
+- Each standalone school database must have strict tenant and school-instance isolation.
+- Customer-owned GCP projects must only be used when explicitly approved.
+
+C. Rentmaikar
+
+- Its existing database allocation must remain unchanged.
+- Do not move it into the EastForte Cloud SQL database allocation.
+
+D. Other EastForte organisational projects
+
+- May use the corporate Cloud SQL infrastructure under separate database allocation, identity, access, and resource ownership policies.
+
+Do not combine these workloads or silently change their database providers.
+
+1.2 PostgreSQL version
+
+PostgreSQL 17 is the production target.
+
+Preserve compatibility with historical PostgreSQL 16 records where migration 087 explicitly permits them.
+
+1.3 Migration immutability
+
+Migrations 001–087 are immutable.
+
+- Do not edit them.
+- Do not rename them.
+- Do not reorder them.
+- Do not rewrite their checksums.
+- Do not modify historical migration semantics.
+
+Any necessary schema change must use a new forward-only migration beginning at 089.
+
+Migration 088 already exists and must be inspected and preserved.
+
+The authoritative current migration inventory is 001–088, subject to actual repository verification.
+
+1.4 Execution architecture
+
+Google Cloud Build is the authoritative CI validation, privileged provisioning, and deployment execution plane.
+
+GitHub is the source-code and version-history repository.
+
+Do not reintroduce GitHub Actions as an alternative production infrastructure provisioning authority.
+
+1.5 Governance
+
+Preserve:
+
+- PIAM independent authorization.
+- Mandatory human approval for privileged infrastructure provisioning.
+- Separation of requester, approver, and execution identity.
+- Existing service accounts wherever possible.
+- Least-privilege IAM.
+- Tenant-bound authorization.
+- Idempotent operations.
+- Auditable provisioning.
+- Fail-closed execution.
+
+Do not create new service accounts unless a demonstrable architectural requirement exists and is separately approved.
+
+---
+
+2. INITIAL REPOSITORY DISCOVERY
+
+Before modifying anything, inspect the complete relevant implementation.
+
+At minimum, inspect:
+
+1. "server/db/"
+2. "server/tenantDatabaseProvisioner.ts"
+3. "server/tenantDatabaseProvisioner.test.ts"
+4. "server/db/schoolProvisioningRepository.ts"
+5. "server/db/postgres.ts"
+6. "server/db/adapters/"
+7. "deploy/provision-postgresql-databases.sh"
+8. "deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml"
+9. "deploy/cloud-build/privileged-execution-triggers.yaml"
+10. ".github/workflows/provision-postgresql-databases.yml"
+11. "scripts/verify-migrations-static.ts"
+12. All database migration files.
+13. Database security, backup, restoration and PostgreSQL operational documentation.
+14. All database provisioning tests.
+15. Database provisioning boundary and PIAM governance helpers.
+
+Search the complete repository for:
+
+- "rejectUnauthorized"
+- "MIGRATION_DATABASE_URL"
+- "DATABASE_URL"
+- "CONTROL_PLANE_SECRET"
+- "databaseStrategy"
+- "databaseProvider"
+- "migrationVersions"
+- "migration_checksum"
+- "tenant_database_resources"
+- "tenant_provisioning_approvals"
+- "tenant_provisioning_operations"
+- "curriculum-postgres-prod"
+- "curriculum-postgres-primary"
+- "provision-postgresql-databases"
+- "approvalRequired"
+
+Do not rely on previous inspection excerpts alone.
+
+Determine whether subsequent repository commits have already addressed any findings.
+
+Do not reintroduce defects that have already been fixed.
+
+Produce a discovery report before implementation.
+
+---
+
+3. REMEDIATION DB-01: STRICT TLS CERTIFICATE VERIFICATION
+
+Priority: CRITICAL
+
+File:
+"deploy/provision-postgresql-databases.sh"
+
+The previous inspection identified PostgreSQL fallback connection functions that use:
+
+"rejectUnauthorized: false"
+
+This is unacceptable for production database connections.
+
+Required implementation
+
+Inspect and remediate:
+
+- "run_sql_file_or_stdin()"
+- "run_sql_scalar()"
+- Every other Node.js PostgreSQL fallback connection.
+
+Requirements:
+
+1. Enforce TLS certificate validation.
+2. Reject invalid certificates.
+3. Reject expired certificates.
+4. Verify the expected database server identity.
+5. Support explicitly configured CA certificates.
+6. Never silently disable certificate validation.
+7. Ensure PostgreSQL connections use the appropriate secure SSL configuration.
+8. Keep secrets and database connection strings out of logs.
+9. Fail closed when certificate verification cannot be established.
+
+The implementation must support the existing Supabase and Cloud SQL connection architectures.
+
+Tests
+
+Add tests demonstrating:
+
+- Valid CA certificate succeeds.
+- Invalid CA certificate fails.
+- Expired certificate fails.
+- Missing required CA material fails where applicable.
+- Hostname verification failure fails.
+- No production execution path can silently fall back to insecure TLS.
+
+Search the entire repository for remaining insecure PostgreSQL TLS configuration.
+
+---
+
+4. REMEDIATION DB-02: COMPLETE MIGRATION VERIFICATION
+
+Priority: CRITICAL
+
+File:
+"server/tenantDatabaseProvisioner.ts"
+
+The existing migration evidence validation does not sufficiently establish that all required migrations have been successfully applied.
+
+A non-empty migration version array is not proof of a complete database installation.
+
+Required implementation
+
+Introduce a canonical migration inventory derived from the repository's actual migration files.
+
+The production migration acceptance mechanism must verify:
+
+1. Every expected migration exists.
+2. Every expected migration has been applied.
+3. No expected migration is pending.
+4. No migration is marked failed.
+5. No migration is partially applied.
+6. No duplicate migration versions exist.
+7. Applied migration checksums match the authoritative repository checksums.
+8. Migration ordering is valid.
+9. Migration 088 is included in the current baseline.
+10. New forward migrations are automatically included after verification.
+
+Do not hardcode a permanent migration ceiling of 088.
+
+The system must derive the current expected migration inventory from the authoritative migration directory and verify its integrity.
+
+Migration ledger
+
+Inspect the existing migration ledger and determine whether it supports reliable checksum verification.
+
+If necessary, implement a forward-only migration to introduce the required metadata.
+
+Do not modify historical migration files.
+
+Acceptance conditions
+
+Provisioning must not transition to "ready" unless:
+
+- All expected migrations are applied.
+- All checksums match.
+- No pending migrations exist.
+- No failed migrations exist.
+- The database schema is compatible with the application version.
+
+Tests
+
+Add negative and positive tests for:
+
+- Missing migration.
+- Pending migration.
+- Failed migration.
+- Duplicate version.
+- Incorrect checksum.
+- Migration sequence gap.
+- Unexpected migration.
+- Successful complete migration inventory.
+
+Remove weak test fixtures that can report readiness using incomplete migration evidence.
+
+---
+
+5. REMEDIATION DB-03: APPROVAL-BOUND DATABASE PROVIDER
+
+Priority: HIGH
+
+Files:
+
+- "server/tenantDatabaseProvisioner.ts"
+- "src/db/migrations/021_tenant_database_storage_provisioning.sql"
+- Relevant PIAM authorization and provisioning repositories.
+
+The signed provisioning contract currently contains provider and isolation information, but the persisted approval does not sufficiently bind all these decisions.
+
+Required implementation
+
+Ensure that the following are independently authorized and persisted:
+
+- Tenant ID.
+- Application instance ID.
+- Database strategy.
+- Database provider.
+- Isolation model.
+- Approved region.
+- Customer GCP project ID, when applicable.
+- PostgreSQL engine version.
+- Approved resource allocation.
+- Approval identity.
+- Approval timestamp.
+- Approval expiry, where applicable.
+
+The persisted approval must be the authoritative source.
+
+The provisioning engine must compare the signed contract with the persisted approval and reject any mismatch.
+
+Examples of prohibited substitutions:
+
+- Supabase approved, Cloud SQL requested.
+- Cloud SQL approved, direct external PostgreSQL requested.
+- Shared-schema isolation approved, dedicated database requested.
+- One customer GCP project approved, another project requested.
+- One school instance approved, another instance requested.
+
+Do not trust the signed contract alone.
+
+Do not allow the provisioning service to create its own PIAM approval.
+
+Database migration
+
+If schema modifications are required:
+
+- Introduce a new migration starting at 089.
+- Preserve migration 021.
+- Maintain backward compatibility with historical records.
+- Include indexes and constraints.
+- Include migration rollback/recovery considerations.
+
+Tests
+
+Test every prohibited provider and strategy substitution.
+
+---
+
+6. REMEDIATION DB-04: CLOUD SQL ALLOCATION SAFETY
+
+Priority: CRITICAL
+
+File:
+"deploy/provision-postgresql-databases.sh"
+
+The previously inspected script has a default:
+
+"PG_DATABASE=curriculum_platform"
+
+It also uses the central Curriculum Server GCP project as its default project.
+
+This can cause a serious allocation mistake.
+
+Required implementation
+
+Remove unsafe implicit production allocation.
+
+Require explicit provisioning parameters for:
+
+- Deployment category.
+- Database provider.
+- GCP project.
+- Cloud SQL instance.
+- Database name.
+- Database strategy.
+- Tenant or organisational owner.
+- Region.
+- PostgreSQL engine version.
+
+Create an explicit deployment classification.
+
+Supported deployment categories must distinguish:
+
+1. Central Curriculum Server.
+2. Curriculum Flow standalone school.
+3. Customer-owned standalone school.
+4. EastForte organisational project.
+
+Hard architectural restrictions
+
+The provisioning engine must reject attempts to provision the central Curriculum Server database through the EastForte corporate Cloud SQL route.
+
+It must reject attempts to provision Rentmaikar through that route.
+
+It must reject ambiguous or incomplete deployment classifications.
+
+It must not silently change the selected provider.
+
+Defaults
+
+Do not use "curriculum_platform" as a Cloud SQL production default.
+
+Require an explicitly approved database name and deployment classification.
+
+Use the actual approved EastForte Cloud SQL project and instance configuration only after repository evidence confirms them.
+
+Do not guess the correct instance name.
+
+---
+
+7. REMEDIATION DB-05: CLOUD SQL INSTANCE RECONCILIATION
+
+Priority: HIGH
+
+The repository contains inconsistent instance references:
+
+- "curriculum-postgres-prod"
+- "curriculum-postgres-primary"
+
+Inspect all references and establish the authoritative intended instance configuration.
+
+Do not automatically select one.
+
+Required implementation
+
+Create a single canonical infrastructure configuration source.
+
+The provisioning process must inspect existing instances and validate:
+
+- Instance identity.
+- GCP project ownership.
+- Region.
+- PostgreSQL 17 version.
+- Regional high availability.
+- Backup configuration.
+- Point-in-time recovery.
+- Deletion protection.
+- Storage configuration.
+- SSL enforcement.
+- Network connectivity.
+- Maintenance configuration.
+- Authorized service identities.
+
+An existing instance must not be accepted merely because it exists.
+
+Reconciliation behaviour
+
+The provisioning engine must distinguish:
+
+- Compliant existing instance.
+- Existing instance requiring non-destructive reconciliation.
+- Existing instance requiring privileged modification.
+- Conflicting or unsafe instance.
+- Missing instance.
+
+Do not automatically recreate or delete existing instances.
+
+Any destructive or infrastructure-creating operation must remain subject to explicit human approval and PIAM authorization.
+
+---
+
+8. REMEDIATION DB-06: DATABASE RESOURCE AND TENANT ISOLATION
+
+Priority: CRITICAL
+
+Files:
+
+- "server/tenantDatabaseProvisioner.ts"
+- "server/db/schoolProvisioningRepository.ts"
+- Database adapters.
+- Tenant authorization and RLS modules.
+
+Strengthen the database acceptance checks.
+
+Required checks
+
+Every provisioned database must verify:
+
+Identity
+
+- Runtime identity is the intended identity.
+- Runtime identity is not a superuser.
+- Runtime identity does not possess "BYPASSRLS".
+- Runtime identity is not the migration owner.
+- Runtime identity cannot access privileged database credentials.
+
+Tenant isolation
+
+- Correct tenant ID.
+- Correct application instance ID.
+- Correct database resource association.
+- Correct schema ownership.
+- Correct RLS policies.
+- Forced RLS where required.
+- Cross-tenant access rejection.
+- Cross-instance access rejection.
+
+Database boundaries
+
+- No unauthorized access to another school's database.
+- No unauthorized schema traversal.
+- No unauthorized modification of protected tables.
+- No direct access to central secrets-management infrastructure.
+
+Secret management
+
+- Runtime credentials must be obtained through the authorized secret-management integration.
+- Runtime identities must have only the required secret access.
+- Secret references must be tenant/resource-bound.
+- Credentials must never appear in logs, API responses or provisioning audit artifacts.
+
+Maintain the established SCME architecture: SCME remains the authoritative secrets-management and cryptographic key-access engine. Do not create alternative direct access to central vault keys or secret stores.
+
+Acceptance gate
+
+A database cannot be marked "ready" if any identity, tenant isolation, secret access or RLS test fails.
+
+---
+
+9. REMEDIATION DB-07: CONNECTION POOL AND CAPACITY GOVERNANCE
+
+Priority: HIGH
+
+Inspect all database connection pools and deployment configurations.
+
+Ensure:
+
+- Pool limits are explicitly defined.
+- Pool size is compatible with the database connection budget.
+- Maximum concurrent school instances are considered.
+- Connection reservations are accounted for.
+- Migration connections are separated from runtime connections.
+- Connection timeouts are configured.
+- Idle connection handling is configured.
+- Connection exhaustion is observable.
+- Retry behaviour cannot create uncontrolled connection storms.
+
+Create a capacity validation mechanism.
+
+It must calculate the expected aggregate connection demand from all active application instances and reject configurations exceeding the approved database budget.
+
+Do not introduce unbounded automatic retries.
+
+---
+
+10. REMEDIATION DB-08: BACKUP AND DISASTER RECOVERY
+
+Priority: HIGH
+
+Inspect:
+
+- "docs/architecture/DATABASE_SECURITY_AND_RECOVERY.md"
+- "docs/infrastructure/POSTGRESQL_17_MIGRATION_AND_OPERATIONS.md"
+- Cloud SQL provisioning scripts.
+- Supabase operational requirements.
+
+Introduce a formal database recovery acceptance framework.
+
+Required evidence
+
+For each production database:
+
+1. Backup configuration.
+2. Backup completion evidence.
+3. Retention policy.
+4. Point-in-time recovery configuration.
+5. Restoration procedure.
+6. Successful restoration test.
+7. PostgreSQL version compatibility.
+8. Database integrity verification after restoration.
+9. Recovery time measurement.
+10. Recovery point measurement.
+
+Define configurable RPO and RTO targets rather than inventing universal values.
+
+The restoration process must use an isolated recovery target.
+
+Never test restoration by overwriting a production database.
+
+Documentation
+
+Create an operational runbook covering:
+
+- Backup monitoring.
+- Restore testing.
+- Recovery verification.
+- Failed backup response.
+- Database corruption response.
+- Regional failure response.
+- Recovery authorization.
+
+---
+
+11. REMEDIATION DB-09: GITHUB ACTIONS AND CLOUD BUILD GOVERNANCE
+
+Priority: HIGH
+
+Files:
+
+- ".github/workflows/provision-postgresql-databases.yml"
+- "deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml"
+- "deploy/cloud-build/privileged-execution-triggers.yaml"
+- "scripts/cloudbuild/privilegedExecutionHelpers.ts"
+
+The GitHub Actions provisioning workflow was previously observed to remain active.
+
+Cloud Build must become the sole authoritative provisioning execution plane.
+
+Required implementation
+
+1. Verify the Cloud Build provisioning trigger definition.
+2. Verify that it is main-branch only.
+3. Verify that pull requests cannot execute privileged provisioning.
+4. Verify "approvalRequired: true".
+5. Verify PIAM approval is independently checked.
+6. Verify the execution service account.
+7. Verify that requester, approver and executor are distinct.
+8. Verify that no privileged execution identity can manufacture approval.
+9. Verify that the trigger uses the canonical provisioning configuration.
+10. Verify that no GitHub Actions workflow can independently provision production databases.
+
+GitHub workflow retirement
+
+Implement a controlled retirement sequence:
+
+- Verify Cloud Build replacement.
+- Run non-production validation.
+- Verify privileged approval enforcement.
+- Confirm successful operational soak.
+- Disable the GitHub Actions provisioning workflow after explicit authorization.
+- Document its retirement.
+
+Delete the legacy workflow, once you can prove that they have been satisfactorily replaced by equivalent cloudbui work flows.
+
+ 
+
+Branch protection
+
+The previously inspected repository did not demonstrate main-branch protection.
+
+Document and validate the required branch protection:
+
+- Pull request review requirements.
+- Required status checks.
+- Prevention of unauthorized force pushes.
+- Prevention of unauthorized deletion.
+- Appropriate administrative restrictions.
+
+Do not claim branch protection is enabled merely because the Cloud Build YAML expects it.
+
+---
+
+12. REMEDIATION DB-10: PROVISIONING STATE MACHINE
+
+Priority: HIGH
+
+Inspect the existing provisioning operation state machine.
+
+Preserve its current idempotency and durable audit architecture.
+
+Ensure the state machine supports:
+
+- "pending"
+- "running"
+- "retryable_failure"
+- "failed"
+- "ready"
+
+The engine must prevent:
+
+- Duplicate database creation.
+- Duplicate schema creation.
+- Duplicate runtime identities.
+- Duplicate secret references.
+- Duplicate migrations.
+- Duplicate resource records.
+- Unauthorized retries.
+- Reuse of another tenant's provisioning operation.
+
+Recovery behaviour
+
+If provisioning fails after database creation but before readiness:
+
+- Record the exact completed stage.
+- Preserve resource evidence.
+- Resume safely when authorized.
+- Do not create duplicate resources.
+- Do not mark the operation ready.
+- Require fresh authorization if the original approval expires.
+
+Implement concurrency tests and idempotency tests.
+
+---
+
+13. REMEDIATION DB-11: STANDARDISED DATABASE PRODUCTION READINESS ENGINE
+
+Priority: CRITICAL
+
+Introduce a unified database production readiness verification mechanism.
+
+It must be reusable by:
+
+- Central Curriculum Server.
+- Curriculum Flow standalone instances.
+- Customer-owned database deployments.
+- Approved EastForte organisational databases.
+
+The readiness engine must verify the applicable checks for each deployment category.
+
+Mandatory acceptance categories
+
+A. Architecture
+
+- Correct database provider.
+- Correct deployment category.
+- Correct database allocation.
+- Correct region.
+- Correct PostgreSQL version.
+
+B. Security
+
+- TLS.
+- Runtime role.
+- Migration role.
+- RLS.
+- Tenant isolation.
+- Secret access.
+- IAM permissions.
+
+C. Schema
+
+- Migration completeness.
+- Migration checksums.
+- Required schemas.
+- Required tables.
+- Required indexes.
+- Required constraints.
+- Required functions.
+- Required policies.
+
+D. Performance
+
+- Connection-pool budget.
+- Query health.
+- Connection timeouts.
+- Resource capacity.
+
+E. Reliability
+
+- Backup configuration.
+- Backup evidence.
+- PITR.
+- Restoration evidence.
+- RPO/RTO compliance.
+
+F. Governance
+
+- Persisted approval.
+- PIAM verification.
+- Human approval.
+- Execution identity.
+- Audit evidence.
+
+Readiness outcomes
+
+Use explicit machine-readable statuses:
+
+- "PASS"
+- "FAIL"
+- "BLOCKED"
+- "NOT_APPLICABLE"
+- "NOT_VERIFIED"
+
+Never treat "NOT_VERIFIED" as "PASS".
+
+A production database may be certified ready only when all applicable mandatory checks pass.
+
+Produce a sanitized JSON report with:
+
+- Check identifier.
+- Check description.
+- Status.
+- Severity.
+- Evidence reference.
+- Verification timestamp.
+- Deployment category.
+- Database provider.
+- Migration baseline.
+- Overall result.
+
+Never include database passwords, connection URLs, private keys, access tokens or secret values.
+
+---
+
+14. REMEDIATION DB-12: TESTING AND VALIDATION
+
+Priority: CRITICAL
+
+Create a comprehensive testing programme.
+
+A. Static validation
+
+- TypeScript checks.
+- ESLint.
+- ShellCheck.
+- Shell syntax validation.
+- YAML validation.
+- Migration sequence validation.
+- Migration checksum validation.
+- Secret leakage detection.
+- Insecure TLS configuration detection.
+- Infrastructure configuration consistency checks.
+
+B. Unit tests
+
+Test every new database acceptance condition.
+
+C. Integration tests
+
+Use disposable PostgreSQL 17 test infrastructure.
+
+Test:
+
+- Database creation.
+- Schema creation.
+- Runtime role creation.
+- Migration execution.
+- Migration checksum verification.
+- RLS enforcement.
+- Cross-tenant access rejection.
+- Connection-pool limits.
+- Failure recovery.
+- Idempotent retries.
+
+D. Provider tests
+
+Test the different provider routes independently:
+
+- Supabase PostgreSQL.
+- Google Cloud SQL PostgreSQL.
+- Standard PostgreSQL.
+
+Mock external infrastructure where appropriate.
+
+Never connect to production during automated tests.
+
+E. Provisioning acceptance tests
+
+Run the complete provisioning workflow against disposable test infrastructure.
+
+Demonstrate:
+
+1. Correct contract acceptance.
+2. Correct approval verification.
+3. Correct provider selection.
+4. Database creation.
+5. Migration execution.
+6. Runtime identity verification.
+7. Tenant isolation.
+8. Secret reference verification.
+9. Backup acceptance.
+10. Final readiness verification.
+
+F. Negative tests
+
+Explicitly test that production provisioning is rejected when:
+
+- PIAM approval is missing.
+- Human approval is missing.
+- The wrong branch is used.
+- A pull request initiates privileged execution.
+- Database provider differs from approved provider.
+- Tenant identity differs.
+- PostgreSQL version is wrong.
+- TLS validation fails.
+- Migrations are incomplete.
+- Checksums mismatch.
+- RLS verification fails.
+- Secret access is unavailable.
+- Backup requirements are unmet.
+- Cloud SQL infrastructure confirmation is absent.
+
+---
+
+15. DOCUMENTATION DELIVERABLES
+
+Update the authoritative documentation and create any missing operational runbooks.
+
+Required documentation:
+
+1. Database production architecture.
+2. Database provider selection.
+3. Central Supabase allocation.
+4. EastForte Cloud SQL allocation.
+5. Standalone school database provisioning.
+6. Database runtime security.
+7. Migration execution and verification.
+8. Database backup and recovery.
+9. PostgreSQL 17 operational requirements.
+10. Cloud Build privileged provisioning.
+11. PIAM and human approval requirements.
+12. Database production readiness acceptance criteria.
+
+Include architecture diagrams where supported by the repository's documentation conventions.
+
+Do not document unverified infrastructure as already deployed.
+
+Clearly distinguish:
+
+- Implemented.
+- Tested.
+- Configured.
+- Operationally verified.
+- Production certified.
+
+---
+
+16. REQUIRED IMPLEMENTATION SAFETY
+
+This assignment authorizes repository-level remediation only.
+
+It does NOT authorize production infrastructure changes.
+
+Strictly prohibited
+
+Do not:
+
+- Connect to production databases.
+- Execute production migrations.
+- Create Cloud SQL instances.
+- Modify Cloud SQL instances.
+- Change Supabase configuration.
+- Change production IAM.
+- Create or rotate production secrets.
+- Change production database passwords.
+- Deploy Cloud Run services.
+- Trigger privileged production Cloud Build operations.
+- Delete existing databases.
+- Delete production resources.
+- Disable production workflows without separate approval.
+- Modify migrations 001–087.
+- Change the established database allocation.
+
+Use static analysis, mocks, unit tests, disposable databases and local validation.
+
+If a requirement cannot be verified without production access, mark it "NOT_VERIFIED" and document the evidence required.
+
+Change management
+
+Before implementation:
+
+- Identify the current branch and commit.
+- Inspect existing uncommitted changes if working locally.
+- Preserve unrelated work.
+- Produce a remediation plan.
+
+Implement small, logically grouped changes.
+
+Avoid broad rewrites.
+
+Do not silently change unrelated application functionality.
+
+If a schema change is necessary, use a new forward-only migration starting at 089.
+
+---
+
+17. FINAL DELIVERABLES
+
+When implementation is complete, provide:
+
+Deliverable A — Remediation summary
+
+List every identified finding and whether it was:
+
+- Fixed.
+- Partially fixed.
+- Already resolved.
+- Blocked.
+- Not applicable.
+
+Deliverable B — Changed files
+
+List every changed file and explain its purpose.
+
+Deliverable C — Migration report
+
+Report:
+
+- Current migration count.
+- New migrations introduced.
+- Historical migrations preserved.
+- Migration checksum verification.
+- Schema compatibility.
+
+Deliverable D — Testing report
+
+Include actual results for:
+
+- Static validation.
+- TypeScript.
+- ESLint.
+- Shell checks.
+- Unit tests.
+- PostgreSQL 17 integration tests.
+- Provider tests.
+- Provisioning acceptance tests.
+- Negative security tests.
+
+Do not fabricate test results.
+
+Deliverable E — Architecture consistency report
+
+Confirm that:
+
+- Curriculum Server remains on Supabase.
+- Rentmaikar remains on its existing database allocation.
+- Standalone Curriculum Flow school databases use the approved allocation.
+- EastForte organisational database allocation remains separate.
+- SCME remains the authoritative central secrets-management engine.
+- Google Cloud Build remains the authoritative provisioning execution plane.
+
+Deliverable F — Production readiness scorecard
+
+Provide a table containing:
+
+Category| Status| Evidence| Outstanding requirement
+Architecture| | | 
+PostgreSQL 17| | | 
+TLS| | | 
+Runtime security| | | 
+Tenant isolation| | | 
+Migration integrity| | | 
+Provider provisioning| | | 
+Cloud SQL governance| | | 
+Secret management| | | 
+Backup and recovery| | | 
+PIAM authorization| | | 
+Cloud Build governance| | | 
+Operational readiness| | | 
+
+Deliverable G — Final production decision
+
+Choose exactly one:
+
+1. "PRODUCTION_READY"
+2. "PRODUCTION_READY_WITH_APPROVED_LIMITATIONS"
+3. "NOT_PRODUCTION_READY"
+4. "BLOCKED_PENDING_EXTERNAL_CONFIGURATION"
+
+A successful build or test suite alone must never produce "PRODUCTION_READY".
+
+Production certification requires actual evidence of all applicable external infrastructure, identity, secret, database, recovery and governance requirements.
+
+---
+
+18. FINAL EXECUTION INSTRUCTION
+
+Proceed with the full repository inspection and implementation.
+
+Do not stop after generating a proposed remediation plan.
+
+Do not merely explain what needs to be changed.
+
+Implement all repository-level changes that can be safely completed within the authorization boundary.
+
+Run the appropriate tests after each logical implementation stage.
+
+If you discover additional database production readiness defects, include and remediate them where they fall within this assignment.
+
+Preserve all established architectural decisions and avoid unnecessary code changes.
+
+The ultimate objective is to make Curriculum Server's database architecture and database provisioning system independently verifiable, PostgreSQL 17-compatible, tenant-secure, migration-complete, recoverable, idempotent, auditable, PIAM-governed and production-certifiable.
+
+Do not declare completion until the final evidence-backed report has been generated.

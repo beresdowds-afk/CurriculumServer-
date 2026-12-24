@@ -78,7 +78,7 @@ async function main() {
   const migrations = await discoverMigrations(migrationsDir);
   const requiredVersions = [
     1, 25, 34, 51, 52, 53, 56, 57, 58, 60, 61, 62, 63, 64, 67, 72,
-    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93
+    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94
   ];
   const versionSet = new Set(migrations.map(m => m.version));
   const missing = requiredVersions.filter(v => !versionSet.has(v));
@@ -492,6 +492,31 @@ async function main() {
     }
   }
 
+  // Explicitly audit Migration 094 (DB-03 Approval-Bound Database Provider Hardening)
+  const migration094 = migrations.find(m => m.version === 94);
+  if (!migration094) {
+    errors.push('Migration 094 (Approval-Bound Database Provider Hardening) is missing.');
+  } else {
+    const sql094 = stripSqlComments(migration094.sql);
+    for (const requiredCol of [
+      'approved_database_provider',
+      'approved_isolation_model',
+      'approved_postgresql_version',
+      'approved_resource_allocation',
+      'expires_at'
+    ]) {
+      if (!sql094.includes(requiredCol)) {
+        errors.push(`Migration 094 missing required column '${requiredCol}' on production.tenant_provisioning_approvals`);
+      }
+    }
+    if (!/tenant_provisioning_approvals_strategy_provider_binding_chk/i.test(sql094)) {
+      errors.push('Migration 094 missing strategy-to-provider binding CHECK constraint');
+    }
+    if (!/tenant_provisioning_approvals_expiry_after_approval_chk/i.test(sql094)) {
+      errors.push('Migration 094 missing approval expiration CHECK constraint');
+    }
+  }
+
   if (errors.length > 0) {
     for (const error of errors) {
       console.error(`Static migration validation failed: ${error}`);
@@ -556,6 +581,18 @@ async function main() {
           checksum: migration093!.checksum,
           reconcilesFrozen051TablesCount: m092PartBTablePolicies.length,
           reconcilesFrozen052UserSessionsCompositeUnique: true
+        },
+        migration094Verified: {
+          name: migration094!.name,
+          checksum: migration094!.checksum,
+          approvalBoundColumns: [
+            'approved_database_provider',
+            'approved_isolation_model',
+            'approved_postgresql_version',
+            'approved_resource_allocation',
+            'expires_at'
+          ],
+          strategyProviderBindingEnforced: true
         },
         workspaceSyncAndFrozenWarnings,
         requiredVersionsVerified: requiredVersions,

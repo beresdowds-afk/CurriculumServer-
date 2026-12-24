@@ -49,7 +49,7 @@ export interface CanonicalMigrationEntry {
   readonly postgresql17Compatible: boolean;
 }
 
-export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.24-m093';
+export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.24-m094';
 
 export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = [
   {
@@ -1450,6 +1450,21 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     childCapabilities: [],
     centralServices: [],
     dependsOnVersions: [5, 8, 51, 52, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 94,
+    filename: '094_approval_bound_database_provider_hardening.sql',
+    purpose: 'Persist approval-bound database provider, isolation model, PostgreSQL version, resource allocation parameters, and expiration on production.tenant_provisioning_approvals (DB-03)',
+    scope: 'control_plane_governance',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: true,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'platform_provisioning_piam',
+    features: [],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [21, 22, 23, 87],
     postgresql17Compatible: true
   }
 ];

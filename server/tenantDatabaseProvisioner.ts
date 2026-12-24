@@ -7,6 +7,12 @@ import {
   type DatabasePool,
   type DatabaseProviderSelectionResult
 } from './db/postgres';
+import {
+  loadCanonicalMigrationInventory,
+  verifyCompleteMigrationEvidence,
+  type AppliedMigrationRecord,
+  type ExpectedMigrationEntry
+} from './db/canonicalMigrationVerifier';
 import { withControlPlaneTransaction, createVerifiedTenantPrincipal } from './db/tenantContext';
 import {
   assertPiamApprovalMatchesContract,
@@ -26,7 +32,11 @@ export type ApprovedTenantDatabaseProvider =
   | 'supabase_postgres'
   | 'cloud_sql_postgres';
 
+export type ApprovedPostgresqlVersion = 'PostgreSQL 17';
+
 export type ApprovedStorageStrategy = 'platform_storage' | 'private_drive' | 'hybrid';
+
+export type ProvisioningStage = 'database' | 'storage' | 'migration' | 'verification';
 
 export interface TenantProvisioningContract {
   version: 1;
@@ -41,6 +51,8 @@ export interface TenantProvisioningContract {
   databaseStrategy: ApprovedDatabaseIsolationStrategy;
   databaseProvider?: ApprovedTenantDatabaseProvider;
   isolationModel?: DatabaseIsolationModel;
+  postgresqlVersion?: ApprovedPostgresqlVersion;
+  resourceAllocation?: Record<string, unknown>;
   storageStrategy: ApprovedStorageStrategy;
   region: string;
   customerProjectId?: string;
@@ -63,10 +75,15 @@ export interface ApprovedProvisioningDecision {
   approvalSubject: string;
   decision: 'approved' | 'rejected';
   databaseStrategy: ApprovedDatabaseIsolationStrategy;
-  databaseProvider?: ApprovedTenantDatabaseProvider;
+  databaseProvider: ApprovedTenantDatabaseProvider;
+  isolationModel: DatabaseIsolationModel;
+  postgresqlVersion: ApprovedPostgresqlVersion;
+  approvedResourceAllocation?: Record<string, unknown>;
   storageStrategy: ApprovedStorageStrategy;
   region: string;
   customerProjectId: string | null;
+  approvedAt: string;
+  expiresAt?: string | null;
 }
 
 export interface ProvisioningResource {
@@ -86,6 +103,16 @@ export interface StorageResource {
   evidence: Record<string, unknown>;
 }
 
+export interface BeginOperationResult {
+  operationId: string;
+  attemptNumber: number;
+  status: 'pending' | 'running' | 'retryable_failure' | 'failed' | 'ready';
+  claimed: boolean;
+  completedStages?: readonly ProvisioningStage[];
+  existingDatabaseResource?: ProvisioningResource;
+  existingStorageResource?: StorageResource;
+}
+
 export interface ProvisioningRepository {
   findApprovedDecision(contract: VerifiedTenantProvisioningContract): Promise<ApprovedProvisioningDecision | undefined>;
   recordPiamVerification(input: {
@@ -101,17 +128,12 @@ export interface ProvisioningRepository {
     consumed?: boolean;
     reason?: string;
   }): Promise<void>;
-  begin(contract: VerifiedTenantProvisioningContract, requestHash: string): Promise<{
-    operationId: string;
-    attemptNumber: number;
-    status: 'pending' | 'running' | 'retryable_failure' | 'failed' | 'ready';
-    claimed: boolean;
-  }>;
+  begin(contract: VerifiedTenantProvisioningContract, requestHash: string): Promise<BeginOperationResult>;
   recordAttempt(input: {
     contract: VerifiedTenantProvisioningContract;
     operationId: string;
     attemptNumber: number;
-    stage: 'database' | 'storage' | 'migration' | 'verification';
+    stage: ProvisioningStage;
     status: 'running' | 'succeeded' | 'retryable_failure' | 'failed';
     providerOperationId?: string;
     errorCode?: string;
@@ -139,6 +161,17 @@ export interface ProvisioningRepository {
   fail(contract: VerifiedTenantProvisioningContract, operationId: string, errorCode: string, retryable: boolean): Promise<void>;
 }
 
+export interface MigrationRunProviderResult {
+  migrationVersions: number[];
+  appliedMigrations?: readonly AppliedMigrationRecord[];
+  pendingVersions?: readonly number[];
+  failedVersions?: readonly number[];
+  runningVersions?: readonly number[];
+  applicationSchemaVersion?: number;
+  allowedSubsetVersions?: readonly number[];
+  evidence: Record<string, unknown>;
+}
+
 export interface TenantProvisioningProviders {
   provisionDatabase(input: {
     contract: TenantProvisioningContract;
@@ -152,7 +185,7 @@ export interface TenantProvisioningProviders {
     contract: TenantProvisioningContract;
     resource: ProvisioningResource;
     idempotencyKey: string;
-  }): Promise<{ migrationVersions: number[]; evidence: Record<string, unknown> }>;
+  }): Promise<MigrationRunProviderResult>;
   verifyDatabase(input: {
     contract: TenantProvisioningContract;
     resource: ProvisioningResource;
@@ -181,10 +214,41 @@ const STRATEGIES = new Set<ApprovedDatabaseIsolationStrategy>([
 const STORAGE_STRATEGIES = new Set<ApprovedStorageStrategy>([
   'platform_storage', 'private_drive', 'hybrid'
 ]);
-const DATABASE_CHECKS = [
-  'connected', 'postgresql17', 'runtimeNonOwner', 'runtimeNoSuperuser',
-  'runtimeNoBypassRls', 'rlsEnforced'
+const ALLOWED_PG_VERSIONS = new Set<ApprovedPostgresqlVersion>(['PostgreSQL 17']);
+
+/**
+ * Mandatory DB-06 Database Resource, Identity, Tenant Isolation, Forced RLS,
+ * Cross-Database Boundary, and SCME Secret-Management Acceptance Checks.
+ * Every check must explicitly evaluate to boolean `true` before `ready`.
+ */
+export const DATABASE_CHECKS = [
+  // Engine & Connectivity
+  'connected',
+  'postgresql17',
+  // Runtime Identity & Least Privilege
+  'runtimeIdentityMatchesExpected',
+  'runtimeNonOwner',
+  'runtimeNoSuperuser',
+  'runtimeNoBypassRls',
+  'runtimeNoPrivilegedCredentialAccess',
+  // Tenant Isolation & Forced RLS
+  'tenantIdBound',
+  'applicationInstanceIdBound',
+  'databaseResourceBound',
+  'schemaOwnershipVerified',
+  'rlsPoliciesVerified',
+  'rlsEnforced',
+  'crossTenantAccessRejected',
+  'crossInstanceAccessRejected',
+  // Cross-Database & Schema Boundaries
+  'crossDatabaseBoundaryVerified',
+  'noUnauthorizedSchemaTraversal',
+  'protectedTablesGuarded',
+  // SCME Secret-Management Acceptance
+  'scmeSecretAccessVerified',
+  'secretReferenceTenantBound'
 ] as const;
+
 const PLATFORM_STORAGE_CHECKS = [
   'bucketAccessible', 'regionApproved', 'private', 'uniformBucketLevelAccess',
   'publicAccessPrevention', 'encryption', 'retention', 'runtimePermissions'
@@ -194,6 +258,14 @@ const DELEGATED_STORAGE_CHECKS = ['delegatedAuthorization', 'providerAccessible'
 const TENANT_DATABASE_PROVIDERS = new Set<ApprovedTenantDatabaseProvider>([
   'supabase_postgres',
   'cloud_sql_postgres'
+]);
+
+const RESERVED_CENTRAL_PLATFORM_SECRETS = new Set<string>([
+  'curriculum-postgres-migration-url',
+  'curriculum-postgres-runtime-url',
+  'curriculum-control-plane-secret',
+  'scme-master-key',
+  'scme-database-url'
 ]);
 
 export function resolveContractDatabaseProvider(
@@ -224,6 +296,34 @@ function serializedPayload(payload: TenantProvisioningContract): string {
   return JSON.stringify(payload);
 }
 
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableJson(item)).join(',')}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`);
+  return `{${entries.join(',')}}`;
+}
+
+function resourceAllocationMatches(
+  approvedAllocation: Record<string, unknown> | undefined,
+  requestedAllocation: Record<string, unknown> | undefined
+): boolean {
+  const approvedEmpty = !approvedAllocation || Object.keys(approvedAllocation).length === 0;
+  const requestedEmpty = !requestedAllocation || Object.keys(requestedAllocation).length === 0;
+  if (approvedEmpty && requestedEmpty) {
+    return true;
+  }
+  if (approvedEmpty !== requestedEmpty) {
+    return false;
+  }
+  return stableJson(approvedAllocation) === stableJson(requestedAllocation);
+}
+
 function operationRequestHash(contract: TenantProvisioningContract): string {
   const resolvedProvider = resolveContractDatabaseProvider(contract);
   return createHash('sha256').update(JSON.stringify({
@@ -237,6 +337,8 @@ function operationRequestHash(contract: TenantProvisioningContract): string {
     databaseStrategy: contract.databaseStrategy,
     databaseProvider: resolvedProvider.provider,
     isolationModel: resolvedProvider.isolationModel,
+    postgresqlVersion: contract.postgresqlVersion ?? 'PostgreSQL 17',
+    resourceAllocation: contract.resourceAllocation ? stableJson(contract.resourceAllocation) : '{}',
     storageStrategy: contract.storageStrategy,
     region: contract.region,
     customerProjectId: contract.customerProjectId ?? null
@@ -294,6 +396,12 @@ export function verifyTenantProvisioningContract(
   ) {
     throw new TenantProvisioningError('INVALID_CONTRACT', 'Unsupported database provider in provisioning contract.');
   }
+  if (
+    payload.postgresqlVersion !== undefined &&
+    !ALLOWED_PG_VERSIONS.has(payload.postgresqlVersion)
+  ) {
+    throw new TenantProvisioningError('INVALID_CONTRACT', 'Unsupported PostgreSQL version in provisioning contract.');
+  }
   // Enforce governing provider policy deterministically (e.g. shared schools must use Supabase, never Cloud SQL).
   resolveContractDatabaseProvider(payload);
   const verified = { ...payload };
@@ -301,34 +409,92 @@ export function verifyTenantProvisioningContract(
   return Object.freeze(verified) as VerifiedTenantProvisioningContract;
 }
 
+export interface TenantDatabaseProvisioningServiceOptions {
+  signingKey: string;
+  expectedIssuer: string;
+  now?: () => number;
+  expectedMigrations?: readonly ExpectedMigrationEntry[];
+  migrationsDir?: string;
+}
+
 export class TenantDatabaseProvisioningService {
   constructor(
     private readonly repository: ProvisioningRepository,
     private readonly providers: TenantProvisioningProviders,
-    private readonly contractOptions: { signingKey: string; expectedIssuer: string },
+    private readonly contractOptions: TenantDatabaseProvisioningServiceOptions,
     private readonly piam: PiamVerificationAdapter = new UnavailablePiamVerificationAdapter()
   ) {}
+
+  private async resolveExpectedMigrations(): Promise<readonly ExpectedMigrationEntry[]> {
+    if (this.contractOptions.expectedMigrations && this.contractOptions.expectedMigrations.length > 0) {
+      return this.contractOptions.expectedMigrations;
+    }
+    const inventory = await loadCanonicalMigrationInventory(this.contractOptions.migrationsDir);
+    return inventory.migrations;
+  }
 
   async execute(envelope: SignedTenantProvisioningContract): Promise<{
     operationId: string;
     status: 'ready' | 'retryable_failure' | 'failed';
     attemptNumber: number;
   }> {
-    const contract = verifyTenantProvisioningContract(envelope, this.contractOptions);
+    const nowMs = this.contractOptions.now ? this.contractOptions.now() : Date.now();
+    const contract = verifyTenantProvisioningContract(envelope, {
+      signingKey: this.contractOptions.signingKey,
+      expectedIssuer: this.contractOptions.expectedIssuer,
+      now: nowMs
+    });
     const decision = await this.repository.findApprovedDecision(contract);
     const resolvedContractProvider = resolveContractDatabaseProvider(contract);
-    if (!decision || decision.decision !== 'approved' ||
-        decision.approvalId !== contract.approvalId ||
-        decision.tenantId !== contract.tenantId ||
-        decision.applicationInstanceId !== contract.applicationInstanceId ||
-        decision.approvalSubject !== contract.issuer ||
-        decision.databaseStrategy !== contract.databaseStrategy ||
-        (decision.databaseProvider && decision.databaseProvider !== resolvedContractProvider.provider) ||
-        decision.storageStrategy !== contract.storageStrategy ||
-        decision.region !== contract.region ||
-        decision.customerProjectId !== (contract.customerProjectId ?? null)) {
+    const expectedPgVersion = contract.postgresqlVersion ?? 'PostgreSQL 17';
+
+    // DB-03: Authoritatively enforce approval-bound provider, isolation model, PG version, allocation, and expiry
+    if (!decision || decision.decision !== 'approved') {
       throw new TenantProvisioningError('APPROVAL_NOT_VERIFIED', 'A matching server-verified provisioning approval is required.');
     }
+
+    const approvedAtMs = Date.parse(decision.approvedAt);
+    if (!Number.isFinite(approvedAtMs)) {
+      throw new TenantProvisioningError('APPROVAL_NOT_VERIFIED', 'Persisted provisioning approval timestamp is invalid.');
+    }
+    if (decision.expiresAt !== undefined && decision.expiresAt !== null) {
+      const approvalExpiresMs = Date.parse(decision.expiresAt);
+      if (!Number.isFinite(approvalExpiresMs) || approvalExpiresMs <= approvedAtMs) {
+        throw new TenantProvisioningError('APPROVAL_NOT_VERIFIED', 'Persisted provisioning approval expiration metadata is invalid.');
+      }
+      if (approvalExpiresMs <= nowMs) {
+        throw new TenantProvisioningError(
+          'APPROVAL_EXPIRED',
+          'The persisted tenant provisioning approval has expired; a fresh approval is required.'
+        );
+      }
+    }
+
+    if (
+      !decision.databaseProvider ||
+      !TENANT_DATABASE_PROVIDERS.has(decision.databaseProvider) ||
+      !decision.isolationModel ||
+      !decision.postgresqlVersion ||
+      !ALLOWED_PG_VERSIONS.has(decision.postgresqlVersion) ||
+      decision.approvalId !== contract.approvalId ||
+      decision.tenantId !== contract.tenantId ||
+      decision.applicationInstanceId !== contract.applicationInstanceId ||
+      decision.approvalSubject !== contract.issuer ||
+      decision.databaseStrategy !== contract.databaseStrategy ||
+      decision.databaseProvider !== resolvedContractProvider.provider ||
+      decision.isolationModel !== resolvedContractProvider.isolationModel ||
+      decision.postgresqlVersion !== expectedPgVersion ||
+      !resourceAllocationMatches(decision.approvedResourceAllocation, contract.resourceAllocation) ||
+      decision.storageStrategy !== contract.storageStrategy ||
+      decision.region !== contract.region ||
+      decision.customerProjectId !== (contract.customerProjectId ?? null)
+    ) {
+      throw new TenantProvisioningError(
+        'APPROVAL_NOT_VERIFIED',
+        'A matching server-verified provisioning approval binding provider, isolation model, PostgreSQL version, region, and resource allocation is required.'
+      );
+    }
+
     const contractHash = hashProvisioningContract(contract);
     let piamResult: PiamVerificationResult;
     try {
@@ -400,54 +566,99 @@ export class TenantDatabaseProvisioningService {
       throw new TenantProvisioningError('OPERATION_FAILED', 'This operation is terminally failed and requires a new approval.');
     }
 
+    const completedStages = new Set<ProvisioningStage>(operation.completedStages ?? []);
     const idempotencyKey = contract.contractId;
-    let activeStage: 'database' | 'storage' | 'migration' | 'verification' = 'database';
+    let activeStage: ProvisioningStage = 'database';
     try {
-      await this.repository.recordAttempt({
-        contract, operationId: operation.operationId,
-        attemptNumber: operation.attemptNumber, stage: activeStage, status: 'running'
-      });
-      const database = await this.providers.provisionDatabase({ contract, idempotencyKey });
-      validateDatabaseResource(database, contract);
-      await this.repository.recordDatabaseResource(contract, operation.operationId, database);
-      await this.repository.recordAttempt({
-        contract, operationId: operation.operationId,
-        attemptNumber: operation.attemptNumber, stage: activeStage, status: 'succeeded',
-        providerOperationId: database.providerResourceId, evidence: database.evidence
-      });
+      // DB-10: Preserve completed stages on authorized retry without recreating DB/schema/role/secret
+      let database: ProvisioningResource;
+      if (completedStages.has('database') && operation.existingDatabaseResource) {
+        validateDatabaseResource(operation.existingDatabaseResource, contract);
+        database = operation.existingDatabaseResource;
+      } else {
+        await this.repository.recordAttempt({
+          contract, operationId: operation.operationId,
+          attemptNumber: operation.attemptNumber, stage: activeStage, status: 'running'
+        });
+        database = await this.providers.provisionDatabase({ contract, idempotencyKey });
+        validateDatabaseResource(database, contract);
+        await this.repository.recordDatabaseResource(contract, operation.operationId, database);
+        await this.repository.recordAttempt({
+          contract, operationId: operation.operationId,
+          attemptNumber: operation.attemptNumber, stage: activeStage, status: 'succeeded',
+          providerOperationId: database.providerResourceId, evidence: database.evidence
+        });
+      }
 
       activeStage = 'storage';
-      await this.repository.recordAttempt({
-        contract, operationId: operation.operationId,
-        attemptNumber: operation.attemptNumber, stage: activeStage, status: 'running'
-      });
-      const storage = await this.providers.provisionStorage({ contract, idempotencyKey });
-      validateStorageResource(storage);
-      await this.repository.recordStorageResource(contract, operation.operationId, storage);
-      await this.repository.recordAttempt({
-        contract, operationId: operation.operationId,
-        attemptNumber: operation.attemptNumber, stage: activeStage, status: 'succeeded',
-        evidence: storage.evidence
-      });
+      let storage: StorageResource;
+      if (completedStages.has('storage') && operation.existingStorageResource) {
+        validateStorageResource(operation.existingStorageResource);
+        storage = operation.existingStorageResource;
+      } else {
+        await this.repository.recordAttempt({
+          contract, operationId: operation.operationId,
+          attemptNumber: operation.attemptNumber, stage: activeStage, status: 'running'
+        });
+        storage = await this.providers.provisionStorage({ contract, idempotencyKey });
+        validateStorageResource(storage);
+        await this.repository.recordStorageResource(contract, operation.operationId, storage);
+        await this.repository.recordAttempt({
+          contract, operationId: operation.operationId,
+          attemptNumber: operation.attemptNumber, stage: activeStage, status: 'succeeded',
+          evidence: storage.evidence
+        });
+      }
 
       activeStage = 'migration';
-      await this.repository.recordAttempt({
-        contract, operationId: operation.operationId,
-        attemptNumber: operation.attemptNumber, stage: activeStage, status: 'running'
-      });
-      const migration = await this.providers.runMigrations({
-        contract, resource: database, idempotencyKey
-      });
-      if (!Array.isArray(migration.migrationVersions) || migration.migrationVersions.length === 0 ||
-          migration.migrationVersions.some(version => !Number.isSafeInteger(version) || version < 1) ||
-          containsCredential(migration.evidence)) {
-        throw new TenantProvisioningError('MIGRATION_UNVERIFIED', 'The migration runner returned no applied migration evidence.');
+      if (!completedStages.has('migration')) {
+        await this.repository.recordAttempt({
+          contract, operationId: operation.operationId,
+          attemptNumber: operation.attemptNumber, stage: activeStage, status: 'running'
+        });
+        const expectedMigrations = await this.resolveExpectedMigrations();
+        const migration = await this.providers.runMigrations({
+          contract, resource: database, idempotencyKey
+        });
+        if (containsCredential(migration.evidence)) {
+          throw new TenantProvisioningError('MIGRATION_UNVERIFIED', 'Migration evidence contained prohibited credential material.');
+        }
+
+        // DB-02: Enforce complete dynamic migration verification (all expected applied, zero pending/failed/partial/duplicate/gaps/unexpected, exact SHA-256 checksums)
+        const migrationVerification = verifyCompleteMigrationEvidence({
+          expectedMigrations,
+          appliedMigrations: migration.appliedMigrations,
+          migrationVersions: migration.migrationVersions,
+          pendingVersions: migration.pendingVersions,
+          failedVersions: migration.failedVersions,
+          runningVersions: migration.runningVersions,
+          applicationSchemaVersion: migration.applicationSchemaVersion,
+          allowedSubsetVersions: migration.allowedSubsetVersions
+        });
+
+        if (!migrationVerification.verified) {
+          throw new TenantProvisioningError(
+            'MIGRATION_UNVERIFIED',
+            `Complete migration verification failed: ${migrationVerification.failureReasons.join('; ')}`
+          );
+        }
+
+        await this.repository.recordAttempt({
+          contract, operationId: operation.operationId,
+          attemptNumber: operation.attemptNumber, stage: activeStage, status: 'succeeded',
+          evidence: {
+            ...migration.evidence,
+            migrationVersions: migration.migrationVersions,
+            migrationVerification: {
+              expectedCount: migrationVerification.expectedCount,
+              appliedCount: migrationVerification.appliedCount,
+              highestExpectedVersion: migrationVerification.highestExpectedVersion,
+              highestAppliedVersion: migrationVerification.highestAppliedVersion,
+              checks: migrationVerification.checks
+            }
+          }
+        });
       }
-      await this.repository.recordAttempt({
-        contract, operationId: operation.operationId,
-        attemptNumber: operation.attemptNumber, stage: activeStage, status: 'succeeded',
-        evidence: { ...migration.evidence, migrationVersions: migration.migrationVersions }
-      });
 
       activeStage = 'verification';
       await this.repository.recordAttempt({
@@ -466,7 +677,10 @@ export class TenantDatabaseProvisioningService {
             ...(contract.storageStrategy !== 'platform_storage' ? DELEGATED_STORAGE_CHECKS : [])
           ]) ||
           containsCredential(databaseEvidence) || containsCredential(storageEvidence)) {
-        throw new TenantProvisioningError('RESOURCE_UNVERIFIED', 'Provider verification did not return resource evidence.');
+        throw new TenantProvisioningError(
+          'RESOURCE_UNVERIFIED',
+          'Provider verification did not satisfy mandatory database identity, tenant isolation, Forced RLS, SCME secret, and storage checks.'
+        );
       }
       await this.repository.recordVerificationEvidence({
         contract, operationId: operation.operationId,
@@ -508,11 +722,21 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
   async findApprovedDecision(contract: VerifiedTenantProvisioningContract): Promise<ApprovedProvisioningDecision | undefined> {
     return withControlPlaneTransaction(this.pool, createProvisioningControlPlanePrincipal(contract), async client => {
       const result = await client.query<ApprovedProvisioningDecision>(
-        `SELECT approval.id AS "approvalId", approval.tenant_id AS "tenantId",
+        `SELECT approval.id AS "approvalId",
+                approval.tenant_id AS "tenantId",
                 approval.application_instance_id AS "applicationInstanceId",
-                approval.approval_subject AS "approvalSubject", approval.decision,
-                approval.database_strategy AS "databaseStrategy", approval.storage_strategy AS "storageStrategy",
-                approval.approved_region AS region, approval.approved_customer_project_id AS "customerProjectId"
+                approval.approval_subject AS "approvalSubject",
+                approval.decision,
+                approval.database_strategy AS "databaseStrategy",
+                approval.approved_database_provider AS "databaseProvider",
+                approval.approved_isolation_model AS "isolationModel",
+                approval.approved_postgresql_version AS "postgresqlVersion",
+                approval.approved_resource_allocation AS "approvedResourceAllocation",
+                approval.storage_strategy AS "storageStrategy",
+                approval.approved_region AS region,
+                approval.approved_customer_project_id AS "customerProjectId",
+                approval.approved_at::text AS "approvedAt",
+                approval.expires_at::text AS "expiresAt"
          FROM production.tenant_provisioning_approvals approval
          JOIN production.tenants tenant ON tenant.id = approval.tenant_id
          JOIN production.application_instances instance
@@ -540,20 +764,23 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
     consumed?: boolean;
     reason?: string;
   }): Promise<void> {
+    const resolvedProvider = resolveContractDatabaseProvider(input.contract);
     await withControlPlaneTransaction(this.pool, createProvisioningControlPlanePrincipal(input.contract), async client => {
       await client.query(
         `INSERT INTO production.tenant_provisioning_authorization_checks
            (tenant_id, application_instance_id, approval_id, contract_id, contract_version,
             contract_hash, operation, target_project_id, database_strategy, storage_strategy,
-            approved_region, verification_status, verifier, evidence_reference, evidence_hash,
+            approved_region, approved_database_provider, approved_isolation_model,
+            verification_status, verifier, evidence_reference, evidence_hash,
             approver_identity, authentication_assurance, requester_approver_separated,
             consumed, safe_reason)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                 $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+                 $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
         [input.contract.tenantId, input.contract.applicationInstanceId, input.contract.approvalId,
           input.contract.contractId, input.contract.version, input.contractHash,
           'tenant_database_storage_provisioning', input.contract.customerProjectId ?? null,
           input.contract.databaseStrategy, input.contract.storageStrategy, input.contract.region,
+          resolvedProvider.provider, resolvedProvider.isolationModel,
           input.status, input.verifier, input.evidenceReference ?? null, input.evidenceHash ?? null,
           input.approverIdentity ?? null, input.authenticationAssurance ?? null,
           input.requesterApproverSeparated ?? null, input.consumed ?? null, input.reason ?? null]
@@ -561,15 +788,13 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
     });
   }
 
-  async begin(contract: VerifiedTenantProvisioningContract, requestHash: string): Promise<{
-    operationId: string;
-    attemptNumber: number;
-    status: 'pending' | 'running' | 'retryable_failure' | 'failed' | 'ready';
-    claimed: boolean;
-  }> {
+  async begin(contract: VerifiedTenantProvisioningContract, requestHash: string): Promise<BeginOperationResult> {
     return withControlPlaneTransaction(this.pool, createProvisioningControlPlanePrincipal(contract), async client => {
       const result = await client.query<{
-        id: string; attempt_count: number;
+        id: string;
+        tenant_id: string;
+        application_instance_id: string;
+        attempt_count: number;
         status: 'pending' | 'running' | 'retryable_failure' | 'failed' | 'ready';
         request_hash: string;
         claimed: boolean;
@@ -583,40 +808,123 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
            updated_at = now()
          WHERE production.tenant_provisioning_operations.status = 'retryable_failure'
            AND production.tenant_provisioning_operations.request_hash = EXCLUDED.request_hash
-         RETURNING id, attempt_count, status, request_hash, true AS claimed`,
+           AND production.tenant_provisioning_operations.tenant_id = EXCLUDED.tenant_id
+           AND production.tenant_provisioning_operations.application_instance_id = EXCLUDED.application_instance_id
+         RETURNING id, tenant_id, application_instance_id, attempt_count, status, request_hash, true AS claimed`,
         [contract.tenantId, contract.applicationInstanceId, contract.approvalId, contract.contractId, requestHash]
       );
       let operation = result.rows[0];
       if (!operation) {
         const existing = await client.query<{
-          id: string; attempt_count: number;
+          id: string;
+          tenant_id: string;
+          application_instance_id: string;
+          attempt_count: number;
           status: 'pending' | 'running' | 'retryable_failure' | 'failed' | 'ready';
           request_hash: string;
         }>(
-          `SELECT id, attempt_count, status, request_hash
+          `SELECT id, tenant_id, application_instance_id, attempt_count, status, request_hash
            FROM production.tenant_provisioning_operations WHERE idempotency_key = $1`,
           [contract.contractId]
         );
         operation = { ...existing.rows[0], claimed: false };
       }
-      if (!operation.id) {
+      if (!operation?.id) {
         throw new TenantProvisioningError('OPERATION_PERSISTENCE_FAILED', 'The provisioning operation could not be persisted.');
       }
-      if (operation.request_hash !== requestHash) {
-        throw new TenantProvisioningError('IDEMPOTENCY_CONFLICT', 'The idempotency key was already used for a different contract.');
+      if (
+        operation.request_hash !== requestHash ||
+        operation.tenant_id !== contract.tenantId ||
+        operation.application_instance_id !== contract.applicationInstanceId
+      ) {
+        throw new TenantProvisioningError('IDEMPOTENCY_CONFLICT', 'The idempotency key was already used for a different contract or tenant.');
       }
+
+      // DB-10: When resuming from retryable_failure, load previously succeeded stages and durable resource records
+      let completedStages: ProvisioningStage[] | undefined;
+      let existingDatabaseResource: ProvisioningResource | undefined;
+      let existingStorageResource: StorageResource | undefined;
+
+      if (operation.claimed && operation.attempt_count > 1) {
+        const stageRes = await client.query<{ stage: ProvisioningStage }>(
+          `SELECT DISTINCT stage
+           FROM production.tenant_provisioning_attempts
+           WHERE tenant_id = $1 AND operation_id = $2 AND status = 'succeeded'`,
+          [contract.tenantId, operation.id]
+        );
+        completedStages = stageRes.rows.map((r) => r.stage);
+
+        if (completedStages.includes('database')) {
+          const dbRes = await client.query<{
+            host: string;
+            port: number;
+            database_name: string;
+            schema_name: string;
+            runtime_role_name: string;
+            secret_manager_reference: string;
+            resource_evidence: Record<string, unknown>;
+          }>(
+            `SELECT host, port, database_name, schema_name, runtime_role_name,
+                    secret_manager_reference, resource_evidence
+             FROM production.tenant_database_resources
+             WHERE tenant_id = $1 AND application_instance_id = $2 AND operation_id = $3`,
+            [contract.tenantId, contract.applicationInstanceId, operation.id]
+          );
+          const row = dbRes.rows[0];
+          if (row && typeof row.resource_evidence?.providerResourceId === 'string') {
+            existingDatabaseResource = {
+              providerResourceId: row.resource_evidence.providerResourceId,
+              databaseProvider:
+                row.resource_evidence.databaseProvider === 'supabase_postgres' ||
+                row.resource_evidence.databaseProvider === 'cloud_sql_postgres'
+                  ? row.resource_evidence.databaseProvider
+                  : undefined,
+              host: row.host,
+              port: row.port,
+              databaseName: row.database_name,
+              schemaName: row.schema_name,
+              runtimeRoleName: row.runtime_role_name,
+              secretManagerReference: row.secret_manager_reference,
+              evidence: row.resource_evidence
+            };
+          }
+        }
+
+        if (completedStages.includes('storage')) {
+          const stRes = await client.query<{
+            provider_configuration: Record<string, unknown>;
+            resource_evidence: Record<string, unknown>;
+          }>(
+            `SELECT provider_configuration, resource_evidence
+             FROM production.tenant_storage_configurations
+             WHERE tenant_id = $1 AND application_instance_id = $2 AND operation_id = $3`,
+            [contract.tenantId, contract.applicationInstanceId, operation.id]
+          );
+          const row = stRes.rows[0];
+          if (row) {
+            existingStorageResource = {
+              providerConfiguration: row.provider_configuration,
+              evidence: row.resource_evidence
+            };
+          }
+        }
+      }
+
       return {
         operationId: operation.id,
         attemptNumber: operation.attempt_count,
         status: operation.status,
-        claimed: operation.claimed
+        claimed: operation.claimed,
+        completedStages,
+        existingDatabaseResource,
+        existingStorageResource
       };
     });
   }
 
   async recordAttempt(input: {
     contract: VerifiedTenantProvisioningContract; operationId: string; attemptNumber: number;
-    stage: 'database' | 'storage' | 'migration' | 'verification';
+    stage: ProvisioningStage;
     status: 'running' | 'succeeded' | 'retryable_failure' | 'failed';
     providerOperationId?: string; errorCode?: string; evidence?: Record<string, unknown>;
   }): Promise<void> {
@@ -647,7 +955,7 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
            (tenant_id, application_instance_id, operation_id, database_strategy, engine,
             host, port, database_name, schema_name, runtime_role_name,
             secret_manager_reference, lifecycle_state, resource_evidence)
-         VALUES ($1, $2, $3, $4, 'PostgreSQL 17', $5, $6, $7, $8, $9, $10, 'provisioning', $11::jsonb)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'provisioning', $12::jsonb)
          ON CONFLICT (tenant_id, application_instance_id) DO UPDATE SET
            operation_id = EXCLUDED.operation_id, database_strategy = EXCLUDED.database_strategy,
            engine = EXCLUDED.engine,
@@ -657,6 +965,7 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
            lifecycle_state = 'provisioning', resource_evidence = EXCLUDED.resource_evidence,
            updated_at = now()`,
         [contract.tenantId, contract.applicationInstanceId, operationId, contract.databaseStrategy,
+          contract.postgresqlVersion ?? 'PostgreSQL 17',
           resource.host, resource.port, resource.databaseName, resource.schemaName,
           resource.runtimeRoleName, resource.secretManagerReference,
           JSON.stringify({
@@ -813,6 +1122,13 @@ export function assertNotReservedScmeDatabaseResource(
       'Standalone school-instance provisioning cannot reference reserved SCME Secret Manager secrets.'
     );
   }
+  const secretNameMatch = /\/secrets\/([^/]+)/.exec(resource.secretManagerReference);
+  if (secretNameMatch && RESERVED_CENTRAL_PLATFORM_SECRETS.has(secretNameMatch[1].toLowerCase())) {
+    throw new TenantProvisioningError(
+      'RESERVED_CENTRAL_SECRET_COLLISION',
+      'Tenant database provisioning cannot reference central platform or SCME privileged secrets.'
+    );
+  }
 }
 
 function validateDatabaseResource(
@@ -832,7 +1148,7 @@ function validateDatabaseResource(
     throw new TenantProvisioningError('RESOURCE_UNVERIFIED', 'Database provider returned an invalid resource record.');
   }
 
-  // Enforce strict isolation between standalone school-instance DBs and dedicated SCME DB
+  // Enforce strict isolation between standalone school-instance DBs and dedicated SCME/central vault secrets
   assertNotReservedScmeDatabaseResource(resource);
 
   if (contract) {

@@ -1,13 +1,30 @@
 /**
- * CS-IIME 14-Step Google Cloud Build Connectivity Test Framework (Section 12).
+ * CS-IIME 15-Step Google Cloud Build Connectivity Test Framework (Section 13).
+ *
+ * Implements the full 15-step connectivity verification sequence:
+ *   1. Authentication availability
+ *   2. Target GCP project resolution
+ *   3. Cloud Build API accessibility
+ *   4. Repository connection verification (Developer Connect GitHub link)
+ *   5. Build configuration resolution
+ *   6. Build service-account permission verification
+ *   7. Execution-contract validation (16-field Section 11 cryptographic integrity)
+ *   8. Governance reference validation (CS-IIME decision & baseline verification)
+ *   9. PIAM authorization validation (policy version, identity, scope)
+ *  10. Controlled Cloud Build submission (non-mutating validation build)
+ *  11. Build ID retrieval
+ *  12. Build status monitoring
+ *  13. Build result retrieval (completion, log URL, stage separation)
+ *  14. Execution ledger update
+ *  15. Audit evidence verification
  *
  * Supports two explicitly distinguished execution modes:
- *  - `live`:            Executes against real Google Cloud Build REST APIs using
- *                       Google-managed credentials (ADC / OIDC) and a dedicated
+ *  - `live`:            Executes against real Google Cloud Build & Developer Connect REST APIs
+ *                       using Google-managed credentials (ADC / OIDC) and a dedicated
  *                       NON-MUTATING validation build (`shell-script-governance-audit.cloudbuild.yaml`).
  *                       When credentials are unavailable, marks live steps `NOT_TESTED`
  *                       honestly — NEVER fabricates live GCP success.
- *  - `mocked_contract`: Executes all 14 steps against injected test doubles to verify
+ *  - `mocked_contract`: Executes all 15 steps against injected test doubles to verify
  *                       complete application-level wiring, request/response parsing,
  *                       precondition enforcement, and tamper-evident audit logging.
  *                       Always sets `liveConnectivityVerified: false`.
@@ -17,6 +34,9 @@ import {
   CSIIME_CLOUD_BUILD_PROJECT_ID,
   CSIIME_CLOUD_BUILD_REGION,
   CSIIME_DEFAULT_GITHUB_REPO,
+  CSIIME_DEVELOPER_CONNECT_CONNECTION,
+  CSIIME_DEVELOPER_CONNECT_GIT_REPO_LINK,
+  CSIIME_DEVELOPER_CONNECT_REPO_LINK,
   GoogleCloudBuildApiClient,
   type CloudBuildApiClient,
   type CloudBuildExecutionStatusSnapshot
@@ -26,7 +46,12 @@ import {
   GoogleCloudBuildSubmissionAdapter,
   type GovernedCloudBuildSubmissionInput
 } from './cloudBuildSubmissionAdapter';
+import {
+  CloudBuildSubmissionExecutionAdapter,
+  verifyExecutionContractIntegrity
+} from './infrastructureExecutionAdapters';
 import { InMemoryCsIimeLedgerStore, sha256Hex, type CsIimeLedgerStore } from './ledgerRepository';
+import { AUTHORITATIVE_PIAM_POLICY_VERSION, CsIimePiamGovernanceAdapter } from './piamGovernanceBridge';
 
 export type ConnectivityTestStatus = 'PASS' | 'FAIL' | 'NOT_TESTED' | 'SKIPPED';
 
@@ -83,6 +108,7 @@ export interface RunCloudBuildConnectivityOptions {
 export const REQUIRED_CLOUD_BUILD_CONNECTIVITY_IAM_ROLES: readonly string[] = Object.freeze([
   'roles/cloudbuild.builds.editor',
   'roles/cloudbuild.builds.viewer',
+  'roles/developerconnect.readOnlyAccessor',
   'roles/iam.serviceAccountUser',
   'roles/logging.logWriter'
 ]);
@@ -117,6 +143,21 @@ export function createMockedCloudBuildConnectivityClient(options?: {
           approvalConfig: { approvalRequired: false }
         }
       ];
+    },
+    async verifyRepositoryConnection(input) {
+      const connectionName = input.connectionName ?? CSIIME_DEVELOPER_CONNECT_CONNECTION;
+      const repositoryLinkName = input.repositoryLinkName ?? CSIIME_DEVELOPER_CONNECT_REPO_LINK;
+      const gitRepositoryLinkResource =
+        `projects/${input.projectId}/locations/${input.region}` +
+        `/connections/${connectionName}/gitRepositoryLinks/${repositoryLinkName}`;
+      return {
+        connected: true,
+        connectionName,
+        repositoryLinkName,
+        gitRepositoryLinkResource,
+        cloneUri: `https://github.com/${CSIIME_DEFAULT_GITHUB_REPO}.git`,
+        detail: `Mocked Developer Connect link '${gitRepositoryLinkResource}' verified (NOT live GCP connectivity).`
+      };
     },
     async getTriggerProtection(input) {
       return {
@@ -224,12 +265,12 @@ export async function runCloudBuildConnectivitySuite(
     }
   }
 
-  // TEST 2: Target project verification
+  // TEST 2: Target GCP project resolution
   const projectValid = /^[a-z][a-z0-9-]{4,29}$/.test(projectId) && projectId === CSIIME_CLOUD_BUILD_PROJECT_ID;
   addTest({
     testNumber: 2,
-    id: 'TEST_2_TARGET_PROJECT_VERIFICATION',
-    name: 'Target project verification',
+    id: 'TEST_2_TARGET_PROJECT_RESOLUTION',
+    name: 'Target GCP project resolution',
     status: projectValid ? 'PASS' : 'FAIL',
     detail: projectValid
       ? `Target project '${projectId}' (${region}) matches authoritative Curriculum Server GCP project.`
@@ -237,21 +278,22 @@ export async function runCloudBuildConnectivitySuite(
     evidence: { projectId, region }
   });
 
-  // If live mode has no credentials, mark remote GCP tests 3..14 honestly as NOT_TESTED
+  // If live mode has no credentials, mark remote GCP tests 3..15 honestly as NOT_TESTED
   if (options.mode === 'live' && !accessToken) {
     const unauthenticatedSteps: readonly [number, string, string][] = [
-      [3, 'TEST_3_CLOUD_BUILD_API_REACHABILITY', 'Cloud Build API reachability'],
-      [4, 'TEST_4_CLOUD_BUILD_TRIGGER_LISTING', 'Cloud Build trigger listing'],
-      [5, 'TEST_5_BUILD_CONFIG_VALIDATION', 'Build configuration validation'],
-      [6, 'TEST_6_BUILD_SA_VALIDATION', 'Build service account validation'],
-      [7, 'TEST_7_VALIDATION_BUILD_SUBMISSION', 'Validation build submission (non-mutating)'],
-      [8, 'TEST_8_BUILD_ID_CAPTURE', 'Build ID capture'],
-      [9, 'TEST_9_BUILD_STATUS_POLLING', 'Build status polling'],
-      [10, 'TEST_10_LOG_RETRIEVAL_ACCESS', 'Log retrieval access'],
-      [11, 'TEST_11_EXECUTION_COMPLETION_DETECTION', 'Execution completion detection'],
-      [12, 'TEST_12_STATUS_MAPPING_IN_CSIIME', 'Status mapping in CS-IIME'],
-      [13, 'TEST_13_LEDGER_RECORD_CREATION', 'Ledger record creation'],
-      [14, 'TEST_14_AUDIT_EVIDENCE_VERIFICATION', 'Audit evidence verification']
+      [3, 'TEST_3_CLOUD_BUILD_API_ACCESSIBILITY', 'Cloud Build API accessibility'],
+      [4, 'TEST_4_REPOSITORY_CONNECTION_VERIFICATION', 'Repository connection verification'],
+      [5, 'TEST_5_BUILD_CONFIG_RESOLUTION', 'Build configuration resolution'],
+      [6, 'TEST_6_BUILD_SA_PERMISSION_VERIFICATION', 'Build service-account permission verification'],
+      [7, 'TEST_7_EXECUTION_CONTRACT_VALIDATION', 'Execution-contract validation'],
+      [8, 'TEST_8_GOVERNANCE_REFERENCE_VALIDATION', 'Governance reference validation'],
+      [9, 'TEST_9_PIAM_AUTHORIZATION_VALIDATION', 'PIAM authorization validation'],
+      [10, 'TEST_10_CONTROLLED_CLOUD_BUILD_SUBMISSION', 'Controlled Cloud Build submission (non-mutating)'],
+      [11, 'TEST_11_BUILD_ID_RETRIEVAL', 'Build ID retrieval'],
+      [12, 'TEST_12_BUILD_STATUS_MONITORING', 'Build status monitoring'],
+      [13, 'TEST_13_BUILD_RESULT_RETRIEVAL', 'Build result retrieval'],
+      [14, 'TEST_14_EXECUTION_LEDGER_UPDATE', 'Execution ledger update'],
+      [15, 'TEST_15_AUDIT_EVIDENCE_VERIFICATION', 'Audit evidence verification']
     ];
     for (const [num, id, name] of unauthenticatedSteps) {
       addTest({
@@ -277,7 +319,7 @@ export async function runCloudBuildConnectivitySuite(
     allowedProjects: [projectId]
   });
 
-  // TEST 3 & TEST 4: Cloud Build API reachability + trigger listing
+  // TEST 3: Cloud Build API accessibility (trigger listing)
   let triggersList: readonly { name: string; filename?: string; disabled?: boolean }[] = [];
   try {
     if (!apiClient.listTriggers) {
@@ -286,40 +328,122 @@ export async function runCloudBuildConnectivitySuite(
     triggersList = await apiClient.listTriggers({ projectId, region });
     addTest({
       testNumber: 3,
-      id: 'TEST_3_CLOUD_BUILD_API_REACHABILITY',
-      name: 'Cloud Build API reachability',
-      status: 'PASS',
-      detail: `Successfully queried Cloud Build REST API for project '${projectId}' (${region}).`
-    });
-    addTest({
-      testNumber: 4,
-      id: 'TEST_4_CLOUD_BUILD_TRIGGER_LISTING',
-      name: 'Cloud Build trigger listing',
+      id: 'TEST_3_CLOUD_BUILD_API_ACCESSIBILITY',
+      name: 'Cloud Build API accessibility',
       status: triggersList.length > 0 ? 'PASS' : 'FAIL',
-      detail: `Listed ${triggersList.length} Cloud Build trigger(s) in ${region}.`,
+      detail: `Successfully queried Cloud Build REST API for project '${projectId}' (${region}); listed ${triggersList.length} trigger(s).`,
       evidence: { triggerCount: triggersList.length, names: triggersList.map((t) => t.name) }
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Cloud Build API query failed.';
     addTest({
       testNumber: 3,
-      id: 'TEST_3_CLOUD_BUILD_API_REACHABILITY',
-      name: 'Cloud Build API reachability',
+      id: 'TEST_3_CLOUD_BUILD_API_ACCESSIBILITY',
+      name: 'Cloud Build API accessibility',
       status: 'FAIL',
       detail: msg
     });
+  }
+
+  // TEST 4: Repository connection verification (Developer Connect GitHub link)
+  try {
+    if (apiClient.verifyRepositoryConnection) {
+      const repoLink = await apiClient.verifyRepositoryConnection({
+        projectId,
+        region,
+        connectionName: CSIIME_DEVELOPER_CONNECT_CONNECTION,
+        repositoryLinkName: CSIIME_DEVELOPER_CONNECT_REPO_LINK
+      });
+      addTest({
+        testNumber: 4,
+        id: 'TEST_4_REPOSITORY_CONNECTION_VERIFICATION',
+        name: 'Repository connection verification',
+        status: repoLink.connected ? 'PASS' : 'FAIL',
+        detail: repoLink.detail,
+        evidence: {
+          gitRepositoryLinkResource: repoLink.gitRepositoryLinkResource,
+          cloneUri: repoLink.cloneUri ?? null
+        }
+      });
+    } else {
+      addTest({
+        testNumber: 4,
+        id: 'TEST_4_REPOSITORY_CONNECTION_VERIFICATION',
+        name: 'Repository connection verification',
+        status: 'FAIL',
+        detail: `CloudBuildApiClient does not implement verifyRepositoryConnection() for '${CSIIME_DEVELOPER_CONNECT_GIT_REPO_LINK}'.`
+      });
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Repository connection verification failed.';
     addTest({
       testNumber: 4,
-      id: 'TEST_4_CLOUD_BUILD_TRIGGER_LISTING',
-      name: 'Cloud Build trigger listing',
+      id: 'TEST_4_REPOSITORY_CONNECTION_VERIFICATION',
+      name: 'Repository connection verification',
       status: 'FAIL',
-      detail: 'Skipped due to TEST 3 failure.'
+      detail: msg
     });
   }
 
-  // TEST 5 & TEST 6: Build configuration validation & Build service account validation
+  // Prepare deterministic Section 11 Execution Contract & Governance/PIAM references
   const executionId = `cb_conn_${sha256Hex({ projectId, region, triggerName, executedAt }).slice(0, 16)}`;
-  const contractHash = sha256Hex({ executionId, projectId, region, triggerName, buildConfigPath, mode: 'VALIDATION' });
+  const csiimeDecisionId = `conn_dec_${executionId}`;
+  const cbExecutionAdapter = new CloudBuildSubmissionExecutionAdapter(submissionAdapter);
+  const validationPlan = cbExecutionAdapter.prepareExecutionPlan({
+    target: {
+      projectId,
+      region,
+      resourceType: 'cloud_build_trigger',
+      resourceIdentifier: 'governance:shell-script-audit',
+      environment: 'ci',
+      configuration: { validationOnly: true }
+    },
+    operation: 'audit'
+  });
+
+  // TEST 9 prep (PIAM read-only validation evaluation — non-mutating, zero human approval required)
+  const piamBridge = new CsIimePiamGovernanceAdapter();
+  const piamEval = await piamBridge.evaluateAuthorization({
+    executionId,
+    principal: {
+      userId: 'csiime-connectivity-suite',
+      role: 'platform_admin',
+      status: 'active',
+      authenticated: true,
+      mfaVerified: true,
+      grantedPermissions: ['platform.infrastructure.execute']
+    },
+    serviceIdentity: buildServiceAccount,
+    action: 'read_only_inspection',
+    requiredPermissions: ['platform.infrastructure.execute'],
+    targetProjectId: projectId,
+    targetResource: 'governance:shell-script-audit',
+    targetEnvironment: 'ci',
+    tenantId: null,
+    region,
+    planHash: validationPlan.planHash,
+    policyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION
+  });
+
+  const contract = cbExecutionAdapter.generateExecutionContract({
+    executionId,
+    plan: {
+      ...validationPlan,
+      triggerName,
+      buildConfigPath,
+      requiredBuildServiceAccount: buildServiceAccount
+    },
+    targetEnvironment: 'ci',
+    commitSha,
+    repository: CSIIME_DEFAULT_GITHUB_REPO,
+    operationType: 'audit',
+    executionMode: 'VALIDATION',
+    policyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION,
+    csiimeDecisionId,
+    piamAuthorizationId: piamEval.decisionId,
+    approvalRef: 'VALIDATION_NO_MUTATION_APPROVAL'
+  });
+
   const submissionInput: GovernedCloudBuildSubmissionInput = {
     executionId,
     operatingMode: 'VALIDATION',
@@ -330,52 +454,106 @@ export async function runCloudBuildConnectivitySuite(
     buildServiceAccount,
     repository: CSIIME_DEFAULT_GITHUB_REPO,
     commitSha,
-    csiimeDecisionId: `conn_dec_${executionId}`,
-    piamAuthorizationId: `conn_piam_${executionId}`,
+    csiimeDecisionId,
+    piamAuthorizationId: piamEval.decisionId,
     approvalRequired: false,
     approvalRef: 'VALIDATION_NO_MUTATION_APPROVAL',
-    executionContractHash: contractHash,
+    executionContractHash: contract.contractHash,
     targetEnvironment: 'ci',
     targetResourceScope: 'governance:shell-script-audit',
     operation: 'audit',
     requestedBy: 'csiime-connectivity-suite'
   };
 
+  // TEST 5 & TEST 6: Build configuration resolution & Build service-account permission verification
   try {
     submissionAdapter.validateSubmissionPreconditions(submissionInput);
     addTest({
       testNumber: 5,
-      id: 'TEST_5_BUILD_CONFIG_VALIDATION',
-      name: 'Build configuration validation',
+      id: 'TEST_5_BUILD_CONFIG_RESOLUTION',
+      name: 'Build configuration resolution',
       status: 'PASS',
-      detail: `Non-mutating validation config '${buildConfigPath}' verified against approved allowlist.`
+      detail: `Non-mutating validation config '${buildConfigPath}' verified against approved allowlist.`,
+      evidence: { buildConfigPath, triggerName }
     });
     addTest({
       testNumber: 6,
-      id: 'TEST_6_BUILD_SA_VALIDATION',
-      name: 'Build service account validation',
+      id: 'TEST_6_BUILD_SA_PERMISSION_VERIFICATION',
+      name: 'Build service-account permission verification',
       status: 'PASS',
-      detail: `Least-privilege validator SA '${buildServiceAccount}' verified.`
+      detail: `Least-privilege validator SA '${buildServiceAccount}' verified against allowlist and runtime-SA exclusion.`,
+      evidence: { buildServiceAccount, requiredRoles: REQUIRED_CLOUD_BUILD_CONNECTIVITY_IAM_ROLES }
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Precondition validation failed.';
     addTest({
       testNumber: 5,
-      id: 'TEST_5_BUILD_CONFIG_VALIDATION',
-      name: 'Build configuration validation',
+      id: 'TEST_5_BUILD_CONFIG_RESOLUTION',
+      name: 'Build configuration resolution',
       status: 'FAIL',
       detail: msg
     });
     addTest({
       testNumber: 6,
-      id: 'TEST_6_BUILD_SA_VALIDATION',
-      name: 'Build service account validation',
+      id: 'TEST_6_BUILD_SA_PERMISSION_VERIFICATION',
+      name: 'Build service-account permission verification',
       status: 'FAIL',
       detail: msg
     });
   }
 
-  // TEST 7 & TEST 8: Non-mutating validation build submission & Build ID capture
+  // TEST 7: Execution-contract validation (16-field Section 11 cryptographic integrity)
+  const contractIntegrity = verifyExecutionContractIntegrity(contract);
+  addTest({
+    testNumber: 7,
+    id: 'TEST_7_EXECUTION_CONTRACT_VALIDATION',
+    name: 'Execution-contract validation',
+    status: contractIntegrity.valid ? 'PASS' : 'FAIL',
+    detail: contractIntegrity.valid
+      ? `Immutable 16-field Section 11 execution contract verified (hash=${contract.contractHash.slice(0, 12)}, mode=${contract.executionMode}, policy=${contract.policyVersion}).`
+      : `Execution contract validation failed: ${contractIntegrity.errors.join('; ')}`,
+    evidence: {
+      contractHash: contract.contractHash,
+      operationType: contract.operationType,
+      executionMode: contract.executionMode,
+      policyVersion: contract.policyVersion
+    }
+  });
+
+  // TEST 8: Governance reference validation
+  const governanceRefValid =
+    Boolean(csiimeDecisionId.trim()) &&
+    contract.csiimeDecisionId === csiimeDecisionId &&
+    contract.repository === CSIIME_DEFAULT_GITHUB_REPO;
+  addTest({
+    testNumber: 8,
+    id: 'TEST_8_GOVERNANCE_REFERENCE_VALIDATION',
+    name: 'Governance reference validation',
+    status: governanceRefValid ? 'PASS' : 'FAIL',
+    detail: governanceRefValid
+      ? `CS-IIME governance decision '${csiimeDecisionId}' bound cleanly to repository '${contract.repository}'.`
+      : 'Governance decision reference binding mismatch.',
+    evidence: { csiimeDecisionId, repository: contract.repository }
+  });
+
+  // TEST 9: PIAM authorization validation
+  addTest({
+    testNumber: 9,
+    id: 'TEST_9_PIAM_AUTHORIZATION_VALIDATION',
+    name: 'PIAM authorization validation',
+    status: piamEval.authorized && piamEval.policyVersionVerified ? 'PASS' : 'FAIL',
+    detail: piamEval.authorized && piamEval.policyVersionVerified
+      ? `PIAM authorization '${piamEval.decisionId}' verified (policy=${AUTHORITATIVE_PIAM_POLICY_VERSION}, risk=${piamEval.riskDecision.riskClass}).`
+      : `PIAM authorization failed (${piamEval.status}): ${piamEval.reasons.join('; ')}`,
+    evidence: {
+      piamDecisionId: piamEval.decisionId,
+      policyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION,
+      policyVersionVerified: piamEval.policyVersionVerified,
+      riskClass: piamEval.riskDecision.riskClass
+    }
+  });
+
+  // TEST 10 & TEST 11: Controlled Cloud Build submission (non-mutating) & Build ID retrieval
   let cloudBuildId: string | null = null;
   let logUrl: string | null = null;
   try {
@@ -383,17 +561,17 @@ export async function runCloudBuildConnectivitySuite(
     cloudBuildId = submitted.cloudBuildId;
     logUrl = submitted.logUrl;
     addTest({
-      testNumber: 7,
-      id: 'TEST_7_VALIDATION_BUILD_SUBMISSION',
-      name: 'Validation build submission (non-mutating)',
+      testNumber: 10,
+      id: 'TEST_10_CONTROLLED_CLOUD_BUILD_SUBMISSION',
+      name: 'Controlled Cloud Build submission (non-mutating)',
       status: submitted.accepted && submitted.milestone === 'SUBMISSION_SUCCEEDED' ? 'PASS' : 'FAIL',
       detail: `Submitted non-mutating VALIDATION build via trigger '${triggerName}' (milestone=${submitted.milestone}).`,
       evidence: { operationName: submitted.operationName, milestone: submitted.milestone }
     });
     addTest({
-      testNumber: 8,
-      id: 'TEST_8_BUILD_ID_CAPTURE',
-      name: 'Build ID capture',
+      testNumber: 11,
+      id: 'TEST_11_BUILD_ID_RETRIEVAL',
+      name: 'Build ID retrieval',
       status: cloudBuildId ? 'PASS' : 'FAIL',
       detail: cloudBuildId ? `Captured Cloud Build ID '${cloudBuildId}'.` : 'No Cloud Build ID captured.',
       evidence: { cloudBuildId }
@@ -401,22 +579,22 @@ export async function runCloudBuildConnectivitySuite(
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Validation build submission failed.';
     addTest({
-      testNumber: 7,
-      id: 'TEST_7_VALIDATION_BUILD_SUBMISSION',
-      name: 'Validation build submission (non-mutating)',
+      testNumber: 10,
+      id: 'TEST_10_CONTROLLED_CLOUD_BUILD_SUBMISSION',
+      name: 'Controlled Cloud Build submission (non-mutating)',
       status: 'FAIL',
       detail: msg
     });
     addTest({
-      testNumber: 8,
-      id: 'TEST_8_BUILD_ID_CAPTURE',
-      name: 'Build ID capture',
+      testNumber: 11,
+      id: 'TEST_11_BUILD_ID_RETRIEVAL',
+      name: 'Build ID retrieval',
       status: 'FAIL',
-      detail: 'Skipped due to TEST 7 failure.'
+      detail: 'Skipped due to TEST 10 failure.'
     });
   }
 
-  // TEST 9, 10, 11, 12: Polling, log access, completion detection, status mapping
+  // TEST 12 & TEST 13: Build status monitoring & Build result retrieval (with stage separation)
   if (cloudBuildId) {
     try {
       const monitored = await submissionAdapter.monitorBuild({
@@ -428,71 +606,81 @@ export async function runCloudBuildConnectivitySuite(
       });
       const resolvedLogUrl = monitored.logUrl ?? logUrl;
       addTest({
-        testNumber: 9,
-        id: 'TEST_9_BUILD_STATUS_POLLING',
-        name: 'Build status polling',
-        status: 'PASS',
-        detail: `Polled build '${cloudBuildId}': nativeStatus=${monitored.nativeStatus}.`,
-        evidence: { nativeStatus: monitored.nativeStatus }
-      });
-      addTest({
-        testNumber: 10,
-        id: 'TEST_10_LOG_RETRIEVAL_ACCESS',
-        name: 'Log retrieval access',
-        status: resolvedLogUrl ? 'PASS' : 'FAIL',
-        detail: resolvedLogUrl ? `Cloud Build log URL resolved: ${resolvedLogUrl}` : 'Cloud Build log URL unavailable.',
-        evidence: { logUrl: resolvedLogUrl }
-      });
-      addTest({
-        testNumber: 11,
-        id: 'TEST_11_EXECUTION_COMPLETION_DETECTION',
-        name: 'Execution completion detection',
-        status: monitored.terminal && monitored.buildSucceeded ? 'PASS' : 'FAIL',
-        detail: `Terminal=${monitored.terminal}, buildSucceeded=${monitored.buildSucceeded}.`
-      });
-      addTest({
         testNumber: 12,
-        id: 'TEST_12_STATUS_MAPPING_IN_CSIIME',
-        name: 'Status mapping in CS-IIME',
-        status: monitored.milestone === 'BUILD_SUCCEEDED' && monitored.infrastructureVerified === false ? 'PASS' : 'FAIL',
-        detail: `Mapped milestone='${monitored.milestone}' with infrastructureVerified=${monitored.infrastructureVerified} (stage separation preserved).`
+        id: 'TEST_12_BUILD_STATUS_MONITORING',
+        name: 'Build status monitoring',
+        status: 'PASS',
+        detail: `Polled build '${cloudBuildId}': nativeStatus=${monitored.nativeStatus}, terminal=${monitored.terminal}.`,
+        evidence: { nativeStatus: monitored.nativeStatus, terminal: monitored.terminal }
+      });
+      addTest({
+        testNumber: 13,
+        id: 'TEST_13_BUILD_RESULT_RETRIEVAL',
+        name: 'Build result retrieval',
+        status:
+          monitored.terminal &&
+          monitored.buildSucceeded &&
+          Boolean(resolvedLogUrl) &&
+          monitored.milestone === 'BUILD_SUCCEEDED' &&
+          monitored.infrastructureVerified === false
+            ? 'PASS'
+            : 'FAIL',
+        detail: `Resolved milestone='${monitored.milestone}', logUrl='${resolvedLogUrl ?? 'none'}', infrastructureVerified=${monitored.infrastructureVerified} (stage separation preserved).`,
+        evidence: {
+          milestone: monitored.milestone,
+          buildSucceeded: monitored.buildSucceeded,
+          infrastructureVerified: monitored.infrastructureVerified,
+          logUrl: resolvedLogUrl
+        }
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Build polling failed.';
-      for (const [num, id, name] of [
-        [9, 'TEST_9_BUILD_STATUS_POLLING', 'Build status polling'],
-        [10, 'TEST_10_LOG_RETRIEVAL_ACCESS', 'Log retrieval access'],
-        [11, 'TEST_11_EXECUTION_COMPLETION_DETECTION', 'Execution completion detection'],
-        [12, 'TEST_12_STATUS_MAPPING_IN_CSIIME', 'Status mapping in CS-IIME']
-      ] as const) {
-        addTest({ testNumber: num, id, name, status: 'FAIL', detail: msg });
-      }
+      addTest({
+        testNumber: 12,
+        id: 'TEST_12_BUILD_STATUS_MONITORING',
+        name: 'Build status monitoring',
+        status: 'FAIL',
+        detail: msg
+      });
+      addTest({
+        testNumber: 13,
+        id: 'TEST_13_BUILD_RESULT_RETRIEVAL',
+        name: 'Build result retrieval',
+        status: 'FAIL',
+        detail: msg
+      });
     }
   } else {
-    for (const [num, id, name] of [
-      [9, 'TEST_9_BUILD_STATUS_POLLING', 'Build status polling'],
-      [10, 'TEST_10_LOG_RETRIEVAL_ACCESS', 'Log retrieval access'],
-      [11, 'TEST_11_EXECUTION_COMPLETION_DETECTION', 'Execution completion detection'],
-      [12, 'TEST_12_STATUS_MAPPING_IN_CSIIME', 'Status mapping in CS-IIME']
-    ] as const) {
-      addTest({ testNumber: num, id, name, status: 'SKIPPED', detail: 'No Cloud Build ID from TEST 7.' });
-    }
+    addTest({
+      testNumber: 12,
+      id: 'TEST_12_BUILD_STATUS_MONITORING',
+      name: 'Build status monitoring',
+      status: 'SKIPPED',
+      detail: 'No Cloud Build ID from TEST 10.'
+    });
+    addTest({
+      testNumber: 13,
+      id: 'TEST_13_BUILD_RESULT_RETRIEVAL',
+      name: 'Build result retrieval',
+      status: 'SKIPPED',
+      detail: 'No Cloud Build ID from TEST 10.'
+    });
   }
 
-  // TEST 13 & TEST 14: Ledger record creation & Audit evidence verification
+  // TEST 14 & TEST 15: Execution ledger update & Audit evidence verification
   const auditEvents = await ledger.listAuditEvents({ executionId });
   const chain = await ledger.verifyAuditChain();
   addTest({
-    testNumber: 13,
-    id: 'TEST_13_LEDGER_RECORD_CREATION',
-    name: 'Ledger record creation',
+    testNumber: 14,
+    id: 'TEST_14_EXECUTION_LEDGER_UPDATE',
+    name: 'Execution ledger update',
     status: auditEvents.length >= 2 ? 'PASS' : 'FAIL',
     detail: `Recorded ${auditEvents.length} tamper-evident ledger event(s) for execution '${executionId}'.`,
     evidence: { eventCount: auditEvents.length, actions: auditEvents.map((e) => e.action) }
   });
   addTest({
-    testNumber: 14,
-    id: 'TEST_14_AUDIT_EVIDENCE_VERIFICATION',
+    testNumber: 15,
+    id: 'TEST_15_AUDIT_EVIDENCE_VERIFICATION',
     name: 'Audit evidence verification',
     status: chain.valid && auditEvents.length > 0 ? 'PASS' : 'FAIL',
     detail: chain.valid

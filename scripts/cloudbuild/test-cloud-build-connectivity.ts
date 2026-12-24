@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * CS-IIME 14-Step Google Cloud Build Connectivity Diagnostic CLI.
+ * CS-IIME 15-Step Google Cloud Build Connectivity Diagnostic CLI (Section 13).
  *
  * Usage:
  *   npx tsx scripts/cloudbuild/test-cloud-build-connectivity.ts --mode=live
