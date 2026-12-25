@@ -99,7 +99,11 @@ export interface CentralTextbookMediaAsset {
   altText: string;
   mimeType: string;
   storageProvider: string;
+  storageBucket?: string | null;
   storageKey: string;
+  editionVersion?: string | null;
+  immutableLocked?: boolean;
+  uploadStatus?: 'pending' | 'verified' | 'failed';
   checksumSha256: string;
   bytesSize: number;
   accessScope: 'editorial_only' | 'entitled_private';

@@ -116,7 +116,19 @@ export interface DatasetCatalogSummary {
   datasetSha256: string;
 }
 
-const VALID_QUESTION_TYPES = new Set<string>(['objective', 'theory', 'practical', 'calculation']);
+const VALID_QUESTION_TYPES = new Set<string>([
+  'objective',
+  'true_false',
+  'fill_in_the_gap',
+  'short_answer',
+  'structured',
+  'theory',
+  'essay',
+  'calculation',
+  'practical',
+  'diagram',
+  'application'
+]);
 const VALID_DIFFICULTIES = new Set<string>(['Easy', 'Medium', 'Hard']);
 const VALID_PROVENANCE_CATEGORIES = new Set<string>([
   'officially_sourced_past_exam',

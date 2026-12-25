@@ -20,6 +20,7 @@ import { CentralTextbookRetrievalAdapter } from './centralTextbookRetrievalAdapt
 import { GeminiAssessmentClient } from './geminiAssessmentClient';
 import { SchoolAssessmentGenerationService } from './assessmentGenerationService';
 import { SchoolAssessmentError, type VerifiedAssessmentActor } from './assessmentTypes';
+import { checkNoExaminationTenantTampering } from './examinationEcosystemContract';
 
 type AuthorizationMiddleware = ReturnType<typeof createAuthorizationMiddleware>;
 
@@ -73,37 +74,21 @@ function instanceIdFromReq(req: Request): string {
   );
 }
 
-function assertNoTenantTampering(req: Request, verifiedTenantId: string, verifiedInstanceId: string): void {
-  const headerTenant = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : '';
-  if (headerTenant && headerTenant.toLowerCase() !== verifiedTenantId.toLowerCase()) {
+function assertNoTenantTampering(
+  req: Request,
+  verifiedTenantId: string,
+  verifiedInstanceId: string,
+  verifiedSchoolId?: string
+): void {
+  const check = checkNoExaminationTenantTampering(req, {
+    tenantId: verifiedTenantId,
+    applicationInstanceId: verifiedInstanceId,
+    schoolId: verifiedSchoolId
+  });
+  if (!check.valid) {
     throw new SchoolAssessmentError(
       'FORBIDDEN',
-      'Cross-tenant header manipulation rejected. Tenant identity is derived exclusively from the verified session.',
-      403
-    );
-  }
-
-  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-  if (
-    typeof body.tenantId === 'string' &&
-    body.tenantId.trim() &&
-    body.tenantId.trim().toLowerCase() !== verifiedTenantId.toLowerCase()
-  ) {
-    throw new SchoolAssessmentError(
-      'FORBIDDEN',
-      'Cross-tenant request body manipulation rejected.',
-      403
-    );
-  }
-  if (
-    verifiedInstanceId &&
-    typeof body.applicationInstanceId === 'string' &&
-    body.applicationInstanceId.trim() &&
-    body.applicationInstanceId.trim().toLowerCase() !== verifiedInstanceId.toLowerCase()
-  ) {
-    throw new SchoolAssessmentError(
-      'FORBIDDEN',
-      'Cross-instance request body manipulation rejected.',
+      check.message || 'Cross-tenant or cross-instance request rejected.',
       403
     );
   }
@@ -162,6 +147,7 @@ export function createSchoolAssessmentRouter(deps: SchoolAssessmentRouterDeps): 
     assertNoTenantTampering(req, tenant.tenantId, applicationInstanceId);
 
     const schoolId = await repository.resolveSchoolIdForInstance(tenant, applicationInstanceId);
+    assertNoTenantTampering(req, tenant.tenantId, applicationInstanceId, schoolId);
     const role = authorized.roles?.[0] || tenant.role || 'teacher';
     const permissions = new Set<string>();
     for (const grant of authorized.grants || []) {
@@ -365,6 +351,27 @@ export function createSchoolAssessmentRouter(deps: SchoolAssessmentRouterDeps): 
     }
   );
 
+  // POST /api/v1/assessments/jobs/:jobId/resume — Resume recoverable job preserving committed questions
+  router.post(
+    '/assessments/jobs/:jobId/resume',
+    requireInstancePermission(PERMISSIONS.assessmentsGenerate),
+    async (req: Request, res: Response) => {
+      const correlationId = (req as unknown as { correlationId?: string }).correlationId;
+      try {
+        const { service, repository } = buildRuntime();
+        const actor = await resolveVerifiedActor(req, repository);
+        const jobId = String(req.params.jobId || '').trim();
+        if (!UUID_REGEX.test(jobId)) {
+          throw new SchoolAssessmentError('VALIDATION_ERROR', 'Valid jobId UUID is required.', 400);
+        }
+        const resumed = await service.resumeGenerationJob(actor, jobId);
+        res.json({ success: true, ...resumed, correlationId, timestamp: new Date().toISOString() });
+      } catch (err) {
+        sendAssessmentError(res, err, correlationId);
+      }
+    }
+  );
+
   // GET /api/v1/assessments/papers — Filtered listing of school-owned assessment papers
   router.get(
     '/assessments/papers',
@@ -438,6 +445,53 @@ export function createSchoolAssessmentRouter(deps: SchoolAssessmentRouterDeps): 
         }
         const exam = await service.reviewExam(actor, examId, decision, String(body.notes || ''));
         res.json({ success: true, exam, correlationId, timestamp: new Date().toISOString() });
+      } catch (err) {
+        sendAssessmentError(res, err, correlationId);
+      }
+    }
+  );
+
+  // POST /api/v1/assessments/exams/:examId/validate-composition — 11-point strict composition validation
+  router.post(
+    '/assessments/exams/:examId/validate-composition',
+    requireInstancePermission(PERMISSIONS.assessmentsRead),
+    async (req: Request, res: Response) => {
+      const correlationId = (req as unknown as { correlationId?: string }).correlationId;
+      try {
+        const { service, repository } = buildRuntime();
+        const actor = await resolveVerifiedActor(req, repository);
+        const examId = String(req.params.examId || '').trim();
+        if (!UUID_REGEX.test(examId)) {
+          throw new SchoolAssessmentError('VALIDATION_ERROR', 'Valid examId UUID is required.', 400);
+        }
+        const validation = await service.validateExamCompositionForExam(actor, examId, req.body || {});
+        res.status(validation.valid ? 200 : 422).json({
+          success: validation.valid,
+          validation,
+          correlationId,
+          timestamp: new Date().toISOString()
+        });
+      } catch (err) {
+        sendAssessmentError(res, err, correlationId);
+      }
+    }
+  );
+
+  // POST /api/v1/assessments/exams/:examId/revisions — Create draft revision from published exam without mutating immutable snapshot
+  router.post(
+    '/assessments/exams/:examId/revisions',
+    requireInstancePermission(PERMISSIONS.assessmentsGenerate),
+    async (req: Request, res: Response) => {
+      const correlationId = (req as unknown as { correlationId?: string }).correlationId;
+      try {
+        const { service, repository } = buildRuntime();
+        const actor = await resolveVerifiedActor(req, repository);
+        const examId = String(req.params.examId || '').trim();
+        if (!UUID_REGEX.test(examId)) {
+          throw new SchoolAssessmentError('VALIDATION_ERROR', 'Valid examId UUID is required.', 400);
+        }
+        const revision = await service.createExamRevision(actor, examId, req.body || {});
+        res.status(201).json({ success: true, exam: revision, correlationId, timestamp: new Date().toISOString() });
       } catch (err) {
         sendAssessmentError(res, err, correlationId);
       }

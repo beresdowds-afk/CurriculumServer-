@@ -301,6 +301,7 @@ export class CentralTextbookStorageProvider implements TextbookStorageProvider {
 export interface GcsTextbookStorageConfig {
   bucketName: string;
   keyPrefix?: string;
+  signingServiceAccountEmail?: string;
   signedUrlSigner?: (bucket: string, objectName: string, ttlSeconds: number) => Promise<string>;
   tokenProvider?: () => Promise<string>;
   fetchImpl?: typeof fetch;
@@ -316,12 +317,14 @@ export interface GcsTextbookStorageConfig {
  * - Never makes buckets or objects publicly writable or publicly readable (private uniform bucket access).
  * - Enforces path traversal rejection, SHA-256 verification on upload & download,
  *   `ifGenerationMatch=0` overwrite protection for immutable published editions,
- *   cleanup of partial uploads on integrity failure, and structured audit hooks.
+ *   cleanup of partial uploads on integrity failure, keyless IAM signBlob V4 signed URLs,
+ *   and structured audit hooks.
  */
 export class GoogleCloudTextbookStorageProvider implements TextbookStorageProvider {
   readonly providerName: TextbookStorageProviderKind = 'google_cloud_storage';
   readonly bucketName: string;
   private readonly keyPrefix: string;
+  private readonly signingServiceAccountEmail?: string;
   private readonly fetchImpl: typeof fetch;
   private readonly tokenProvider?: () => Promise<string>;
   private readonly signedUrlSigner?: (bucket: string, objectName: string, ttlSeconds: number) => Promise<string>;
@@ -335,6 +338,7 @@ export class GoogleCloudTextbookStorageProvider implements TextbookStorageProvid
     }
     this.bucketName = bucket;
     this.keyPrefix = (config.keyPrefix || 'central-textbooks').replace(/^\/+|\/+$/g, '');
+    this.signingServiceAccountEmail = config.signingServiceAccountEmail?.trim() || undefined;
     this.fetchImpl = config.fetchImpl || globalThis.fetch.bind(globalThis);
     this.tokenProvider = config.tokenProvider;
     this.signedUrlSigner = config.signedUrlSigner;
@@ -349,7 +353,10 @@ export class GoogleCloudTextbookStorageProvider implements TextbookStorageProvid
     }
     if (!this.googleAuth) {
       this.googleAuth = new GoogleAuth({
-        scopes: ['https://www.googleapis.com/auth/devstorage.read_write']
+        scopes: [
+          'https://www.googleapis.com/auth/devstorage.read_write',
+          'https://www.googleapis.com/auth/iam'
+        ]
       });
     }
     const client = await this.googleAuth.getClient();
@@ -613,23 +620,108 @@ export class GoogleCloudTextbookStorageProvider implements TextbookStorageProvid
     return true;
   }
 
+  private async signV4ReadUrlWithIamCredentials(
+    objectName: string,
+    boundedTtl: number
+  ): Promise<string> {
+    const saEmail = this.signingServiceAccountEmail;
+    if (!saEmail) {
+      throw new Error('SIGNED_URL_SIGNER_NOT_CONFIGURED');
+    }
+
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const datestamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}`;
+    const amzDate = `${datestamp}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}Z`;
+    const credentialScope = `${datestamp}/auto/storage/goog4_request`;
+    const credential = `${saEmail}/${credentialScope}`;
+
+    const encodePathSegment = (seg: string) =>
+      encodeURIComponent(seg).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    const canonicalUri = `/${encodePathSegment(this.bucketName)}/${objectName
+      .split('/')
+      .map(encodePathSegment)
+      .join('/')}`;
+
+    const queryPairs: Array<[string, string]> = [
+      ['X-Goog-Algorithm', 'GOOG4-RSA-SHA256'],
+      ['X-Goog-Credential', credential],
+      ['X-Goog-Date', amzDate],
+      ['X-Goog-Expires', String(boundedTtl)],
+      ['X-Goog-SignedHeaders', 'host']
+    ];
+    queryPairs.sort((a, b) => a[0].localeCompare(b[0]));
+
+    const canonicalQueryString = queryPairs
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join('&');
+    const canonicalHeaders = 'host:storage.googleapis.com\n';
+    const signedHeaders = 'host';
+    const canonicalRequest = [
+      'GET',
+      canonicalUri,
+      canonicalQueryString,
+      canonicalHeaders,
+      signedHeaders,
+      'UNSIGNED-PAYLOAD'
+    ].join('\n');
+
+    const canonicalRequestHash = crypto.createHash('sha256').update(canonicalRequest, 'utf8').digest('hex');
+    const stringToSign = [
+      'GOOG4-RSA-SHA256',
+      amzDate,
+      credentialScope,
+      canonicalRequestHash
+    ].join('\n');
+
+    const token = await this.getAccessToken();
+    const signUrl = `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(saEmail)}:signBlob`;
+    const signResp = await this.fetchImpl(signUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        payload: Buffer.from(stringToSign, 'utf8').toString('base64')
+      })
+    });
+
+    if (!signResp.ok) {
+      throw new Error(`GCS_IAM_SIGNBLOB_FAILED_${signResp.status}`);
+    }
+    const signJson = (await signResp.json().catch(() => ({}))) as { signedBlob?: string };
+    if (!signJson.signedBlob) {
+      throw new Error('GCS_IAM_SIGNBLOB_EMPTY');
+    }
+    const signatureHex = Buffer.from(signJson.signedBlob, 'base64').toString('hex');
+    return `https://storage.googleapis.com${canonicalUri}?${canonicalQueryString}&X-Goog-Signature=${signatureHex}`;
+  }
+
   async getSignedReadUrl(
     storageKey: string,
     ttlSeconds = 900
   ): Promise<{ url: string; expiresAt: string }> {
     const objectName = this.toFullObjectName(storageKey);
     const boundedTtl = Math.max(60, Math.min(3600, Math.round(ttlSeconds)));
-    if (!this.signedUrlSigner) {
+    let url: string;
+    try {
+      if (this.signedUrlSigner) {
+        url = await this.signedUrlSigner(this.bucketName, objectName, boundedTtl);
+      } else {
+        url = await this.signV4ReadUrlWithIamCredentials(objectName, boundedTtl);
+      }
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'SIGNED_URL_GENERATION_FAILED';
       await this.emitAudit({
         storageKey,
         operation: 'signed_url',
         outcome: 'failure',
         actor: 'system',
-        errorCode: 'SIGNED_URL_SIGNER_NOT_CONFIGURED'
+        errorCode: code
       });
-      throw new Error('SIGNED_URL_SIGNER_NOT_CONFIGURED');
+      throw err;
     }
-    const url = await this.signedUrlSigner(this.bucketName, objectName, boundedTtl);
     const expiresAt = new Date(Date.now() + boundedTtl * 1000).toISOString();
     await this.emitAudit({
       storageKey,
@@ -656,6 +748,8 @@ export function createTextbookStorageProvider(
     return new GoogleCloudTextbookStorageProvider({
       bucketName: gcsBucket,
       keyPrefix: env.CENTRAL_TEXTBOOK_GCS_PREFIX || 'central-textbooks',
+      signingServiceAccountEmail:
+        env.TEXTBOOK_GCS_SIGNING_SERVICE_ACCOUNT || env.GOOGLE_CLOUD_RUNTIME_SERVICE_ACCOUNT || undefined,
       onAudit: options?.onAudit
     });
   }

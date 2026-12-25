@@ -1,0 +1,1018 @@
+CURRICULUM SERVER
+
+PRODUCTION READINESS REMEDIATION — TEST AND EXAMINATION GENERATION AND MANAGEMENT FOR SCHOOL INSTANCES
+
+1. YOUR ROLE
+
+Act as a principal software architect, senior TypeScript/Node.js engineer, PostgreSQL security engineer, AI assessment systems specialist, and quality assurance lead.
+
+Your assignment is to inspect, remediate, test, and document the production readiness of the existing Curriculum Server test and examination generation and management capabilities.
+
+This is a production-hardening exercise, not a greenfield development project.
+
+Work directly against the existing repository and its established architecture. Preserve working implementations, existing business logic, database structures, security controls, and service boundaries wherever possible.
+
+Do not replace functioning systems merely because an alternative implementation appears simpler.
+
+2. PRIMARY OBJECTIVE
+
+Bring the complete test and examination lifecycle to production-grade readiness for independently operating school instances.
+
+Every properly provisioned school instance must be able to securely:
+
+1. Configure its academic examination environment.
+2. Generate curriculum- and textbook-grounded questions using AI.
+3. Create and manage its own question bank.
+4. Author, import, edit, review, approve, and classify questions.
+5. Construct tests and examinations using examination blueprints.
+6. Enforce academic and examination integrity.
+7. Obtain the required examination approvals.
+8. Publish immutable examination versions.
+9. Produce printable examination papers.
+10. Deliver examinations through secure CBT.
+11. Conduct objective and theory marking.
+12. Manage marking schemes, scripts, scores, and results.
+13. Publish results under authorized approval.
+14. Maintain examination history, audit records, and analytics.
+
+All operations must be scoped to the correct school instance.
+
+No school must be able to access, modify, infer, or retrieve another school's examination records, question bank, unpublished examinations, marking schemes, student responses, or results.
+
+3. REPOSITORY DISCOVERY — MANDATORY FIRST STEP
+
+Before changing anything, inspect the repository.
+
+Pay particular attention to the existing implementations:
+
+Assessment generation
+
+- "server/assessments/"
+- "assessmentGenerationService.ts"
+- "assessmentRepository.ts"
+- "assessmentTypes.ts"
+- "geminiAssessmentClient.ts"
+- "questionValidator.ts"
+- "uniquenessEngine.ts"
+- "centralTextbookRetrievalAdapter.ts"
+- "routes.ts"
+- "schoolAssessmentGeneration.test.ts"
+- "examinationProductionIntegrity.test.ts"
+
+School question bank
+
+- "server/questionBank/"
+- "instanceQuestionBankService.ts"
+- "instanceQuestionBankRepository.ts"
+- "questionEligibility.ts"
+- "questionBankProvisioningService.ts"
+- "questionBankProvisioningRoutes.ts"
+- Related integration and unit tests.
+
+CBT and examination delivery
+
+- "server/cbt/"
+- "cbtLockdownService.ts"
+- CBT routes and tests.
+- Frontend examination interfaces, including:
+  - "CBTExamKiosk.tsx"
+  - "SecureCbtLockdownWorkspace.tsx"
+  - "SecureExaminationTab.tsx"
+
+Database
+
+- "054_school_gemini_assessment_generation_engine.sql"
+- "067_examination_integrity_seed_import_and_snapshot_cbt.sql"
+- "068_question_bank_content_provisioning_and_school_textbooks.sql"
+
+Also inspect:
+
+- "server.ts" route registration.
+- Authentication and authorization middleware.
+- School-instance and tenant-resolution mechanisms.
+- PostgreSQL repositories and transaction boundaries.
+- Existing audit and permission systems.
+- Existing marking, grading, results, and reporting implementations.
+- Existing frontend integrations.
+
+Inspect the actual current code before relying on the findings in this prompt. Some issues may already have been addressed in subsequent commits.
+
+4. ARCHITECTURAL REQUIREMENT: ONE COHERENT EXAMINATION ECOSYSTEM
+
+The repository currently contains two significant assessment-related subsystems:
+
+A. "server/assessments/"
+
+- Textbook-grounded AI question generation.
+- Assessment generation jobs.
+- Question validation.
+- Duplicate detection.
+- Assessment persistence.
+- Examination review and publication.
+- Examination snapshots.
+
+B. "server/questionBank/"
+
+- School-owned question banks.
+- Manual and AI-generated questions.
+- Bulk imports.
+- Review and approval.
+- Examination blueprints.
+- School-owned textbooks.
+- Question-bank provisioning.
+- Quotas and audit capabilities.
+
+These systems must operate as one coherent examination ecosystem.
+
+Required actions
+
+1. Map the complete responsibilities of both subsystems.
+2. Identify overlapping entities, competing lifecycle rules, duplicate persistence models, and inconsistent authorization paths.
+3. Determine the authoritative ownership of:
+   - Questions.
+   - Question versions.
+   - Generation jobs.
+   - Question-bank records.
+   - Examination blueprints.
+   - Examination papers.
+   - Marking schemes.
+   - Publication snapshots.
+   - Student examination attempts.
+   - Results.
+4. Define explicit integration contracts between the existing services.
+5. Ensure AI-generated questions can enter the appropriate school question bank without losing their original textbook, curriculum, generation, or review provenance.
+6. Ensure manually authored and imported questions follow the same eligibility, approval, and examination-construction rules.
+7. Ensure approved questions can be selected by blueprints and examination composition services.
+8. Ensure the publication process produces one authoritative immutable examination snapshot.
+9. Ensure printable examination papers and CBT examinations consume the same approved snapshot.
+10. Eliminate duplicate or competing lifecycle implementations where necessary.
+
+Do not introduce a third examination architecture.
+
+Do not unnecessarily merge independently useful modules. Prefer well-defined service contracts and clear ownership.
+
+Document the final architecture and data flow.
+
+5. AI QUESTION GENERATION HARDENING
+
+Inspect and harden the existing Gemini-based assessment generation service.
+
+5.1 Source grounding
+
+Every AI-generated question must have traceable source information wherever applicable:
+
+- School instance ID.
+- Academic session.
+- Class or grade.
+- Subject.
+- Curriculum identifier and version.
+- Textbook identifier and version.
+- Chapter.
+- Section or topic.
+- Learning objective.
+- Generation job ID.
+- AI model and relevant generation metadata.
+- Creation timestamp.
+- Question version.
+
+The system must distinguish between:
+
+- Questions grounded in approved textbook content.
+- Questions grounded in approved curriculum materials.
+- Teacher-authored questions.
+- Imported questions.
+- Curated sample questions.
+
+Never falsely represent an AI-generated question as an official past examination question.
+
+5.2 Academic quality validation
+
+Extend the existing question validator beyond basic structural checks.
+
+Validate:
+
+- Subject correctness.
+- Factual accuracy against the supplied source.
+- Curriculum alignment.
+- Class and age appropriateness.
+- Clear language.
+- Unambiguous wording.
+- Correct answer.
+- Plausible distractors.
+- Mathematical correctness.
+- Marks allocation.
+- Rubric completeness.
+- Difficulty classification.
+- Bloom's taxonomy classification.
+- Topic coverage.
+- Learning-objective coverage.
+
+Where automatic validation cannot establish academic correctness, mark the question for human review.
+
+Do not allow an unverified AI confidence score to substitute for academic approval.
+
+5.3 Question formats
+
+Verify support for the question types actually required by the existing product, including:
+
+- Multiple choice.
+- True/false.
+- Fill-in-the-gap.
+- Short answer.
+- Theory/essay.
+- Structured questions.
+- Practical questions.
+- Mathematical problems.
+
+Ensure each question type has an appropriate validation and marking model.
+
+5.4 Generation controls
+
+Implement or verify:
+
+- Maximum question count.
+- Token and cost controls.
+- School-specific usage limits.
+- Rate limiting.
+- Retry limits.
+- Generation timeouts.
+- Idempotency.
+- Duplicate detection.
+- Cancellation.
+- Partial failure handling.
+- Job status tracking.
+- Auditable generation records.
+
+An unavailable or unconfigured AI provider must fail safely.
+
+Never fabricate questions to make a generation job appear successful.
+
+6. GENERATION JOB RECOVERY AND IDEMPOTENCY
+
+Investigate the existing "recoverInterruptedJobs()" implementation.
+
+The current architecture appears to mark stale generation jobs as failed with "JOB_INTERRUPTED_ON_RESTART". This must not be mistaken for complete resumable recovery.
+
+Implement a reliable job lifecycle.
+
+Required capabilities:
+
+- Queued.
+- Running.
+- Awaiting review.
+- Completed.
+- Failed.
+- Cancelled.
+- Interrupted.
+- Recoverable.
+
+Implement checkpointed execution where appropriate.
+
+On application restart:
+
+1. Identify interrupted jobs.
+2. Verify their last committed checkpoint.
+3. Determine whether safe continuation is possible.
+4. Resume only when continuation is safe and idempotent.
+5. Otherwise mark the job failed with an actionable reason.
+6. Preserve previously committed questions.
+7. Avoid generating duplicate questions.
+8. Avoid charging the school twice for an already completed operation.
+
+Investigate the unique database constraint on generation idempotency keys.
+
+Explicitly test retries in all relevant states, particularly:
+
+- Running.
+- Failed.
+- Cancelled.
+- Interrupted.
+- Awaiting review.
+- Completed.
+
+Prove that retries cannot create duplicate jobs, duplicate questions, duplicate examinations, or unintended additional AI expenditure.
+
+Use PostgreSQL transactions and locking where necessary.
+
+7. SCHOOL QUESTION BANK INTEGRITY
+
+Ensure each school has a properly isolated question bank.
+
+Verify that:
+
+- Questions belong to the correct school instance.
+- Question versions remain traceable.
+- Approved questions cannot be silently changed.
+- Editing an approved question creates a controlled new version or returns it to the appropriate review state.
+- Imported questions are validated before approval.
+- Duplicate questions are detected.
+- Question provenance is retained.
+- Questions cannot be used in examinations before meeting eligibility requirements.
+- Questions can be withdrawn or archived without corrupting previously published examinations.
+
+Ensure CSV, XLSX, and JSON imports validate file structure, field types, required values, content size, and malicious input.
+
+Do not trust client-supplied school IDs as proof of authorization.
+
+8. EXAMINATION BLUEPRINT AND COMPOSITION
+
+Harden the existing examination blueprint functionality.
+
+A blueprint should be able to define:
+
+- School instance.
+- Academic session.
+- Term.
+- Class.
+- Subject.
+- Examination category.
+- Examination duration.
+- Total marks.
+- Pass mark.
+- Number of questions.
+- Question types.
+- Topic distribution.
+- Learning-objective distribution.
+- Difficulty distribution.
+- Cognitive-level distribution.
+- Theory/objective allocation.
+- Required question-bank eligibility.
+- Approval requirements.
+
+Composition validation
+
+Before an examination can proceed to approval, verify:
+
+1. All selected questions are eligible.
+2. The question count matches the blueprint.
+3. Total marks reconcile exactly.
+4. Duration is valid.
+5. Required topics are represented.
+6. Required learning objectives are represented.
+7. Difficulty distribution is satisfied.
+8. No unintended duplicate questions exist.
+9. No withdrawn or superseded question versions are selected.
+10. All questions belong to the correct school instance.
+11. The examination has all required metadata.
+
+If the blueprint cannot be satisfied, report the specific deficiency.
+
+Do not silently lower the requirements or insert fabricated questions.
+
+9. SCHOOL-SPECIFIC EXAMINATION CONFIGURATION
+
+Verify that examinations are correctly bound to the school's own academic environment.
+
+Support and validate, as applicable:
+
+- School instance.
+- Academic session.
+- Term.
+- Class.
+- Subject.
+- Examination category.
+- Examination title.
+- Examination date.
+- Start and end times.
+- Duration.
+- Total marks.
+- Pass mark.
+- Instructions.
+- Venue or CBT delivery mode.
+- Curriculum version.
+- Approval workflow.
+- Student eligibility criteria.
+
+Prevent examination records from being accidentally associated with another school's academic session, subject, class, or student population.
+
+Ensure configuration changes cannot silently alter already published examinations.
+
+10. APPROVAL AND EXAMINATION GOVERNANCE
+
+Implement a clear and auditable workflow:
+
+"Draft → Validation → Review → Approval → Publication → Delivery → Marking → Results Review → Results Approval → Results Publication"
+
+Use existing platform authorization and permission systems.
+
+Do not invent a separate RBAC framework if an existing one can satisfy these requirements.
+
+Verify permissions for relevant school roles, including:
+
+- Teacher.
+- Subject teacher.
+- Head of Department.
+- Examination officer.
+- Vice Principal (Academic).
+- Principal.
+- Student.
+- School administrator.
+- Authorized platform administrator.
+
+Enforce separation of duties where the school's governance policy requires it.
+
+A user must not gain approval rights simply by supplying a role name or school ID in a request.
+
+Every approval, rejection, modification, publication, withdrawal, and result release must be auditable.
+
+11. IMMUTABLE PUBLICATION AND EXAMINATION CONFIDENTIALITY
+
+This is a critical production requirement.
+
+Once an examination is approved and published:
+
+- The published examination version must be immutable.
+- Later question-bank changes must not alter it.
+- Changes to the blueprint must not alter it.
+- Changes to the marking scheme must not silently alter it.
+- Revisions must produce a new controlled version.
+- Every examination attempt must remain bound to the correct published version.
+
+Ensure printable examination papers and CBT delivery use the same authoritative snapshot.
+
+Student confidentiality
+
+Students must never receive:
+
+- Correct answers before authorized release.
+- Confidential marking schemes.
+- Internal reviewer comments.
+- Draft examination content.
+- Unpublished examination snapshots.
+- Other students' examination attempts.
+- Unauthorized results.
+
+Inspect every API response, serialization path, frontend data model, and database query for accidental disclosure.
+
+Do not rely exclusively on hiding answer keys in the frontend.
+
+Enforce confidentiality at the server and database boundaries.
+
+12. SECURE CBT HARDENING
+
+Inspect and complete the existing CBT implementation.
+
+Preserve useful capabilities such as:
+
+- Dual approval.
+- Single active session.
+- Student identity verification.
+- Examination timing.
+- Reconnection handling.
+- Autosave.
+- Incident tracking.
+- Invigilator controls.
+- Marking and publication.
+
+Verify:
+
+1. Only eligible students can access the correct examination.
+2. Examination access is unavailable before the authorized start.
+3. Examination access expires at the authorized end.
+4. Students cannot alter their examination identity or school association.
+5. Answers are securely persisted.
+6. Network interruption does not destroy saved answers.
+7. Reconnection does not create duplicate attempts.
+8. Concurrent sessions are controlled.
+9. Time calculations are server-authoritative.
+10. Incident records are auditable.
+11. Invigilator actions are permission-checked.
+12. The answer key remains inaccessible during the examination.
+13. Submitted attempts cannot be silently changed.
+14. CBT attempts reference the exact published snapshot.
+
+Test simultaneous student activity and concurrent requests.
+
+13. MARKING, GRADING, AND RESULTS MANAGEMENT
+
+Inspect the existing marking and results capabilities before adding anything.
+
+Complete missing functionality without creating a competing grading architecture.
+
+Support, where required:
+
+- Automatic objective marking.
+- Manual theory marking.
+- Practical assessment marking.
+- Rubric-based scoring.
+- Partial marks.
+- Examiner comments.
+- Marking moderation.
+- Score reconciliation.
+- Total score calculation.
+- Grade calculation.
+- Pass/fail determination.
+- Results review.
+- Results approval.
+- Controlled results publication.
+- Re-marking and appeals.
+- Results history.
+
+Ensure all calculations are deterministic and validated.
+
+Ensure students can only access their own authorized results.
+
+Ensure teachers and examination officers can only access records permitted by their school roles and responsibilities.
+
+Preserve a complete audit trail for score changes.
+
+14. MULTI-TENANT SECURITY AND DATABASE HARDENING
+
+Review migrations 054, 067, and 068 against the actual repositories and runtime query patterns.
+
+Do not assume the existence of a migration means it has been successfully applied in production.
+
+Verify:
+
+- Correct tenant identifiers.
+- PostgreSQL Row-Level Security.
+- Forced RLS where required.
+- Tenant-aware foreign keys.
+- Unique constraints.
+- Referential integrity.
+- Immutable snapshot enforcement.
+- Transactional publication.
+- Audit logging.
+- Safe indexing.
+- Concurrency controls.
+
+Test cross-school access attempts across:
+
+- Questions.
+- Question versions.
+- Generation jobs.
+- Question banks.
+- Imports.
+- Blueprints.
+- Examination drafts.
+- Published examinations.
+- Marking schemes.
+- Student attempts.
+- Marks.
+- Results.
+- Audit records.
+
+Attempt unauthorized read, update, delete, publication, and approval operations.
+
+All must fail safely without leaking information about another tenant.
+
+Do not implement application-level tenant checks as a substitute for database protections where RLS is required.
+
+Use the established database connection architecture.
+
+Do not introduce a new database provider or change the existing database architecture as part of this task.
+
+15. PRODUCTION FRONTEND COMPLETENESS
+
+Inspect the existing school-instance interfaces.
+
+Ensure the frontend provides coherent workflows for:
+
+- Examination configuration.
+- Question generation.
+- Generation progress.
+- Question review.
+- Question-bank management.
+- Bulk import.
+- Blueprint creation.
+- Examination composition.
+- Validation feedback.
+- Approval.
+- Publication.
+- Printable papers.
+- CBT.
+- Marking.
+- Results review.
+- Results publication.
+- Examination history.
+
+Verify that:
+
+- Loading states are clear.
+- Empty states are meaningful.
+- Errors are actionable.
+- Authorization failures are handled.
+- Duplicate submissions are prevented.
+- Forms validate data.
+- Unsaved changes are handled safely.
+- Mobile and tablet layouts are usable.
+- No critical workflow depends on mock data or hardcoded school identities.
+
+Do not introduce mock authentication or production bypasses.
+
+16. TESTING REQUIREMENTS
+
+The repository already contains assessment, question-bank, provisioning, examination-integrity, and CBT tests.
+
+Preserve these tests and extend them.
+
+Do not simply replace existing tests with new superficial tests.
+
+Create a production acceptance test suite covering the complete lifecycle.
+
+A. Generation tests
+
+- Approved textbook grounding.
+- Curriculum alignment.
+- Objective question validation.
+- Theory question validation.
+- Practical question validation.
+- Marks and rubric reconciliation.
+- Invalid source rejection.
+- Gemini unavailable.
+- Gemini timeout.
+- Malformed AI response.
+- Duplicate detection.
+- Cost and usage limits.
+- Cancellation.
+- Restart recovery.
+- Idempotent retry.
+
+B. Question-bank tests
+
+- School isolation.
+- Manual question creation.
+- AI question ingestion.
+- Bulk imports.
+- Invalid import rejection.
+- Review and approval.
+- Versioning.
+- Withdrawal.
+- Eligibility enforcement.
+
+C. Blueprint and composition tests
+
+- Exact question counts.
+- Marks reconciliation.
+- Topic coverage.
+- Difficulty distribution.
+- Cognitive-level distribution.
+- Duplicate prevention.
+- Insufficient question-bank content.
+- Unauthorized composition.
+
+D. Examination governance tests
+
+- Draft creation.
+- Reviewer authorization.
+- Approval authorization.
+- Separation of duties.
+- Rejection and resubmission.
+- Immutable publication.
+- Version creation.
+- Audit trail.
+
+E. CBT tests
+
+- Student eligibility.
+- Examination timing.
+- Snapshot binding.
+- Autosave.
+- Reconnection.
+- Concurrent sessions.
+- Duplicate submission.
+- Answer-key confidentiality.
+- Unauthorized access.
+- Invigilator authorization.
+
+F. Marking and results tests
+
+- Objective marking.
+- Theory marking.
+- Rubric scoring.
+- Partial marks.
+- Score reconciliation.
+- Moderation.
+- Results approval.
+- Results publication.
+- Unauthorized result access.
+
+G. Multi-tenant security tests
+
+Use at least two independent school instances.
+
+Prove that School A cannot access or manipulate School B's data, and vice versa.
+
+Include adversarial tests that deliberately substitute tenant IDs, record IDs, student IDs, and examination IDs.
+
+H. End-to-end acceptance test
+
+Demonstrate this complete workflow:
+
+1. Provision or prepare School A.
+2. Configure its academic session, term, class, and subject.
+3. Associate an approved textbook and curriculum.
+4. Generate AI questions.
+5. Review and approve the generated questions.
+6. Add manual and imported questions.
+7. Create an examination blueprint.
+8. Construct an examination.
+9. Validate marks, duration, and content distribution.
+10. Submit for approval.
+11. Approve and publish.
+12. Generate a printable examination paper.
+13. Deliver the same published version through CBT.
+14. Complete a student attempt.
+15. Mark objective and theory questions.
+16. Review and approve results.
+17. Publish results.
+18. Verify student access.
+19. Verify immutable examination history.
+20. Attempt cross-tenant access from School B and confirm rejection.
+
+Run the equivalent workflow for School B with different questions and records.
+
+Demonstrate complete isolation.
+
+17. OPERATIONAL READINESS
+
+Inspect and improve operational reliability.
+
+Verify:
+
+- Structured logs.
+- Correlation IDs.
+- Generation job monitoring.
+- AI provider error monitoring.
+- Examination publication audit events.
+- CBT session monitoring.
+- Failed job alerts.
+- Database error handling.
+- Rate limits.
+- Retry policies.
+- Backup and restore requirements.
+- Data retention policies.
+- Examination archival.
+- Recovery procedures.
+
+Ensure logs do not expose answer keys, confidential examination content, student credentials, access tokens, or sensitive personal information.
+
+Document how administrators can investigate a failed generation job or examination delivery incident.
+
+18. DATABASE MIGRATION RULES
+
+Review existing migrations before proposing new ones.
+
+Rules:
+
+1. Do not modify already-applied migrations.
+2. Do not rewrite migration history.
+3. Do not delete existing production data.
+4. Do not weaken RLS or authorization.
+5. Do not introduce destructive schema changes.
+6. Do not duplicate existing tables or lifecycle entities.
+7. Use new forward-only migrations for necessary schema changes.
+8. Make migrations safe and idempotent where appropriate.
+9. Include appropriate rollback or recovery documentation.
+10. Test migrations against the repository's supported PostgreSQL environment.
+
+Pay particular attention to migrations 054, 067, and 068.
+
+19. ENGINEERING AND CHANGE CONTROL
+
+Follow these rules throughout implementation:
+
+- Inspect before modifying.
+- Preserve existing working functionality.
+- Make minimal, justified changes.
+- Reuse established utilities and service boundaries.
+- Avoid duplicate implementations.
+- Avoid unnecessary dependencies.
+- Avoid hardcoded credentials or tenant identities.
+- Do not bypass authentication or authorization.
+- Do not introduce mock production behavior.
+- Do not suppress failing tests.
+- Do not weaken existing tests to achieve a passing result.
+- Do not silently alter public API contracts.
+- Document unavoidable breaking changes.
+- Maintain TypeScript and lint standards.
+- Keep changes scoped to examination and test management.
+
+Do not modify unrelated Curriculum Server systems.
+
+In particular, do not undertake unrelated textbook-generator, SCME, cloud infrastructure, billing, provisioning, or deployment changes.
+
+Where an integration dependency is discovered, document it and modify only the minimum necessary interface within the examination scope.
+
+20. VALIDATION AND EXECUTION
+
+After implementing changes:
+
+1. Run relevant unit tests.
+2. Run integration tests.
+3. Run examination production acceptance tests.
+4. Run multi-tenant security tests.
+5. Run CBT tests.
+6. Run marking and results tests.
+7. Run TypeScript checks.
+8. Run lint.
+9. Run relevant migration validation.
+10. Run the full repository test suite where practical.
+
+Do not report a test as passed unless it was actually executed and passed.
+
+Distinguish clearly between:
+
+- Test implemented.
+- Test executed and passed.
+- Test executed and failed.
+- Test blocked by unavailable external infrastructure.
+- Test not executed.
+
+If real Gemini credentials, PostgreSQL access, school-instance infrastructure, or other production dependencies are unavailable, report the limitation. Do not simulate a successful production integration.
+
+21. REQUIRED DELIVERABLES
+
+Produce the following outputs.
+
+A. Production Readiness Assessment
+
+A clear before-and-after report showing:
+
+- Original gap.
+- Root cause.
+- Remediation.
+- Files changed.
+- Tests added or modified.
+- Evidence of successful validation.
+- Remaining limitation.
+
+B. Architecture Documentation
+
+Document the authoritative examination architecture, including:
+
+- Service responsibilities.
+- Data ownership.
+- Integration contracts.
+- Question lifecycle.
+- Examination lifecycle.
+- Publication snapshot model.
+- CBT integration.
+- Marking and results lifecycle.
+- Tenant isolation boundaries.
+
+C. Security Report
+
+Document:
+
+- Authorization model.
+- Tenant isolation.
+- RLS coverage.
+- Student confidentiality.
+- Answer-key protection.
+- Immutable examination controls.
+- Auditability.
+- Remaining risks.
+
+D. Test Evidence
+
+Provide the actual executed test results, including:
+
+- Test names.
+- Number passed.
+- Number failed.
+- Number skipped.
+- Blocked tests.
+- Coverage gaps.
+- Relevant command output summaries.
+
+E. Database Report
+
+Document:
+
+- Existing migrations inspected.
+- New migrations created.
+- Constraints.
+- RLS policies.
+- Forced RLS.
+- Indexes.
+- Referential integrity.
+- Migration test results.
+
+F. Operational Runbook
+
+Provide procedures for:
+
+- AI generation failures.
+- Interrupted generation jobs.
+- Question review.
+- Examination approval.
+- Publication.
+- CBT incidents.
+- Marking corrections.
+- Results publication.
+- Examination archival.
+
+G. Final Production Readiness Verdict
+
+Classify each major capability as:
+
+- PRODUCTION READY.
+- PRODUCTION READY WITH CONDITIONS.
+- NOT PRODUCTION READY.
+- NOT VERIFIED.
+
+Do not declare the system production-ready merely because the code compiles or unit tests pass.
+
+22. PRODUCTION ACCEPTANCE GATES
+
+The examination system must not be declared fully production-ready until all critical gates are satisfied.
+
+Gate| Acceptance requirement
+G1| One coherent assessment and question-bank architecture
+G2| Reliable AI generation and academic validation
+G3| Safe job recovery and idempotency
+G4| School-owned question banks and provenance
+G5| Validated examination blueprints and composition
+G6| School-specific academic configuration
+G7| Correct role authorization and approval workflow
+G8| Immutable published examinations
+G9| Student confidentiality and answer-key protection
+G10| Secure CBT delivery and recovery
+G11| Reliable marking, grading, and results publication
+G12| PostgreSQL integrity and tenant isolation
+G13| Complete frontend lifecycle
+G14| End-to-end multi-school acceptance tests
+G15| Operational monitoring and recovery documentation
+
+A critical gate that has not been tested must remain NOT VERIFIED.
+
+A failed critical gate must remain NOT PRODUCTION READY.
+
+23. EXECUTION STRATEGY
+
+Work in controlled phases.
+
+Phase 1 — Discovery and Gap Confirmation
+
+- Inspect the current repository.
+- Map architecture and lifecycle.
+- Confirm which findings remain valid.
+- Identify missing functionality and architectural risks.
+- Present a prioritized implementation plan.
+
+Phase 2 — Architecture and Security
+
+- Establish authoritative service responsibilities.
+- Complete integration contracts.
+- Harden tenant boundaries.
+- Correct authorization and confidentiality.
+- Protect publication snapshots.
+
+Phase 3 — Generation and Question Bank
+
+- Harden AI generation.
+- Improve academic validation.
+- Implement reliable job recovery.
+- Verify idempotency.
+- Complete question-bank integration.
+
+Phase 4 — Examination Management
+
+- Complete school-specific configuration.
+- Harden blueprints.
+- Complete composition validation.
+- Complete review and approval.
+- Harden immutable publication.
+
+Phase 5 — Delivery and Results
+
+- Complete printable papers.
+- Harden CBT.
+- Complete marking and grading.
+- Complete results approval and publication.
+
+Phase 6 — Verification
+
+- Run all relevant tests.
+- Complete multi-school security testing.
+- Complete end-to-end acceptance.
+- Produce documentation and final readiness verdict.
+
+At the end of each phase, report:
+
+1. What was inspected.
+2. What was changed.
+3. Why it was changed.
+4. Files affected.
+5. Tests executed.
+6. Results.
+7. Remaining risks.
+
+Do not conceal incomplete phases.
+
+24. FINAL INSTRUCTION
+
+The objective is not to produce a superficially complete examination interface.
+
+The objective is to establish a reliable, secure, auditable, academically credible, and operationally maintainable examination management capability for every properly provisioned Curriculum Server school instance.
+
+Preserve the existing architecture wherever it is sound.
+
+Remediate genuine deficiencies.
+
+Do not create unnecessary parallel systems.
+
+Do not claim production readiness without executed evidence.
+
+Begin with repository discovery and a confirmed gap report, then proceed through the phases above.

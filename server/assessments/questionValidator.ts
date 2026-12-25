@@ -10,26 +10,25 @@ import type {
   ValidatedQuestionCandidate
 } from './assessmentTypes';
 import { buildQuestionFingerprint } from './uniquenessEngine';
+import {
+  ALL_CANONICAL_QUESTION_TYPES,
+  normalizeBloomCognitiveLevel
+} from './examinationEcosystemContract';
 
 export interface QuestionValidationOutcome {
   valid: boolean;
   errors: string[];
+  warnings?: string[];
   validated?: ValidatedQuestionCandidate;
 }
 
-const VALID_QUESTION_TYPES = new Set<SchoolAssessmentQuestionType>([
-  'objective',
-  'short_answer',
-  'theory',
-  'essay',
-  'calculation',
-  'practical',
-  'diagram',
-  'application'
-]);
+const VALID_QUESTION_TYPES = new Set<SchoolAssessmentQuestionType>(ALL_CANONICAL_QUESTION_TYPES);
 
 const FORBIDDEN_PAST_QUESTION_CLAIM_REGEX =
   /\b(verified past question|official (?:waec|neco|jamb|bece)\s+\d{4}\s+past question|copied from (?:waec|neco|jamb|bece))\b/i;
+
+const TRIVIAL_DISTRACTOR_REGEX = /^(?:none|n\/a|nil|nothing|idk|not applicable|dummy|placeholder|option\s*[a-e])$/i;
+const PLACEHOLDER_STEM_REGEX = /\b(?:lorem ipsum|tbd|todo|insert question here|\?\?\?)\b/i;
 
 /**
  * Safe recursive-descent arithmetic expression evaluator (NO eval / NO Function).
@@ -141,10 +140,14 @@ export function validateGeneratedQuestionCandidate(
   externalEmbedding?: { vector: number[]; model: string } | null
 ): QuestionValidationOutcome {
   const errors: string[] = [];
+  const warnings: string[] = [];
 
   const stem = String(candidate.stem || '').trim();
   if (stem.length < 12) {
     errors.push('Question stem is too short or empty (minimum 12 characters).');
+  }
+  if (PLACEHOLDER_STEM_REGEX.test(stem)) {
+    errors.push('Question stem contains placeholder or ambiguous draft text.');
   }
   if (FORBIDDEN_PAST_QUESTION_CLAIM_REGEX.test(stem)) {
     errors.push('AI-generated question must never claim to be a verified historical past examination question.');
@@ -162,6 +165,13 @@ export function validateGeneratedQuestionCandidate(
   const difficulty = candidate.difficulty;
   if (difficulty !== 'Easy' && difficulty !== 'Medium' && difficulty !== 'Hard') {
     errors.push(`Invalid difficulty "${String(difficulty)}". Expected Easy, Medium, or Hard.`);
+  }
+
+  const normalizedBloom = normalizeBloomCognitiveLevel(candidate.cognitiveDemand);
+  if (!normalizedBloom) {
+    warnings.push(
+      `Non-standard cognitiveDemand "${String(candidate.cognitiveDemand || '')}"; human reviewer should verify Bloom taxonomy alignment.`
+    );
   }
 
   // 1. Strict textbook chapter, section, topic, and learning objective traceability
@@ -207,9 +217,9 @@ export function validateGeneratedQuestionCandidate(
     errors.push('Question must include a clear textbook-grounded explanation or model answer.');
   }
 
-  if (candidate.questionType === 'objective') {
+  if (candidate.questionType === 'objective' || String(candidate.questionType) === 'mcq') {
     if (!Array.isArray(candidate.options) || candidate.options.length < 4 || candidate.options.length > 5) {
-      errors.push('Objective multiple-choice questions must provide 4 or 5 options.');
+      errors.push('Objective/MCQ multiple-choice questions must provide 4 or 5 options.');
     } else {
       const seenKeys = new Set<string>();
       const seenTexts = new Set<string>();
@@ -222,6 +232,8 @@ export function validateGeneratedQuestionCandidate(
         }
         if (!text) {
           errors.push(`Option ${key || '?'} has empty text.`);
+        } else if (TRIVIAL_DISTRACTOR_REGEX.test(text)) {
+          errors.push(`Option ${key || '?'} contains a trivial or placeholder distractor ("${text}").`);
         }
         if (seenKeys.has(key)) {
           errors.push(`Duplicate option key "${key}".`);
@@ -251,13 +263,60 @@ export function validateGeneratedQuestionCandidate(
           );
         }
       }
+
+      // Check for extreme length imbalance indicating obvious giveaway answer
+      const lengths = normalizedOptions.map(o => o.text.length).filter(l => l > 0);
+      if (lengths.length >= 4) {
+        const minLen = Math.min(...lengths);
+        const maxLen = Math.max(...lengths);
+        if (maxLen >= 120 && maxLen > minLen * 8) {
+          warnings.push('Objective options show extreme length imbalance; review distractors for plausibility.');
+        }
+      }
+    }
+  } else if (candidate.questionType === 'true_false') {
+    const lowerAns = normalizedCorrectAnswer.toLowerCase();
+    if (lowerAns === 'true' || lowerAns === 't' || lowerAns === 'a') {
+      normalizedCorrectAnswer = 'True';
+    } else if (lowerAns === 'false' || lowerAns === 'f' || lowerAns === 'b') {
+      normalizedCorrectAnswer = 'False';
+    } else {
+      errors.push(
+        `True/False question correctAnswer must be "True" or "False" (received "${normalizedCorrectAnswer}").`
+      );
+    }
+    normalizedOptions = [
+      { key: 'A', text: 'True' },
+      { key: 'B', text: 'False' }
+    ];
+  } else if (candidate.questionType === 'fill_in_the_gap') {
+    if (!normalizedCorrectAnswer) {
+      errors.push('Fill-in-the-gap questions must provide a non-empty exact expected answer.');
+    }
+    if (!/_{2,}|\[\s*blank\s*\]|\(\s*\.{2,}\s*\)/i.test(stem)) {
+      warnings.push('Fill-in-the-gap stem does not contain a visible blank marker (e.g., "____"); verify phrasing.');
+    }
+    if (Array.isArray(candidate.markingRubric) && candidate.markingRubric.length > 0) {
+      normalizedRubric = candidate.markingRubric.map(step => ({
+        stepDescription: String(step?.stepDescription || '').trim() || `Exact response: ${normalizedCorrectAnswer}`,
+        marksAwarded: Number(step?.marksAwarded) || marks,
+        ...(Array.isArray(step?.keywords) ? { keywords: step.keywords.map(k => String(k).trim()).filter(Boolean) } : {})
+      }));
+    } else {
+      normalizedRubric = [
+        {
+          stepDescription: `Exact or equivalent textbook term: ${normalizedCorrectAnswer}`,
+          marksAwarded: marks,
+          keywords: [normalizedCorrectAnswer]
+        }
+      ];
     }
   } else {
     if (!normalizedCorrectAnswer) {
       errors.push('Non-objective questions must provide a non-empty correctAnswer / model answer summary.');
     }
 
-    // Require structured marking rubric for theory, essay, calculation, practical, diagram, application, short_answer
+    // Require structured marking rubric for structured, theory, essay, calculation, practical, diagram, application, short_answer
     if (!Array.isArray(candidate.markingRubric) || candidate.markingRubric.length === 0) {
       errors.push(`Question type "${candidate.questionType}" requires a non-empty step-by-step markingRubric.`);
     } else {
@@ -319,7 +378,7 @@ export function validateGeneratedQuestionCandidate(
   }
 
   if (errors.length > 0 || !chapter || !section) {
-    return { valid: false, errors };
+    return { valid: false, errors, warnings };
   }
 
   const groundingRef: TextbookGroundingReference = {
@@ -345,6 +404,7 @@ export function validateGeneratedQuestionCandidate(
   return {
     valid: true,
     errors: [],
+    warnings,
     validated: {
       ...candidate,
       stem,
@@ -353,12 +413,15 @@ export function validateGeneratedQuestionCandidate(
       chapterId: chapter.chapterId,
       sectionId: section.sectionId,
       learningObjectiveIds: validObjectives,
+      cognitiveDemand: normalizedBloom || String(candidate.cognitiveDemand || 'Understanding').trim(),
       explanation,
       groundingRef,
       normalizedOptions,
       normalizedCorrectAnswer,
       normalizedRubric,
-      fingerprint
+      fingerprint,
+      requiresHumanAcademicReview: true,
+      academicValidationWarnings: warnings
     }
   };
 }

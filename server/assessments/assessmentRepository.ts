@@ -9,6 +9,7 @@ import type {
   ConfidentialMarkingSchemeEntryDto,
   GeneratedAssessmentQuestionDto,
   PublishedExamSnapshotDto,
+  SchoolAiQuotaDto,
   SchoolAiUsageSummaryDto,
   SchoolAssessmentCategory,
   SchoolExamConfigurationDto,
@@ -77,6 +78,9 @@ export interface SchoolAssessmentRepositoryContract {
       errorMessage: string | null;
       startedAt: string;
       completedAt: string;
+      lastCheckpointAt: string;
+      preservedQuestionIds: string[];
+      resumedCount: number;
     }>
   ): Promise<AssessmentGenerationJobDto>;
   recordGenerationHistory(
@@ -287,6 +291,32 @@ export interface SchoolAssessmentRepositoryContract {
     applicationInstanceId: string,
     schoolId: string
   ): Promise<SchoolAiUsageSummaryDto>;
+  getSchoolAiQuota?(
+    principal: TenantPrincipal,
+    applicationInstanceId: string
+  ): Promise<SchoolAiQuotaDto | null>;
+  getDailyAndMonthlyUsage?(
+    principal: TenantPrincipal,
+    applicationInstanceId: string
+  ): Promise<{
+    dailyTokens: number;
+    monthlyTokens: number;
+    monthlyCostUsd: number;
+    activeJobs: number;
+  }>;
+  createExamRevision?(
+    principal: TenantPrincipal,
+    input: {
+      schoolId: string;
+      applicationInstanceId: string;
+      parentExamId: string;
+      createdBy: string;
+      title?: string;
+      durationMinutes?: number;
+      instructions?: string[];
+      selectedQuestionIds?: string[];
+    }
+  ): Promise<SchoolExamConfigurationDto>;
 }
 
 function asArray<T>(val: unknown): T[] {
@@ -328,6 +358,13 @@ function mapJobRow(row: Record<string, unknown>): AssessmentGenerationJobDto {
     requestedByRole: String(row.requested_by_role),
     startedAt: row.started_at ? new Date(String(row.started_at)).toISOString() : null,
     completedAt: row.completed_at ? new Date(String(row.completed_at)).toISOString() : null,
+    lastCheckpointAt: row.last_checkpoint_at ? new Date(String(row.last_checkpoint_at)).toISOString() : null,
+    preservedQuestionIds: asArray<string>(row.preserved_question_ids),
+    resumedCount: Number(row.resumed_count || 0),
+    checkpointState:
+      row.checkpoint_state && typeof row.checkpoint_state === 'object'
+        ? (row.checkpoint_state as Record<string, unknown>)
+        : {},
     createdAt: new Date(String(row.created_at)).toISOString(),
     updatedAt: new Date(String(row.updated_at)).toISOString()
   };
@@ -410,6 +447,14 @@ function mapExamRow(row: Record<string, unknown>): SchoolExamConfigurationDto {
     revisionNumber: Number(row.revision_number || 1),
     parentExamId: row.parent_exam_id ? String(row.parent_exam_id) : null,
     textbookReferences: asArray<TextbookGroundingReference>(row.textbook_references),
+    passMark: row.pass_mark !== null && row.pass_mark !== undefined ? Number(row.pass_mark) : null,
+    examDate: row.exam_date ? String(row.exam_date) : null,
+    scheduledStartAt: row.scheduled_start_at ? new Date(String(row.scheduled_start_at)).toISOString() : null,
+    scheduledEndAt: row.scheduled_end_at ? new Date(String(row.scheduled_end_at)).toISOString() : null,
+    deliveryMode: (row.delivery_mode ? String(row.delivery_mode) : 'hybrid') as 'printable' | 'cbt' | 'hybrid',
+    venue: row.venue ? String(row.venue) : null,
+    requiresSeparationOfDuties:
+      row.requires_separation_of_duties !== undefined ? Boolean(row.requires_separation_of_duties) : true,
     createdBy: String(row.created_by),
     createdAt: new Date(String(row.created_at)).toISOString(),
     updatedAt: new Date(String(row.updated_at)).toISOString()
@@ -601,6 +646,9 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
       errorMessage: string | null;
       startedAt: string;
       completedAt: string;
+      lastCheckpointAt: string;
+      preservedQuestionIds: string[];
+      resumedCount: number;
     }>
   ): Promise<AssessmentGenerationJobDto> {
     const pool = this.requirePool();
@@ -631,6 +679,9 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
       if (patch.errorMessage !== undefined) push('error_message', patch.errorMessage);
       if (patch.startedAt !== undefined) push('started_at', patch.startedAt);
       if (patch.completedAt !== undefined) push('completed_at', patch.completedAt);
+      if (patch.lastCheckpointAt !== undefined) push('last_checkpoint_at', patch.lastCheckpointAt);
+      if (patch.preservedQuestionIds !== undefined) push('preserved_question_ids', JSON.stringify(patch.preservedQuestionIds), '::jsonb');
+      if (patch.resumedCount !== undefined) push('resumed_count', patch.resumedCount);
 
       const res = await client.query<Record<string, unknown>>(
         `UPDATE production.instance_assessment_generation_jobs
@@ -785,16 +836,31 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
   ): Promise<AssessmentGenerationJobDto[]> {
     const pool = this.requirePool();
     return withTenantTransaction(pool, principal, async client => {
+      // Jobs with persisted checkpointed progress become 'recoverable' so committed questions
+      // are preserved and resumed without duplicate generation or double billing.
+      // Jobs with zero persisted progress transition to 'failed' with JOB_INTERRUPTED_ON_RESTART.
       const res = await client.query<Record<string, unknown>>(
         `UPDATE production.instance_assessment_generation_jobs
-         SET status = 'failed',
+         SET status = CASE
+               WHEN jsonb_array_length(COALESCE(preserved_question_ids, '[]'::jsonb)) > 0
+                 THEN 'recoverable'
+               ELSE 'failed'
+             END,
              error_code = 'JOB_INTERRUPTED_ON_RESTART',
-             error_message = 'Generation job was interrupted during a server restart and safely marked for retry.',
-             completed_at = now(),
+             error_message = CASE
+               WHEN jsonb_array_length(COALESCE(preserved_question_ids, '[]'::jsonb)) > 0
+                 THEN 'Generation job was interrupted after checkpointing partial progress and is ready for safe resume.'
+               ELSE 'Generation job was interrupted during a server restart and safely marked for retry.'
+             END,
+             completed_at = CASE
+               WHEN jsonb_array_length(COALESCE(preserved_question_ids, '[]'::jsonb)) > 0
+                 THEN NULL
+               ELSE now()
+             END,
              updated_at = now()
          WHERE tenant_id = $1
            AND application_instance_id = $2
-           AND status IN ('queued', 'running', 'validating', 'deduplicating')
+           AND status IN ('queued', 'running', 'validating', 'deduplicating', 'interrupted')
            AND COALESCE(heartbeat_at, updated_at) < $3::timestamptz
          RETURNING *`,
         [principal.tenantId, applicationInstanceId, staleBeforeIso]
@@ -1801,16 +1867,16 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
   ): Promise<{ id: string; printedAt: string }> {
     const pool = this.requirePool();
     return withTenantTransaction(pool, principal, async client => {
+      // Exact Migration 067 column names on production.instance_exam_print_audits
       const res = await client.query<{ id: string; printed_at: string }>(
         `INSERT INTO production.instance_exam_print_audits (
-           tenant_id, school_id, application_instance_id, exam_configuration_id,
-           snapshot_id, snapshot_version, snapshot_sha256, paper_variant,
-           include_omr_sheet, printed_by, printed_by_role, metadata
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+           tenant_id, application_instance_id, exam_configuration_id,
+           exam_snapshot_id, snapshot_version, snapshot_sha256, paper_variant,
+           include_omr, branding_json, actor_user_id, actor_role
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
          RETURNING id, printed_at`,
         [
           principal.tenantId,
-          input.schoolId,
           input.applicationInstanceId,
           input.examConfigurationId,
           input.snapshotId,
@@ -1818,9 +1884,9 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
           input.snapshotSha256,
           input.paperVariant,
           input.includeOmrSheet,
+          JSON.stringify({ ...(input.metadata || {}), schoolId: input.schoolId }),
           input.printedBy,
-          input.printedByRole,
-          JSON.stringify(input.metadata || {})
+          input.printedByRole
         ]
       );
       return {
@@ -1843,16 +1909,19 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
   ): Promise<void> {
     const pool = this.requirePool();
     await withTenantTransaction(pool, principal, async client => {
+      // Exact Migration 005 column names on production.audit_events
       await client.query(
         `INSERT INTO production.audit_events (
-           tenant_id, actor_user_id, actor_role, action, resource_type, resource_id, status, payload
-         ) VALUES ($1, $2, $3, 'assessment.marking_scheme.accessed', 'exam_snapshot', $4, 'success', $5::jsonb)`,
+           tenant_id, actor_subject, action, details
+         ) VALUES ($1, $2, 'assessment.marking_scheme.accessed', $3::jsonb)`,
         [
           principal.tenantId,
-          input.actorUserId,
-          input.actorRole,
-          input.snapshotId,
+          `${input.actorRole}:${input.actorUserId}`,
           JSON.stringify({
+            actorUserId: input.actorUserId,
+            actorRole: input.actorRole,
+            resourceType: 'exam_snapshot',
+            resourceId: input.snapshotId,
             schoolId: input.schoolId,
             applicationInstanceId: input.applicationInstanceId,
             examConfigurationId: input.examConfigurationId,
@@ -1982,6 +2051,164 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
         totalDuplicateRejections: Number(jRow?.total_dup_rejections || 0),
         byModel
       };
+    });
+  }
+
+  async getSchoolAiQuota(
+    principal: TenantPrincipal,
+    applicationInstanceId: string
+  ): Promise<SchoolAiQuotaDto | null> {
+    const pool = this.requirePool();
+    return withTenantTransaction(pool, principal, async client => {
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.instance_assessment_ai_quotas
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         LIMIT 1`,
+        [principal.tenantId, applicationInstanceId]
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        tenantId: String(row.tenant_id),
+        schoolId: String(row.school_id),
+        applicationInstanceId: String(row.application_instance_id),
+        dailyTokenLimit: Number(row.daily_token_limit || 500000),
+        monthlyTokenLimit: Number(row.monthly_token_limit || 5000000),
+        monthlyCostCapUsd: Number(row.monthly_cost_cap_usd || 25),
+        maxConcurrentJobs: Number(row.max_concurrent_jobs || 3),
+        isSuspended: Boolean(row.is_suspended),
+        suspensionReason: row.suspension_reason ? String(row.suspension_reason) : null
+      };
+    });
+  }
+
+  async getDailyAndMonthlyUsage(
+    principal: TenantPrincipal,
+    applicationInstanceId: string
+  ): Promise<{
+    dailyTokens: number;
+    monthlyTokens: number;
+    monthlyCostUsd: number;
+    activeJobs: number;
+  }> {
+    const pool = this.requirePool();
+    return withTenantTransaction(pool, principal, async client => {
+      const usageRes = await client.query<{
+        daily_tokens: string;
+        monthly_tokens: string;
+        monthly_cost_usd: string;
+      }>(
+        `SELECT
+           COALESCE(SUM(total_tokens) FILTER (WHERE created_at >= date_trunc('day', now())), 0)::text AS daily_tokens,
+           COALESCE(SUM(total_tokens) FILTER (WHERE created_at >= date_trunc('month', now())), 0)::text AS monthly_tokens,
+           COALESCE(SUM(COALESCE(estimated_cost_usd, 0)) FILTER (WHERE created_at >= date_trunc('month', now())), 0)::text AS monthly_cost_usd
+         FROM production.instance_ai_usage_ledger
+         WHERE tenant_id = $1 AND application_instance_id = $2`,
+        [principal.tenantId, applicationInstanceId]
+      );
+      const activeRes = await client.query<{ active_jobs: string }>(
+        `SELECT COUNT(*)::text AS active_jobs
+         FROM production.instance_assessment_generation_jobs
+         WHERE tenant_id = $1
+           AND application_instance_id = $2
+           AND status IN ('queued', 'running', 'validating', 'deduplicating')`,
+        [principal.tenantId, applicationInstanceId]
+      );
+      const u = usageRes.rows[0];
+      return {
+        dailyTokens: Number(u?.daily_tokens || 0),
+        monthlyTokens: Number(u?.monthly_tokens || 0),
+        monthlyCostUsd: Number(u?.monthly_cost_usd || 0),
+        activeJobs: Number(activeRes.rows[0]?.active_jobs || 0)
+      };
+    });
+  }
+
+  async createExamRevision(
+    principal: TenantPrincipal,
+    input: {
+      schoolId: string;
+      applicationInstanceId: string;
+      parentExamId: string;
+      createdBy: string;
+      title?: string;
+      durationMinutes?: number;
+      instructions?: string[];
+      selectedQuestionIds?: string[];
+    }
+  ): Promise<SchoolExamConfigurationDto> {
+    const pool = this.requirePool();
+    return withTenantTransaction(pool, principal, async client => {
+      const parentRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.instance_exam_configurations
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+         LIMIT 1`,
+        [principal.tenantId, input.applicationInstanceId, input.parentExamId]
+      );
+      if (!parentRes.rows[0]) {
+        throw new SchoolAssessmentError('NOT_FOUND', 'Parent examination configuration not found.', 404);
+      }
+      const parent = mapExamRow(parentRes.rows[0]);
+      const nextRev = parent.revisionNumber + 1;
+      const newExamCode = `${parent.examCode}-R${nextRev}`;
+      const questionIds = input.selectedQuestionIds?.length
+        ? input.selectedQuestionIds
+        : parent.selectedQuestionIds;
+
+      const qRes = await client.query<{ marks: number }>(
+        `SELECT marks FROM production.instance_question_bank_items
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = ANY($3::uuid[])`,
+        [principal.tenantId, input.applicationInstanceId, questionIds]
+      );
+      const totalMarks = qRes.rows.reduce((sum, r) => sum + Number(r.marks || 0), 0) || parent.totalMarks;
+      const genHash = sha256Hex(`${parent.id}:rev:${nextRev}:${questionIds.join(',')}`);
+
+      const insRes = await client.query<Record<string, unknown>>(
+        `INSERT INTO production.instance_exam_configurations (
+           tenant_id, school_id, application_instance_id, blueprint_id,
+           exam_code, title, assessment_category, exam_body_standard,
+           subject_reference_id, class_grade_name, term, academic_session,
+           curriculum_version_id, duration_minutes, total_marks, instructions,
+           selected_question_ids, generation_hash, is_locked, authorized_by_principal,
+           marking_scheme_unlocked, publication_status, revision_number, parent_exam_id,
+           textbook_references, created_by
+         ) VALUES (
+           $1, $2, $3, $4,
+           $5, $6, $7, $8,
+           $9, $10, $11, $12,
+           $13, $14, $15, $16::jsonb,
+           $17::jsonb, $18, false, false,
+           false, 'draft', $19, $20,
+           $21::jsonb, $22
+         )
+         RETURNING *`,
+        [
+          principal.tenantId,
+          input.schoolId,
+          input.applicationInstanceId,
+          parent.blueprintId,
+          newExamCode,
+          input.title?.trim() || `${parent.title} (Revision ${nextRev})`,
+          parent.assessmentCategory,
+          parent.examBodyStandard,
+          parent.subjectReferenceId,
+          parent.classGradeName,
+          parent.term,
+          parent.academicSession,
+          parent.curriculumVersionId,
+          input.durationMinutes ?? parent.durationMinutes,
+          totalMarks,
+          JSON.stringify(input.instructions ?? parent.instructions),
+          JSON.stringify(questionIds),
+          genHash,
+          nextRev,
+          parent.id,
+          JSON.stringify(parent.textbookReferences),
+          input.createdBy
+        ]
+      );
+
+      return mapExamRow(insRes.rows[0]);
     });
   }
 }

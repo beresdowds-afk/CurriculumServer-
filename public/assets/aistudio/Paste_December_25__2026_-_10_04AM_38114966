@@ -1,0 +1,1426 @@
+GOOGLE AI STUDIO — MASTER IMPLEMENTATION PROMPT
+
+CURRICULUM SERVER: DEDICATED SCME CLOUD SQL INFRASTRUCTURE, DATABASE MIGRATION AND CLOUD RUN INTEGRATION
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Authoritative source repository: GitHub
+
+Authoritative build, provisioning and deployment execution plane: Google Cloud Build
+
+GCP project: "curious-subject-477114-e4"
+
+GCP project number: "797788066041"
+
+Region: "europe-west1"
+
+SCME Cloud Run service: "curriculum-scme"
+
+SCME runtime service account: "scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Backend caller service account: "backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Production database engine: PostgreSQL 17
+
+Mission: Establish a completely dedicated Google Cloud SQL PostgreSQL 17 database infrastructure for the SCME Cloud Run service, migrate SCME's existing database requirements and SCME-owned data from the central Supabase PostgreSQL database, and securely connect the new database to the SCME Cloud Run service.
+
+This is an end-to-end implementation assignment.
+
+Do not stop after producing architecture recommendations. Inspect the actual repository, trace the SCME implementation, implement the required application and infrastructure changes, prepare and validate the migration, establish Cloud Build provisioning and deployment configurations, and produce an evidence-backed implementation and production-readiness report.
+
+All implementation must preserve the existing security architecture and production governance requirements.
+
+---
+
+1. FUNDAMENTAL ARCHITECTURAL DECISION
+
+SCME requires its own dedicated Cloud SQL PostgreSQL instance because of its responsibility for central secrets management and cryptographic key-access operations.
+
+The new database instance must be exclusively dedicated to secret management related purposes, starting with SCME .
+
+It must not be shared with:
+
+- Curriculum Flow standalone school databases.
+- The central Curriculum Server database.
+- Any non secret management related application purposes.
+
+SCME must have an independently governed database infrastructure boundary.
+
+1.1 Target database architecture
+
+The intended architecture is:
+
+A. Central Curriculum Server
+
+- Retains its existing Supabase PostgreSQL database.
+- Retains its existing database allocation.
+- Continues to serve the central Curriculum Server application.
+- Must not be migrated to the new SCME Cloud SQL instance.
+
+B. Curriculum Flow standalone school databases
+
+- Remain on their separately dedicated Cloud SQL infrastructure.
+- Must not share the SCME Cloud SQL instance.
+
+C. SCME
+
+- Runs as the dedicated internal Cloud Run service "curriculum-scme".
+- Uses its own dedicated Cloud SQL PostgreSQL 17 instance.
+- Uses its own SCME database.
+- Has dedicated runtime and migration identities.
+- Uses private, authenticated database connectivity.
+- Remains the central secrets-management and cryptographic key-access authority.
+
+The SCME Cloud SQL instance is a separate security boundary, not another tenant database on the Curriculum Flow Cloud SQL instance.
+
+1.2 Database migration scope
+
+Migrate only the database requirements, schemas, tables, functions, indexes, constraints, policies, metadata and data that are demonstrably owned by SCME.
+
+Do not copy the entire central Supabase database.
+
+Do not move unrelated Curriculum Server tables or application data.
+
+Do not move the central platform's users, school records, curriculum data, payment records or unrelated application records merely because they reside in the same Supabase database.
+
+The migration must be based on a verified SCME ownership inventory derived from the actual repository and database implementation.
+
+If ownership cannot be established for a database object, do not migrate it automatically. Record it as requiring investigation.
+
+---
+
+2. CURRENT SCME CONFIGURATION — DISCOVER AND PRESERVE
+
+The following configuration has previously been established. Reinspect the repository and current GCP configuration before implementation.
+
+Do not assume that every previously recorded configuration remains operational.
+
+2.1 Cloud Run service
+
+Expected service:
+
+"curriculum-scme"
+
+Project:
+
+"curious-subject-477114-e4"
+
+Region:
+
+"europe-west1"
+
+Runtime identity:
+
+"scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Expected ingress:
+
+Internal.
+
+Expected port:
+
+"8080"
+
+Previously established runtime configuration:
+
+- Minimum instances: 1.
+- Maximum instances: 6.
+- CPU: 1.
+- Memory: 1024 MiB.
+- Concurrency: 40.
+- Request timeout: 120 seconds.
+
+Preserve these settings unless actual application or infrastructure evidence establishes that a narrowly scoped adjustment is necessary.
+
+Do not alter unrelated Cloud Run services.
+
+2.2 Backend-to-SCME OIDC
+
+Preserve the existing service-to-service authentication architecture.
+
+Caller:
+
+"backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Target service:
+
+"curriculum-scme"
+
+Expected audience:
+
+"https://curriculum-scme-797788066041.europe-west1.run.app"
+
+The unified backend must continue to authenticate to SCME using Google-issued OIDC identity tokens.
+
+Do not replace OIDC with shared application passwords, static bearer tokens or publicly accessible SCME endpoints.
+
+Do not weaken the existing internal ingress restriction.
+
+2.3 Current database configuration
+
+The previous SCME configuration used:
+
+"DATABASE_PROVIDER=supabase_postgres"
+
+"DATABASE_POOL_MODE=supavisor_transaction"
+
+"PGSSLMODE=verify-full"
+
+"PG_POOL_MAX=3"
+
+Existing runtime database secret:
+
+"curriculum-postgres-runtime-url"
+
+This secret currently provides the SCME database connection through the central Supabase infrastructure.
+
+The SCME Cloud Run configuration previously had no Cloud SQL attachment.
+
+The new implementation must replace this database dependency with the dedicated SCME Cloud SQL database.
+
+2.4 Existing SCME security resources
+
+Previously identified resources include:
+
+KMS key:
+
+"projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key"
+
+SCME secrets:
+
+- "curriculum-scme-storage-vault-keys"
+- "curriculum-scme-storage-vault-active-key-id"
+- "curriculum-control-plane-secret"
+
+Inspect their actual use and existence.
+
+Do not assume that these resources are operational merely because their names appear in repository configuration.
+
+Do not replace SCME's cryptographic key architecture with database encryption.
+
+Do not place plaintext secret values or exportable root cryptographic keys in PostgreSQL.
+
+---
+
+3. PHASE ONE — COMPLETE SCME DATABASE DEPENDENCY INVESTIGATION
+
+Before implementing changes, conduct a comprehensive repository investigation.
+
+Inspect at least:
+
+1. "apps/scme/"
+2. "apps/scme/Dockerfile"
+3. SCME application entry points.
+4. SCME database modules.
+5. SCME repositories.
+6. SCME services.
+7. SCME migrations.
+8. SCME schemas and database models.
+9. SCME database tests.
+10. SCME secret-management implementation.
+11. SCME cryptographic key-management implementation.
+12. SCME storage vault implementation.
+13. SCME audit and event persistence.
+14. SCME database connection configuration.
+15. "server/db/"
+16. "server/db/adapters/"
+17. Central Supabase database migration inventory.
+18. Existing PostgreSQL connection and pool configuration.
+19. Cloud Run deployment manifests.
+20. Cloud Build configurations.
+21. Privileged execution helpers.
+22. Secret Manager configuration.
+23. KMS configuration.
+24. Service account and IAM configuration.
+25. Database backup and recovery documentation.
+
+Search for:
+
+- "curriculum-scme"
+- "DATABASE_PROVIDER"
+- "DATABASE_URL"
+- "MIGRATION_DATABASE_URL"
+- "curriculum-postgres-runtime-url"
+- "supabase_postgres"
+- "supavisor_transaction"
+- "PG_POOL_MAX"
+- "curriculum-scme-master-key"
+- "curriculum-scme-storage-vault-keys"
+- "curriculum-scme-storage-vault-active-key-id"
+- "curriculum-control-plane-secret"
+- "SCME"
+- "vault"
+- "secret"
+- "cryptographic"
+- "key_version"
+- "audit"
+- "migration"
+- "database"
+
+Trace every SCME database operation from application entry point to its underlying database table or function.
+
+Required discovery deliverable
+
+Produce a complete SCME database dependency inventory.
+
+For each database object, identify:
+
+- Schema.
+- Table or object name.
+- Owning application.
+- SCME service or module using it.
+- Whether it contains SCME security metadata.
+- Whether it contains sensitive material.
+- Whether it is referenced by another application.
+- Whether it can be independently migrated.
+- Whether it requires transformation.
+- Whether it requires preservation of existing identifiers.
+- Whether it requires special migration or verification.
+
+Classify every object:
+
+- "SCME_OWNED"
+- "SHARED_PLATFORM_DEPENDENCY"
+- "CENTRAL_CURRICULUM_SERVER_OWNED"
+- "OTHER_APPLICATION_OWNED"
+- "OWNERSHIP_UNVERIFIED"
+
+Only "SCME_OWNED" objects are automatically eligible for migration.
+
+For shared dependencies, design explicit service contracts or controlled integration mechanisms rather than moving ownership silently.
+
+---
+
+4. PHASE TWO — DESIGN THE DEDICATED SCME CLOUD SQL INSTANCE
+
+Priority: CRITICAL
+
+Create an independently governed Cloud SQL PostgreSQL 17 instance exclusively for SCME.
+
+Do not reuse the Curriculum Flow standalone Cloud SQL instance.
+
+Do not attach SCME to the existing central Supabase database after the migration is complete.
+
+4.1 Instance configuration
+
+Inspect the existing GCP infrastructure and determine:
+
+- Approved GCP project.
+- Approved region.
+- PostgreSQL 17 availability.
+- Cloud SQL instance naming conventions.
+- Existing VPC and private service connectivity.
+- Existing network architecture.
+- Existing KMS configuration.
+- Existing Cloud SQL infrastructure.
+- Existing monitoring and backup standards.
+
+Use the project and region established above unless repository or authoritative infrastructure evidence requires an explicitly approved correction.
+
+Choose a clear, dedicated instance name following existing naming conventions, such as:
+
+"curriculum-scme-postgres"
+
+This is a proposed name, not evidence that the instance already exists.
+
+Do not create duplicate resources if an approved SCME instance already exists.
+
+4.2 Instance security requirements
+
+The dedicated instance must support:
+
+- PostgreSQL 17.
+- Private IP connectivity.
+- No unrestricted public IP exposure.
+- Encrypted storage.
+- Secure database connections.
+- Strong authentication.
+- Dedicated SCME database.
+- Dedicated runtime role.
+- Dedicated migration role.
+- Least-privilege access.
+- Backup and point-in-time recovery.
+- Deletion protection.
+- Security monitoring.
+- Auditability.
+- Capacity and connection-pool controls.
+
+Prefer private connectivity between Cloud Run and Cloud SQL.
+
+Use the supported Cloud Run Cloud SQL integration and private networking configuration appropriate to the approved GCP architecture.
+
+Do not expose PostgreSQL publicly simply to simplify connectivity.
+
+If private service connectivity, VPC routing, Direct VPC egress or another required network component is absent, document the exact infrastructure prerequisite and obtain the required approval before creating it.
+
+4.3 Capacity and machine sizing
+
+Do not invent a machine tier.
+
+Inspect:
+
+- SCME workload.
+- Expected request volume.
+- Cryptographic metadata operations.
+- Secret metadata access patterns.
+- Connection concurrency.
+- Storage requirements.
+- Backup retention.
+- Cloud SQL PostgreSQL 17 supported machine configurations.
+
+Propose a conservative initial configuration based on evidence.
+
+Make storage and machine sizing configurable through the approved infrastructure configuration.
+
+Do not use unbounded autoscaling or connection pools.
+
+Any production cost commitment or machine-size selection must be explicitly presented for human approval.
+
+4.4 CMEK and encryption
+
+Inspect the existing KMS architecture.
+
+The previously identified key:
+
+"curriculum-scme-master-key"
+
+is part of SCME's application cryptographic architecture.
+
+Do not automatically reuse this application master key as the Cloud SQL storage encryption key.
+
+If Cloud SQL CMEK is required, establish a separate Cloud SQL-compatible KMS key and appropriate key IAM configuration.
+
+Verify:
+
+- Key location compatibility.
+- Cloud SQL service-agent permissions.
+- Key rotation requirements.
+- Key availability and recovery.
+- Protection against accidental key destruction.
+- Separation between database storage encryption and SCME application-level cryptographic operations.
+
+Never make database availability dependent on an unverified KMS configuration.
+
+---
+
+5. PHASE THREE — CREATE THE SCME DATABASE AND SECURITY IDENTITIES
+
+Priority: CRITICAL
+
+Create a dedicated database within the SCME Cloud SQL instance.
+
+Use a clear name such as:
+
+"curriculum_scme"
+
+The final name must be configurable and consistent across the infrastructure and application.
+
+Do not use "curriculum_platform" or a school-instance database name.
+
+5.1 Database identities
+
+Create distinct identities for:
+
+A. SCME runtime
+
+Used by the SCME Cloud Run service.
+
+Runtime permissions must be restricted to the operations required by SCME.
+
+B. SCME migration
+
+Used only by authorized migration execution.
+
+Must not be available to the normal Cloud Run runtime.
+
+C. SCME backup and recovery
+
+Use the managed Cloud SQL backup and recovery facilities with the minimum required administrative permissions.
+
+Do not give the application runtime identity database-owner or superuser permissions.
+
+Do not grant "BYPASSRLS" to the runtime role.
+
+Do not allow runtime access to migration credentials.
+
+5.2 Database role acceptance
+
+Verify:
+
+- Runtime identity authentication.
+- Role ownership.
+- Schema privileges.
+- Table privileges.
+- Function execution privileges.
+- Sequence privileges.
+- Row-level security where applicable.
+- No unauthorized schema modification.
+- No privilege escalation.
+- No access to unrelated databases.
+- No access to Curriculum Flow school databases.
+
+Use Cloud SQL-supported authentication and IAM database authentication where appropriate.
+
+If a dedicated database credential is required, manage it through the established secret-management integration.
+
+Never embed credentials in source code, Dockerfiles, Cloud Build substitutions or deployment manifests.
+
+---
+
+6. PHASE FOUR — SCME DATABASE SCHEMA MIGRATION
+
+Priority: CRITICAL
+
+Migrate SCME's existing database requirements from central Supabase PostgreSQL to the new dedicated Cloud SQL database.
+
+This is a controlled application-data migration, not a full central database migration.
+
+6.1 Migration inventory
+
+Derive the migration inventory from the actual SCME application.
+
+Identify:
+
+- SCME tables.
+- SCME schemas.
+- SCME indexes.
+- SCME constraints.
+- SCME functions.
+- SCME triggers.
+- SCME sequences.
+- SCME policies.
+- SCME database metadata.
+- SCME audit records.
+- SCME vault metadata.
+- SCME key-version metadata.
+- SCME lifecycle state.
+- SCME configuration records.
+
+Inspect the existing migration system and determine how SCME-specific migrations are separated from the central Curriculum Server migration sequence.
+
+Preserve historical migrations.
+
+Do not edit existing production migration files to force the new architecture.
+
+Use new forward-only migrations for any necessary schema changes.
+
+6.2 Schema portability
+
+Review all SCME database objects for Supabase-specific dependencies.
+
+Identify:
+
+- Supabase-specific functions.
+- Supabase authentication dependencies.
+- Supabase extensions.
+- Supabase roles.
+- Supabase storage dependencies.
+- Supabase-specific policies.
+- Supabase-specific database APIs.
+- Supabase connection assumptions.
+- Supabase-managed triggers.
+
+Replace only dependencies that SCME genuinely requires and that are not appropriate for the new Cloud SQL architecture.
+
+Do not remove unrelated central platform functionality.
+
+If SCME depends on a central platform capability, retain it through an explicit authenticated service contract rather than silently transferring ownership of the underlying platform tables.
+
+6.3 PostgreSQL 17 compatibility
+
+Ensure all SCME schema migrations work on PostgreSQL 17.
+
+Verify:
+
+- Data types.
+- Extensions.
+- Functions.
+- Triggers.
+- Indexes.
+- Constraints.
+- Transactions.
+- Locking behaviour.
+- Role permissions.
+- RLS.
+- Migration ordering.
+
+Use a disposable PostgreSQL 17 test database.
+
+Do not treat a PostgreSQL 16 validation environment as sufficient proof of PostgreSQL 17 production compatibility.
+
+6.4 Migration ledger
+
+Establish a dedicated SCME migration ledger.
+
+It must record:
+
+- Migration version.
+- Migration filename.
+- Checksum.
+- Execution status.
+- Execution timestamp.
+- Duration.
+- Failure details.
+- Database identity.
+- Application release or commit reference.
+
+Migration execution must be idempotent and auditable.
+
+The system must reject incomplete, duplicated or checksum-mismatched migrations.
+
+---
+
+7. PHASE FIVE — MIGRATE EXISTING SCME DATA SAFELY
+
+Priority: CRITICAL
+
+The existing central Supabase database currently provides SCME's database connection through:
+
+"curriculum-postgres-runtime-url"
+
+The new dedicated Cloud SQL database must receive the SCME-owned data currently required by the application.
+
+7.1 Strict migration boundary
+
+Do not dump and restore the entire central Supabase database.
+
+Do not migrate unrelated central Curriculum Server records.
+
+Do not migrate unrelated tenant or school data.
+
+Do not migrate other applications' database objects.
+
+Create an explicit allowlist of SCME-owned objects derived from the dependency inventory.
+
+The migration process must reject objects outside the approved allowlist.
+
+7.2 Data migration process
+
+Implement a controlled migration mechanism with these stages:
+
+1. Discover SCME-owned objects.
+2. Validate object ownership.
+3. Record source schema and migration baseline.
+4. Create the target SCME schema.
+5. Apply SCME migrations.
+6. Export approved SCME data.
+7. Transform only where required.
+8. Import data into the dedicated SCME database.
+9. Preserve primary keys and relationships.
+10. Preserve required timestamps and version metadata.
+11. Preserve audit records and integrity relationships.
+12. Verify record counts.
+13. Verify checksums or equivalent content integrity.
+14. Verify foreign-key relationships.
+15. Verify indexes and constraints.
+16. Verify application-level read and write behaviour.
+17. Produce a migration reconciliation report.
+
+Do not place plaintext secrets, private keys or exportable root cryptographic keys in the target database.
+
+If encrypted key material or encrypted vault payloads are legitimately persisted in the current database, preserve their approved encryption and access model. Do not decrypt them merely to perform the migration.
+
+7.3 Migration consistency and cutover
+
+Design the migration to prevent lost writes.
+
+Inspect whether SCME can support a maintenance window or controlled write freeze.
+
+Use a suitable strategy:
+
+- Initial consistent export and import.
+- Controlled write freeze or supported change capture.
+- Final synchronization.
+- Data reconciliation.
+- Application connection cutover.
+- Post-cutover verification.
+
+Do not invent a zero-downtime guarantee.
+
+If reliable change capture is not available, define a controlled maintenance window and explicit write freeze.
+
+7.4 Rollback
+
+Maintain the original Supabase-backed SCME configuration until the new database has passed acceptance.
+
+Prepare a rollback mechanism that can restore the previous SCME connection configuration if cutover fails.
+
+The rollback plan must address:
+
+- Application version.
+- Database connection secret.
+- Cloud Run revision.
+- Data consistency.
+- Writes made after cutover.
+- Migration state.
+
+Do not automatically delete the old SCME tables or source data after cutover.
+
+Retain the source data until a separately approved decommissioning decision.
+
+---
+
+8. PHASE SIX — CLOUD RUN DATABASE INTEGRATION
+
+Priority: CRITICAL
+
+Wire the dedicated SCME Cloud SQL database to the existing SCME Cloud Run service.
+
+Target:
+
+"curriculum-scme"
+
+Project:
+
+"curious-subject-477114-e4"
+
+Region:
+
+"europe-west1"
+
+Runtime service account:
+
+"scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+8.1 Cloud SQL connectivity
+
+Configure the appropriate Cloud Run Cloud SQL integration.
+
+Prefer private connectivity.
+
+Use the Cloud SQL instance connection name generated from the verified GCP instance.
+
+Do not invent the connection name.
+
+Verify that the Cloud Run service has the required connectivity and permissions.
+
+Ensure that only the SCME runtime identity receives the database connectivity permissions necessary for its function.
+
+Do not grant broad project-wide Cloud SQL administration permissions to the runtime identity.
+
+8.2 Runtime configuration
+
+Replace the current Supabase-specific database configuration with the approved Cloud SQL configuration.
+
+Review:
+
+- "DATABASE_PROVIDER"
+- "DATABASE_URL"
+- "DATABASE_POOL_MODE"
+- "PGSSLMODE"
+- "PG_POOL_MAX"
+- Cloud SQL connection configuration.
+- Runtime database identity.
+- Connection timeout.
+- Pool lifecycle.
+- Idle connection handling.
+- Transaction management.
+
+Remove the Supavisor transaction-pooling dependency from SCME after the Cloud SQL cutover.
+
+Do not leave two active database providers that can be selected unpredictably at runtime.
+
+The production application must use the dedicated SCME Cloud SQL database.
+
+The test environment may retain separate provider-specific test configurations.
+
+8.3 Connection pooling
+
+The previously established SCME pool maximum was 3.
+
+Use this as the initial reference, not an unquestionable permanent setting.
+
+Recalculate the correct connection budget using:
+
+- Cloud Run maximum instances.
+- Per-instance concurrency.
+- Application pool size.
+- Cloud SQL connection limits.
+- Migration connections.
+- Administrative connections.
+- Monitoring connections.
+
+Ensure aggregate demand remains within the approved Cloud SQL connection budget.
+
+Prevent connection storms during Cloud Run scaling.
+
+8.4 Health checks
+
+Add or strengthen SCME health verification.
+
+Distinguish:
+
+- Application liveness.
+- Database connectivity.
+- Database schema readiness.
+- Migration completeness.
+- SCME cryptographic service readiness.
+- Secret-management readiness.
+
+A healthy HTTP response must not be treated as proof that SCME database operations are ready.
+
+Do not expose sensitive database or cryptographic details through public health endpoints.
+
+---
+
+9. PHASE SEVEN — SCME SECURITY BOUNDARY
+
+Priority: CRITICAL
+
+SCME's security role requires stronger controls than a normal application database.
+
+Implement and verify the following.
+
+9.1 Network security
+
+- Private Cloud SQL connectivity.
+- No unrestricted public database access.
+- Restricted ingress.
+- Authorized Cloud Run connection path.
+- No direct school-instance database access.
+- No direct browser or frontend database access.
+- No unauthorized central backend database access.
+
+The backend communicates with SCME through the existing internal OIDC-authenticated API.
+
+It does not receive direct access to SCME's database.
+
+9.2 Secret management
+
+Preserve SCME's role as the authoritative secrets-management engine.
+
+The new database must not become a general-purpose secret vault.
+
+Ensure:
+
+- No plaintext secret values in ordinary database columns.
+- No plaintext private keys.
+- No exportable root cryptographic keys.
+- No secret values in application logs.
+- No secret values in migration logs.
+- No secret values in build logs.
+- No secret values in readiness reports.
+- No unrestricted database dump containing sensitive unencrypted material.
+
+If encrypted vault payloads are stored in PostgreSQL, ensure the encryption and authorization boundaries remain intact.
+
+9.3 KMS integration
+
+Preserve the existing SCME KMS architecture.
+
+Inspect the use of:
+
+"curriculum-scme-ring/curriculum-scme-master-key"
+
+Verify:
+
+- The actual key resource.
+- Runtime permissions.
+- Key access boundaries.
+- Key versioning.
+- Rotation behaviour.
+- Audit logging.
+- Failure behaviour.
+
+Do not grant the database runtime role access to the SCME master key.
+
+Do not make Cloud SQL a substitute for the cryptographic key authority.
+
+9.4 OIDC
+
+Preserve backend-to-SCME OIDC authentication.
+
+Verify:
+
+- Correct caller service account.
+- Correct target audience.
+- Internal service ingress.
+- Correct invocation permission.
+- Token verification.
+- Rejection of unauthorized callers.
+
+The database migration must not weaken the SCME API authentication boundary.
+
+---
+
+10. PHASE EIGHT — CLOUD BUILD INFRASTRUCTURE PROVISIONING
+
+Priority: CRITICAL
+
+Cloud Build is the authoritative execution plane for:
+
+- SCME Cloud SQL infrastructure validation.
+- SCME Cloud SQL provisioning.
+- SCME database migrations.
+- SCME data migration.
+- SCME application build.
+- SCME Cloud Run deployment.
+- Post-deployment verification.
+
+GitHub remains the source-code repository and version-history system.
+
+Do not use GitHub Actions as a production provisioning or deployment authority.
+
+10.1 Cloud Build pipelines
+
+Inspect the existing Cloud Build architecture and establish separate controlled stages:
+
+Pipeline A — SCME infrastructure validation
+
+- Validate project and region.
+- Validate instance configuration.
+- Validate network requirements.
+- Validate IAM requirements.
+- Validate KMS requirements.
+- Validate database sizing.
+- Validate approval requirements.
+
+Pipeline B — SCME Cloud SQL provisioning
+
+- Verify PIAM authorization.
+- Verify human approval.
+- Verify deployment classification.
+- Provision the dedicated instance if approved.
+- Create the SCME database.
+- Create database identities.
+- Configure security and backup controls.
+- Verify instance configuration.
+
+Pipeline C — SCME schema migration
+
+- Validate migration inventory.
+- Verify migration checksums.
+- Execute approved migrations.
+- Verify schema state.
+
+Pipeline D — SCME data migration
+
+- Verify SCME object allowlist.
+- Export approved source data.
+- Import into the target.
+- Reconcile records and integrity.
+- Generate migration evidence.
+
+Pipeline E — SCME application build and deployment
+
+- Build the immutable SCME image.
+- Push it to the approved Artifact Registry.
+- Deploy the new revision.
+- Configure Cloud SQL connectivity.
+- Configure runtime database references.
+- Verify service readiness.
+
+Pipeline F — SCME production acceptance
+
+- Verify Cloud Run revision.
+- Verify database connectivity.
+- Verify migration state.
+- Verify security controls.
+- Verify OIDC integration.
+- Verify secret-management operations.
+- Verify audit logging.
+- Produce the final readiness report.
+
+These may be implemented as connected Cloud Build configurations or stages in the existing approved pipeline architecture.
+
+Do not create unnecessary independent execution systems.
+
+10.2 Approval and PIAM
+
+SCME infrastructure creation and production cutover are privileged operations.
+
+Require:
+
+- PIAM authorization.
+- Human approval.
+- Approved project.
+- Approved region.
+- Approved instance configuration.
+- Approved database allocation.
+- Approved migration scope.
+- Approved cutover plan.
+
+Requester, approver and executor must remain distinct.
+
+Do not allow the Cloud Build execution identity to manufacture its own approval.
+
+Do not execute privileged production provisioning merely because a pipeline is available.
+
+10.3 Service accounts
+
+Reuse approved service accounts where appropriate.
+
+Inspect the current:
+
+- "curriculum-ci-deployer"
+- "scme-build-validator"
+- "scme-runtime"
+- "backend-runtime"
+
+Establish whether additional narrowly scoped permissions are required.
+
+Do not grant broad project Editor, Owner or Cloud SQL Admin roles to application runtime identities.
+
+Separate infrastructure provisioning permissions from SCME runtime database permissions.
+
+---
+
+11. PHASE NINE — SCME CONTAINER AND APPLICATION BUILD
+
+Inspect:
+
+"apps/scme/Dockerfile"
+
+The previously established build output was:
+
+"dist/scme/server.cjs"
+
+Verify the actual build and startup process.
+
+Ensure:
+
+- SCME builds independently.
+- Production dependencies are complete.
+- Database configuration is supplied through approved runtime configuration.
+- No Supabase-only configuration remains in the production execution path.
+- No database credential is embedded in the image.
+- The application listens on the expected port.
+- The application handles database connection failure safely.
+- Startup checks verify required database state.
+- Shutdown closes database connections correctly.
+- Cloud Run scale-down does not corrupt transactions.
+
+Use immutable image digests.
+
+Do not deploy mutable "latest" tags as production authority.
+
+Do not deploy a placeholder image.
+
+If the existing Artifact Registry repository is empty or the current service revision is not ready, report that as an outstanding deployment prerequisite and establish the correct build path.
+
+---
+
+12. PHASE TEN — TESTING AND VALIDATION
+
+Priority: CRITICAL
+
+Create comprehensive validation using disposable PostgreSQL 17 infrastructure.
+
+Never use production databases for automated tests.
+
+12.1 Static validation
+
+Run:
+
+- TypeScript checks.
+- ESLint.
+- Shell syntax validation.
+- ShellCheck.
+- YAML validation.
+- Cloud Build configuration validation.
+- Dockerfile validation.
+- Migration inventory validation.
+- Migration checksum validation.
+- Secret leakage scanning.
+- Database configuration consistency checks.
+
+12.2 SCME database integration tests
+
+Test:
+
+- PostgreSQL 17 connection.
+- Database creation.
+- Schema creation.
+- Runtime role.
+- Migration role.
+- Schema migrations.
+- Table permissions.
+- Constraints.
+- Indexes.
+- Transactions.
+- Connection pooling.
+- Connection exhaustion handling.
+- Failure recovery.
+- Migration idempotency.
+
+12.3 SCME functionality tests
+
+Test the actual SCME application operations, including all relevant:
+
+- Secret metadata operations.
+- Vault operations.
+- Cryptographic key metadata.
+- Key-version management.
+- Authorized encryption/decryption workflows where applicable.
+- Audit record creation.
+- Secret lifecycle management.
+- Access-control decisions.
+- Failure and recovery behaviour.
+
+Do not use real production secrets or cryptographic keys in tests.
+
+Use synthetic test data and disposable test keys.
+
+12.4 Migration tests
+
+Demonstrate:
+
+- Correct SCME ownership classification.
+- Correct object allowlist.
+- Exclusion of unrelated central tables.
+- Schema compatibility.
+- Data preservation.
+- Identifier preservation.
+- Record-count reconciliation.
+- Checksum or content-integrity verification.
+- Correct relationship preservation.
+- Duplicate prevention.
+- Interrupted migration recovery.
+- Rollback configuration.
+
+12.5 Cloud Run integration tests
+
+Verify:
+
+- Cloud SQL connectivity.
+- Runtime identity.
+- Private connectivity.
+- Connection pool limits.
+- Database health checks.
+- Migration readiness.
+- OIDC caller authentication.
+- Internal ingress.
+- Application startup.
+- Application shutdown.
+
+12.6 Negative security tests
+
+Demonstrate rejection of:
+
+- Unapproved database access.
+- Public database access.
+- Unapproved service accounts.
+- Missing PIAM authorization.
+- Missing human approval.
+- Incorrect database instance.
+- Incorrect database name.
+- Incomplete migrations.
+- Invalid migration checksums.
+- Cross-application database access.
+- School-instance runtime access.
+- Missing KMS authorization.
+- Unauthorized SCME API callers.
+- Missing database credentials.
+- Plaintext secret persistence.
+- Connection exhaustion.
+
+---
+
+13. PHASE ELEVEN — PRODUCTION CUTOVER
+
+Do not cut over SCME to the new database until all acceptance requirements have passed.
+
+13.1 Pre-cutover gate
+
+Require evidence for:
+
+- Dedicated Cloud SQL instance provisioned.
+- PostgreSQL 17 verified.
+- Private connectivity verified.
+- Runtime identity verified.
+- Migration identity verified.
+- SCME schema complete.
+- SCME data reconciled.
+- No missing records.
+- No checksum mismatch.
+- KMS integration verified.
+- Secret-management operations verified.
+- Cloud Run integration verified.
+- OIDC verified.
+- Backup and recovery verified.
+- Rollback procedure tested.
+
+13.2 Cutover procedure
+
+Once explicitly approved:
+
+1. Enable the approved SCME migration window.
+2. Prevent uncontrolled source writes.
+3. Perform final synchronization.
+4. Reconcile source and target data.
+5. Switch the SCME runtime configuration to the new Cloud SQL database.
+6. Deploy the immutable Cloud Run revision.
+7. Verify database connectivity.
+8. Verify SCME readiness.
+9. Verify actual secrets-management operations.
+10. Verify backend-to-SCME OIDC.
+11. Monitor errors and latency.
+12. Record the final cutover evidence.
+
+The old Supabase connection must no longer be the active SCME production database connection after successful cutover.
+
+However, retain the original source data and rollback configuration until a separately approved retirement decision.
+
+Do not delete SCME source tables from Supabase as part of this assignment.
+
+Do not modify unrelated central platform data.
+
+---
+
+14. PHASE TWELVE — BACKUP, DISASTER RECOVERY AND SECURITY OPERATIONS
+
+Establish an SCME-specific operational recovery framework.
+
+Configure and verify:
+
+- Automated backups.
+- Point-in-time recovery.
+- Backup retention.
+- Deletion protection.
+- Restoration procedures.
+- Isolated restoration targets.
+- Integrity verification.
+- Recovery time measurement.
+- Recovery point measurement.
+- Audit evidence.
+- Alerting.
+
+Define configurable RPO and RTO targets.
+
+Do not invent production recovery guarantees.
+
+Test restoration against an isolated recovery target, never by overwriting production.
+
+Create:
+
+"docs/infrastructure/SCME_CLOUD_SQL_SECURITY_AND_RECOVERY.md"
+
+Document:
+
+- Instance architecture.
+- Network security.
+- Runtime identity.
+- Migration identity.
+- Database access controls.
+- SCME cryptographic boundaries.
+- KMS integration.
+- Backup and restoration.
+- Monitoring.
+- Incident response.
+- Recovery authorization.
+- Database rotation and maintenance.
+
+---
+
+15. PHASE THIRTEEN — DOCUMENTATION
+
+Create or update the following documents:
+
+1. "docs/infrastructure/SCME_CLOUD_SQL_ARCHITECTURE.md"
+2. "docs/infrastructure/SCME_CLOUD_SQL_SECURITY_AND_RECOVERY.md"
+3. "docs/infrastructure/SCME_DATABASE_MIGRATION_RUNBOOK.md"
+4. "docs/infrastructure/SCME_CLOUD_RUN_DATABASE_INTEGRATION.md"
+5. "docs/infrastructure/SCME_PRODUCTION_READINESS.md"
+
+Follow existing repository naming conventions if equivalent documents already exist.
+
+The documentation must distinguish:
+
+- Designed.
+- Implemented in repository.
+- Built and tested.
+- Configured in GCP.
+- Operationally verified.
+- Production certified.
+
+Never claim that an infrastructure resource exists merely because its configuration file has been created.
+
+---
+
+16. STRICT IMPLEMENTATION AND INFRASTRUCTURE GOVERNANCE
+
+This assignment authorizes repository-level implementation, infrastructure configuration preparation and validation.
+
+It does not automatically authorize production infrastructure creation, production data migration or production cutover.
+
+Strictly prohibited without the required separate approvals
+
+Do not:
+
+- Modify the central Supabase database.
+- Delete central Supabase tables.
+- Migrate the entire central Supabase database.
+- Modify unrelated application data.
+- Delete existing SCME source data.
+- Create or modify live Cloud SQL resources without approved privileged execution.
+- Change live IAM without approval.
+- Create or rotate production secrets without approval.
+- Destroy or replace KMS keys.
+- Change production cryptographic key material.
+- Deploy a production Cloud Run revision without approved execution.
+- Run production migrations without approval.
+- Perform production data cutover without approval.
+- Disable existing services or workflows without authorization.
+- Expose Cloud SQL publicly to simplify connectivity.
+
+Do not execute production operations through GitHub Actions.
+
+Google Cloud Build is the authoritative execution plane.
+
+All privileged operations must use PIAM authorization, human approval and the approved execution identity.
+
+If the environment does not provide the necessary authority or connectivity, prepare the implementation and report the exact external action required.
+
+Never fabricate successful provisioning or migration evidence.
+
+---
+
+17. FINAL DELIVERABLES
+
+A. SCME database dependency inventory
+
+Provide the complete inventory of existing SCME database objects and their ownership classification.
+
+Identify exactly what is being migrated and what must remain in central Supabase.
+
+B. New Cloud SQL architecture
+
+Report:
+
+- Instance name.
+- Project.
+- Region.
+- PostgreSQL version.
+- Network configuration.
+- Encryption configuration.
+- Database name.
+- Runtime identity.
+- Migration identity.
+- Backup configuration.
+- Connection architecture.
+
+Clearly distinguish proposed, configured and verified resources.
+
+C. Migration report
+
+Provide:
+
+- Source database identification.
+- Target database identification.
+- SCME object allowlist.
+- Schema migration results.
+- Data migration results.
+- Record counts.
+- Integrity verification.
+- Unmigrated objects and reasons.
+- Migration failures.
+- Reconciliation evidence.
+- Rollback readiness.
+
+D. Cloud Run integration report
+
+Report:
+
+- Service name.
+- Image digest.
+- Runtime service account.
+- Cloud SQL instance connection.
+- Private connectivity.
+- Database configuration.
+- Connection pool settings.
+- Health-check results.
+- OIDC verification.
+- Deployment revision.
+
+E. Security report
+
+Verify:
+
+- Database isolation.
+- Network isolation.
+- IAM least privilege.
+- Runtime/migration identity separation.
+- KMS boundary.
+- Secret-management boundary.
+- Audit logging.
+- Backup security.
+- No plaintext secret persistence.
+
+F. Changed files
+
+List every changed file and explain its purpose.
+
+G. Test results
+
+Provide actual results for:
+
+- Static validation.
+- TypeScript.
+- ESLint.
+- Shell checks.
+- Docker build.
+- PostgreSQL 17 integration.
+- SCME application tests.
+- Migration tests.
+- Cloud Run integration.
+- OIDC.
+- Security negative tests.
+
+Do not fabricate results.
+
+H. Final architecture verification
+
+Explicitly confirm:
+
+1. Central Curriculum Server remains on Supabase.
+2. SCME uses its own dedicated Cloud SQL instance.
+3. Curriculum Flow standalone school databases use their separate Cloud SQL infrastructure.
+4. SCME and Curriculum Flow do not share Cloud SQL instances.
+5. RentMyCar/Rentmaikar remains outside both dedicated infrastructure boundaries.
+6. Other EastForte organisational products remain outside both boundaries.
+7. SCME remains the authoritative secrets-management and cryptographic key-access engine.
+8. Backend-to-SCME OIDC remains intact.
+9. Cloud Build remains the authoritative provisioning and deployment execution plane.
+10. No unrelated central database data was migrated.
+
+I. Final readiness decision
+
+Choose exactly one:
+
+- "SCME_DATABASE_READY"
+- "SCME_DATABASE_READY_WITH_APPROVED_LIMITATIONS"
+- "SCME_DATABASE_NOT_READY"
+- "BLOCKED_PENDING_EXTERNAL_CONFIGURATION"
+- "BLOCKED_PENDING_PRODUCTION_APPROVAL"
+
+A successful code build alone cannot establish database production readiness.
+
+A successful database connection alone cannot establish SCME security readiness.
+
+Production readiness requires verified database migration, private connectivity, identity separation, cryptographic controls, backup and recovery, application functionality, OIDC and approved production cutover.
+
+---
+
+18. FINAL EXECUTION INSTRUCTION
+
+Proceed with a comprehensive investigation of the actual Curriculum Server repository.
+
+Implement the SCME-specific Cloud SQL architecture, database migration mechanism, application database configuration, Cloud Run integration and Cloud Build provisioning/deployment configuration.
+
+Do not stop at an architectural proposal.
+
+Do not migrate the entire central Supabase database.
+
+Do not move unrelated application data.
+
+Do not weaken SCME's secrets-management or cryptographic security boundaries.
+
+Do not use the Curriculum Flow standalone Cloud SQL infrastructure for SCME.
+
+Preserve the existing central Curriculum Server Supabase allocation.
+
+Implement and test everything that can safely be completed within the authorization boundary.
+
+Prepare the production provisioning, migration and cutover procedures for explicit approval.
+
+The ultimate objective is to make SCME an independently isolated, PostgreSQL 17-backed, securely connected, auditable and production-ready security service, with its own dedicated Cloud SQL instance and no operational dependence on the central Supabase database for SCME-owned persistence.

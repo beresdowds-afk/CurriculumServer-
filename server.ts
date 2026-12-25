@@ -182,6 +182,7 @@ import { createCbtLockdownRouter } from './server/cbt/routes';
 import { createBursaryRouter } from './server/bursary/routes';
 import { createParentWardRouter } from './server/parentWard/routes';
 import { createProvisioningReadinessRouter } from './server/features/provisioningReadinessRoutes';
+import { createUnifiedSchoolLifecycleRouter } from './server/provisioning/unifiedLifecycleRoutes';
 import { FeatureProvisioningOrchestrator } from './server/features/provisioningOrchestrator';
 import { createCentralStorageRouter } from './server/storage/routes';
 import { createCustomDomainRouter } from './server/domains/routes';
@@ -9556,6 +9557,12 @@ app.use(
     getCsIimeEngine: getSharedCsIimeEngine,
     shellScriptGovernance: sharedShellScriptGovernance
   }),
+  createUnifiedSchoolLifecycleRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    getCsIimeEngine: getSharedCsIimeEngine,
+    shellScriptGovernance: sharedShellScriptGovernance
+  }),
   createCentralStorageRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createCustomDomainRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createPaymentConnectivityRouter({ getPool: getOptionalPool, authorizationMiddleware }),
@@ -10426,6 +10433,29 @@ async function startServer() {
     if (process.env.CMAG_WORKER_DISABLED !== 'true') {
       getCmagRouters().getDeliveryEngine().startWorker(buildCmagSystemWorkerPrincipal());
     }
+    if (process.env.TEXTBOOK_WORKER_ENABLED === 'true') {
+      const workerPrincipal = createVerifiedTenantPrincipal({
+        valid: true,
+        context: {
+          tenantId: 'platform-control-plane',
+          role: 'super_admin',
+          appId: 'curriculum-server-control-plane',
+          schoolName: 'Curriculum Server Control Plane',
+          subscriptionTier: 'platform',
+          status: 'ACTIVE',
+          databaseName: '',
+          storageNamespace: '',
+          issuer: 'CurriculumServer-ControlPlane',
+          audience: 'platform-control-plane',
+          email: 'textbook-worker@curriculum-server.internal',
+          issuedAt: Math.floor(Date.now() / 1000),
+          expiresAt: Math.floor(Date.now() / 1000) + 300,
+          tokenSignature: 'textbook-system-worker',
+          permissions: ['super_admin']
+        }
+      });
+      getCentralTextbookService().worker.start(workerPrincipal);
+    }
   }
   // Production unified-backend operates strictly as an API service (legacy combined root frontend retired).
   // In non-production local/sandbox preview, mount ONLY the standalone Curriculum Server application
@@ -10506,9 +10536,15 @@ async function startServer() {
         console.error('CMAG worker shutdown failed:', err instanceof Error ? err.message : String(err));
       }
     }
+    const stopTextbookWorker = cachedCentralTextbookService
+      ? cachedCentralTextbookService.worker.stop().catch(err => {
+          console.error('Textbook worker shutdown failed:', err instanceof Error ? err.message : String(err));
+        })
+      : Promise.resolve();
     const closeVite = viteServerRef ? viteServerRef.close().catch(() => undefined) : Promise.resolve();
     server.close(() => {
       void Promise.allSettled([
+        stopTextbookWorker,
         closeVite,
         serverAuditLedger.flushPendingDurableWrites().catch(() => {
           console.error('Pending durable audit write flush failed during shutdown.');

@@ -59,8 +59,23 @@ export class CentralTextbookEditorialService {
         { versionId: book.curriculumVersionId, classGrade: book.classGradeName }
       );
       requiredTopics = curriculumData.topicsForGrade;
-    } catch {
-      requiredTopics = [];
+    } catch (err) {
+      const safeMsg = err instanceof Error ? err.message : String(err);
+      this.observability.record(
+        {
+          eventCategory: 'qa',
+          eventName: 'editorial_validation_curriculum_retrieval_failed',
+          status: 'failed',
+          textbookId: book.id,
+          chapterId: options.targetChapterId || null,
+          metadata: { errorMessage: safeMsg }
+        },
+        actor
+      );
+      throw new CentralTextbookError(
+        'GENERATION_FAILED',
+        `Cannot validate textbook ${book.id} because authoritative curriculum topics could not be retrieved: ${safeMsg}`
+      );
     }
 
     const evaluationMode = options.evaluationMode || (options.targetChapterId ? 'chapter' : 'whole_textbook');

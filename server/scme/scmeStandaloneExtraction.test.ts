@@ -93,7 +93,7 @@ function makeValidProdScmeEnv(overrides: Record<string, string | undefined> = {}
     DATABASE_PROVIDER: 'cloud_sql_postgres',
     DATABASE_POOL_MODE: 'direct',
     SCME_DATABASE_NAME: 'curriculum_scme',
-    CLOUD_SQL_CONNECTION_NAME: `${TEST_PROJECT}:${TEST_REGION}:curriculum-postgres-prod`,
+    CLOUD_SQL_CONNECTION_NAME: `${TEST_PROJECT}:${TEST_REGION}:curriculum-scme-postgres`,
     PGSSLMODE: 'verify-full',
     PG_POOL_MAX: '3',
     DATABASE_URL: `postgresql://scme_runtime_user:StrongRuntimePass!@10.88.0.10:5432/curriculum_scme?sslmode=verify-full`,
@@ -172,7 +172,7 @@ test('Dedicated Cloud SQL Database: validates curriculum_scme on Cloud SQL PG17,
   assert.equal(validTcp.poolMode, 'direct');
   assert.equal(validTcp.databaseName, 'curriculum_scme');
   assert.equal(validTcp.runtimeUser, 'scme_runtime_user');
-  assert.equal(validTcp.transportMode, 'encrypted_tcp');
+  assert.equal(validTcp.transportMode, 'private_encrypted_tcp');
   assert.equal(validTcp.sslMode, 'verify-full');
   assert.equal(validTcp.poolMax, 3);
   assert.equal(validTcp.connectionBudget.requiredConnections, 18);
@@ -181,12 +181,12 @@ test('Dedicated Cloud SQL Database: validates curriculum_scme on Cloud SQL PG17,
   // Cloud SQL Unix socket path is also valid when matching CLOUD_SQL_CONNECTION_NAME
   const validSocket = validateScmeDatabaseEnvironment(
     makeValidProdScmeEnv({
-      DATABASE_URL: `postgresql://scme_runtime_user:StrongRuntimePass!@localhost/curriculum_scme?host=/cloudsql/${TEST_PROJECT}:${TEST_REGION}:curriculum-postgres-prod`
+      DATABASE_URL: `postgresql://scme_runtime_user:StrongRuntimePass!@localhost/curriculum_scme?host=/cloudsql/${TEST_PROJECT}:${TEST_REGION}:curriculum-scme-postgres`
     }),
     { strictProduction: true }
   );
   assert.equal(validSocket.transportMode, 'cloud_sql_unix_socket');
-  assert.equal(validSocket.cloudSqlConnectionName, `${TEST_PROJECT}:${TEST_REGION}:curriculum-postgres-prod`);
+  assert.equal(validSocket.cloudSqlConnectionName, `${TEST_PROJECT}:${TEST_REGION}:curriculum-scme-postgres`);
 
   // Unconditionally reject Supabase provider, Supavisor pooling, and Supabase hosts (ZERO Supabase fallback)
   assert.throws(

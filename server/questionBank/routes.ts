@@ -10,6 +10,7 @@ import { InstanceQuestionBankError } from './instanceQuestionBankRepository';
 import type { InstanceQuestionBankService } from './instanceQuestionBankService';
 import type { SchoolAssessmentGenerationService } from '../assessments/assessmentGenerationService';
 import { SchoolAssessmentError } from '../assessments/assessmentTypes';
+import { checkNoExaminationTenantTampering } from '../assessments/examinationEcosystemContract';
 import type { VerifiedTenantPrincipal as TenantPrincipal } from '../db/tenantContext';
 
 type AuthorizationMiddleware = ReturnType<typeof createAuthorizationMiddleware>;
@@ -75,10 +76,32 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
   const requireInstancePermission = (permission: string) =>
     createApplicationInstancePermissionGuard(deps.auth, permission);
 
-  router.use('/question-bank', deps.rateLimiter);
-  router.use('/assessment-blueprints', deps.rateLimiter);
-  router.use('/assessments/exams', deps.rateLimiter);
-  router.use('/assessments/records', deps.rateLimiter);
+  const rejectTenantTampering: express.RequestHandler = (req, res, next) => {
+    const tenant = req.trustedTenantContext;
+    const instanceId = instanceIdFromReq(req);
+    if (tenant && instanceId) {
+      const check = checkNoExaminationTenantTampering(req, {
+        tenantId: tenant.tenantId,
+        applicationInstanceId: instanceId
+      });
+      if (!check.valid) {
+        res.status(403).json({
+          success: false,
+          error: check.message || 'Cross-tenant or cross-instance tampering rejected.',
+          code: 'FORBIDDEN',
+          correlationId: req.correlationId,
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
+    }
+    next();
+  };
+
+  router.use('/question-bank', deps.rateLimiter, rejectTenantTampering);
+  router.use('/assessment-blueprints', deps.rateLimiter, rejectTenantTampering);
+  router.use('/assessments/exams', deps.rateLimiter, rejectTenantTampering);
+  router.use('/assessments/records', deps.rateLimiter, rejectTenantTampering);
 
   router.get(
     '/question-bank/categories',
@@ -810,7 +833,8 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
             title: typeof body.title === 'string' ? body.title : undefined,
             academicSession: typeof body.academicSession === 'string' ? body.academicSession : undefined,
             durationMinutes: typeof body.durationMinutes === 'number' ? body.durationMinutes : undefined,
-            instructions: Array.isArray(body.instructions) ? body.instructions : undefined
+            instructions: Array.isArray(body.instructions) ? body.instructions : undefined,
+            strictComposition: Boolean(body.strictComposition)
           },
           actorFromReq(req)
         );

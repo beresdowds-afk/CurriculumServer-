@@ -24,7 +24,9 @@ export type SchoolAssessmentErrorCode =
   | 'JOB_CANCELLED'
   | 'SCOPE_AUTHORIZATION_REQUIRED'
   | 'UNAPPROVED_QUESTIONS_BLOCKED'
-  | 'INELIGIBLE_QUESTIONS_BLOCKED';
+  | 'INELIGIBLE_QUESTIONS_BLOCKED'
+  | 'AI_QUOTA_EXCEEDED'
+  | 'SEPARATION_OF_DUTIES_VIOLATION';
 
 export class SchoolAssessmentError extends Error {
   constructor(
@@ -190,6 +192,8 @@ export interface ValidatedQuestionCandidate extends CandidateGeneratedQuestion {
   normalizedCorrectAnswer: string;
   normalizedRubric: MarkingRubricStep[] | null;
   fingerprint: QuestionFingerprint;
+  requiresHumanAcademicReview: boolean;
+  academicValidationWarnings: string[];
 }
 
 export interface GeminiGenerationCallMetadata {

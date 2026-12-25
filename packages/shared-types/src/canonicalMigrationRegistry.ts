@@ -49,7 +49,7 @@ export interface CanonicalMigrationEntry {
   readonly postgresql17Compatible: boolean;
 }
 
-export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.24-m094';
+export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.25-m096';
 
 export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = [
   {
@@ -1465,6 +1465,36 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     childCapabilities: [],
     centralServices: [],
     dependsOnVersions: [21, 22, 23, 87],
+    postgresql17Compatible: true
+  },
+  {
+    version: 95,
+    filename: '095_unified_school_provisioning_composition_lifecycle.sql',
+    purpose: 'Durable Mode A & Mode B school instance composition version ledger, unified 14-state provisioning lifecycle runs with atomic concurrency locks, and append-only transition audit events',
+    scope: 'control_plane_governance',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: true,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'platform_provisioning_piam',
+    features: [],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [5, 8, 21, 22, 23, 86, 87, 92, 94],
+    postgresql17Compatible: true
+  },
+  {
+    version: 96,
+    filename: '096_textbook_generator_integrity_hardening.sql',
+    purpose: 'Textbook media asset SHA-256 & immutability lock triggers, generation job attempt bounds & terminal state protection, test-generation publication constraint, coverage bounds, and tenant RLS test-draft exclusion',
+    scope: 'central_shared_service',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'central_textbooks',
+    features: ['curriculum_intelligence'],
+    childCapabilities: [],
+    centralServices: ['central_textbooks'],
+    dependsOnVersions: [15, 16, 55, 90],
     postgresql17Compatible: true
   }
 ];

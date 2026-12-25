@@ -1,4 +1,15 @@
-export type QuestionType = 'objective' | 'theory' | 'practical' | 'calculation';
+export type QuestionType =
+  | 'objective'
+  | 'true_false'
+  | 'fill_in_the_gap'
+  | 'short_answer'
+  | 'structured'
+  | 'theory'
+  | 'essay'
+  | 'calculation'
+  | 'practical'
+  | 'diagram'
+  | 'application';
 export type QuestionDifficulty = 'Easy' | 'Medium' | 'Hard';
 export type QuestionReviewStatus =
   | 'draft'

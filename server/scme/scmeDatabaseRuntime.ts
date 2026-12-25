@@ -1,19 +1,24 @@
 /**
- * CS-SCME — Independent Standalone Database Runtime (Dedicated Cloud SQL PostgreSQL 17 Database)
+ * CS-SCME — Independent Standalone Database Runtime (Dedicated SCME Cloud SQL PostgreSQL 17 Instance)
  *
  * AUTHORITATIVE DATABASE ALLOCATION DECISION:
  *  - Central shared Curriculum Server (`unified-backend`) remains on Supabase PostgreSQL 17.
- *  - Standalone `curriculum-scme` MUST use a dedicated PostgreSQL 17 database (`curriculum_scme`)
- *    hosted on the existing shared-core Google Cloud SQL PostgreSQL 17 instance (outside Supabase).
+ *  - Curriculum Flow standalone school databases remain on their separately dedicated Cloud SQL infrastructure.
+ *  - Standalone `curriculum-scme` MUST use its own completely dedicated Google Cloud SQL PostgreSQL 17
+ *    instance (`curriculum-scme-postgres`) and dedicated database (`curriculum_scme`).
  *  - ZERO Supabase fallback is permitted in SCME runtime.
- *  - NEVER shares the central shared platform database (`curriculum_platform` / `postgres`) or
- *    any standalone school-instance database (`tenant_*`, `school_*`, `inst_*`).
+ *  - NEVER shares the central shared platform database (`curriculum_platform` / `postgres`),
+ *    the Curriculum Flow / shared-core Cloud SQL instance (`curriculum-postgres-prod` / `curriculum-postgres-primary`),
+ *    or any standalone school-instance database (`tenant_*`, `school_*`, `inst_*`).
  *  - Requires a dedicated restricted non-owner SCME runtime role (`scme_runtime_user` / `scme_runtime`),
  *    strictly separated from `scme_migrator`, `curriculum_runtime`, and superuser/owner roles.
- *  - Connection Budget (Shared-Core Cloud SQL Safety):
- *      - Cloud Run maxScale: 6 instances
- *      - SCME PG_POOL_MAX: <= 3 connections per instance
- *      - Maximum total SCME connections against shared-core Cloud SQL: 18
+ *  - Dedicated SCME Connection Budget (PostgreSQL 17):
+ *      - Cloud Run maxScale: 6 instances (concurrency 40)
+ *      - SCME PG_POOL_MAX: <= 3 connections per instance (runtime demand <= 18)
+ *      - Reserved migration connections: 4 (separate `scme_migrator` identity)
+ *      - Reserved admin/superuser connections: 6
+ *      - Reserved monitoring/health connections: 4
+ *      - Total worst-case aggregate demand: 32 <= 100 (conservative db-custom-2-7680 / PostgreSQL 17 default)
  */
 
 import {
@@ -37,22 +42,93 @@ import { ScmeError } from './scmeErrors';
 
 export const SCME_MAX_ALLOWED_POOL_MAX = 3;
 export const SCME_DEFAULT_MAX_INSTANCES = 6;
-export const SCME_SHARED_CORE_CLOUD_SQL_MAX_CONNECTIONS = 100;
+export const SCME_DEDICATED_CLOUD_SQL_MAX_CONNECTIONS = 100;
+/** @deprecated Alias retained for backwards compatibility; SCME uses its own dedicated Cloud SQL instance. */
+export const SCME_SHARED_CORE_CLOUD_SQL_MAX_CONNECTIONS = SCME_DEDICATED_CLOUD_SQL_MAX_CONNECTIONS;
+export const SCME_RESERVED_MIGRATION_CONNECTIONS = 4;
+export const SCME_RESERVED_ADMIN_CONNECTIONS = 6;
+export const SCME_RESERVED_MONITORING_CONNECTIONS = 4;
+export const SCME_CANONICAL_CLOUD_SQL_INSTANCE = 'curriculum-scme-postgres';
+export const SCME_CANONICAL_CLOUD_SQL_CONNECTION_NAME =
+  'curious-subject-477114-e4:europe-west1:curriculum-scme-postgres';
 export const SCME_CANONICAL_DATABASE_NAME = 'curriculum_scme';
 export const SCME_CANONICAL_RUNTIME_SECRET_NAME = 'curriculum-scme-postgres-runtime-url';
 export const SCME_CANONICAL_MIGRATION_SECRET_NAME = 'curriculum-scme-postgres-migration-url';
+
+export interface ScmeDetailedConnectionBudget {
+  readonly maxInstances: number;
+  readonly perInstanceConcurrency: number;
+  readonly poolMaxPerInstance: number;
+  readonly runtimeConnections: number;
+  readonly migrationConnections: number;
+  readonly adminConnections: number;
+  readonly monitoringConnections: number;
+  readonly totalAggregateConnections: number;
+  readonly databaseMaxConnections: number;
+  readonly headroomConnections: number;
+  readonly utilizationRatio: number;
+  readonly valid: boolean;
+}
+
+export function calculateScmeConnectionBudget(options: {
+  maxInstances?: number;
+  perInstanceConcurrency?: number;
+  poolMaxPerInstance?: number;
+  migrationConnections?: number;
+  adminConnections?: number;
+  monitoringConnections?: number;
+  databaseMaxConnections?: number;
+} = {}): ScmeDetailedConnectionBudget {
+  const maxInstances = options.maxInstances ?? SCME_DEFAULT_MAX_INSTANCES;
+  const perInstanceConcurrency = options.perInstanceConcurrency ?? 40;
+  const poolMaxPerInstance = options.poolMaxPerInstance ?? SCME_MAX_ALLOWED_POOL_MAX;
+  const migrationConnections = options.migrationConnections ?? SCME_RESERVED_MIGRATION_CONNECTIONS;
+  const adminConnections = options.adminConnections ?? SCME_RESERVED_ADMIN_CONNECTIONS;
+  const monitoringConnections = options.monitoringConnections ?? SCME_RESERVED_MONITORING_CONNECTIONS;
+  const databaseMaxConnections =
+    options.databaseMaxConnections ?? SCME_DEDICATED_CLOUD_SQL_MAX_CONNECTIONS;
+
+  const runtimeConnections = maxInstances * poolMaxPerInstance;
+  const totalAggregateConnections =
+    runtimeConnections + migrationConnections + adminConnections + monitoringConnections;
+  const headroomConnections = databaseMaxConnections - totalAggregateConnections;
+  const utilizationRatio =
+    databaseMaxConnections > 0 ? Number((totalAggregateConnections / databaseMaxConnections).toFixed(4)) : 1;
+
+  return {
+    maxInstances,
+    perInstanceConcurrency,
+    poolMaxPerInstance,
+    runtimeConnections,
+    migrationConnections,
+    adminConnections,
+    monitoringConnections,
+    totalAggregateConnections,
+    databaseMaxConnections,
+    headroomConnections,
+    utilizationRatio,
+    valid:
+      maxInstances >= 1 &&
+      poolMaxPerInstance >= 1 &&
+      poolMaxPerInstance <= SCME_MAX_ALLOWED_POOL_MAX &&
+      totalAggregateConnections <= Math.floor(databaseMaxConnections * 0.8) &&
+      headroomConnections >= 20
+  };
+}
 
 export interface ScmeDatabaseValidationSummary {
   provider: 'cloud_sql_postgres';
   poolMode: 'direct';
   databaseName: string;
   runtimeUser: string;
+  cloudSqlInstanceName: string | null;
   cloudSqlConnectionName: string | null;
-  transportMode: 'cloud_sql_unix_socket' | 'encrypted_tcp';
+  transportMode: 'cloud_sql_unix_socket' | 'private_encrypted_tcp';
   sslMode: string;
   poolMax: number;
   maxInstances: number;
   connectionBudget: DatabaseConnectionBudgetResult;
+  detailedConnectionBudget: ScmeDetailedConnectionBudget;
 }
 
 const PROHIBITED_SCME_DB_USERS = new Set([
@@ -77,10 +153,37 @@ const PROHIBITED_SCME_DATABASE_NAMES = new Set([
   'curriculum_platform',
   'curriculum_server',
   'curriculum_flow',
-  'unified_backend'
+  'unified_backend',
+  'rentmaikar',
+  'rentmycar'
+]);
+
+const PROHIBITED_SHARED_CLOUD_SQL_INSTANCES = new Set([
+  'curriculum-postgres-prod',
+  'curriculum-postgres-primary',
+  'curriculum-flow-postgres',
+  'curriculum-flow-prod',
+  'curriculum-shared-postgres'
 ]);
 
 const STANDALONE_SCHOOL_DATABASE_NAME_RE = /^(?:tenant|school|inst|instance|academy|college|campus)_/i;
+const SCHOOL_OR_SHARED_INSTANCE_RE = /^(?:tenant|school|inst|instance|curriculum-flow)-/i;
+const PRIVATE_IPV4_RE = /^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|127\.0\.0\.1)$/;
+
+function isPrivateOrInternalHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  return (
+    lower === 'localhost' ||
+    PRIVATE_IPV4_RE.test(lower) ||
+    lower.endsWith('.internal') ||
+    lower.endsWith('.private')
+  );
+}
+
+function extractInstanceNameFromConnection(conn: string): string | null {
+  const parts = conn.split(':');
+  return parts.length === 3 ? parts[2].trim().toLowerCase() : null;
+}
 
 function extractDatabaseUrlDetails(rawUrl: string): {
   username: string;
@@ -115,9 +218,10 @@ function extractDatabaseUrlDetails(rawUrl: string): {
 }
 
 /**
- * Validates all dedicated Cloud SQL PostgreSQL 17 runtime invariants for standalone `curriculum-scme`.
- * Fails closed on any Supabase fallback, shared-platform or school DB collision, migration credential
- * leakage, weak TLS, unconfigured Cloud SQL target, or shared-core connection pool overflow.
+ * Validates all dedicated SCME Cloud SQL PostgreSQL 17 runtime invariants for standalone `curriculum-scme`.
+ * Fails closed on any Supabase fallback, shared/Curriculum Flow Cloud SQL instance collision,
+ * public TCP exposure, shared-platform or school DB collision, migration credential leakage,
+ * weak TLS, unconfigured Cloud SQL target, or connection pool overflow.
  */
 export function validateScmeDatabaseEnvironment(
   env: NodeJS.ProcessEnv = process.env,
@@ -174,7 +278,7 @@ export function validateScmeDatabaseEnvironment(
   ) {
     throw new ScmeError(
       'SCME_DATABASE_CONFIGURATION_INVALID',
-      'curriculum-scme cannot connect to Supabase or Supavisor (:6543). SCME must use its dedicated PostgreSQL 17 database on the existing shared-core Google Cloud SQL instance.',
+      'curriculum-scme cannot connect to Supabase or Supavisor (:6543). SCME must use its own dedicated PostgreSQL 17 Cloud SQL instance (curriculum-scme-postgres).',
       503
     );
   }
@@ -240,7 +344,7 @@ export function validateScmeDatabaseEnvironment(
     );
   }
 
-  // 6. Validate Cloud SQL instance connection & encrypted transport (Cloud SQL Unix socket or verify-full TLS)
+  // 6. Validate DEDICATED SCME Cloud SQL instance connection & private encrypted transport
   const rawConnA = env.CLOUD_SQL_CONNECTION_NAME?.trim() || '';
   const rawConnB = env.CLOUD_SQL_INSTANCE_CONNECTION_NAME?.trim() || '';
   if (rawConnA && rawConnB && rawConnA !== rawConnB) {
@@ -294,6 +398,33 @@ export function validateScmeDatabaseEnvironment(
     );
   }
 
+  const resolvedInstanceName = resolvedCloudSqlConnection
+    ? extractInstanceNameFromConnection(resolvedCloudSqlConnection)
+    : null;
+
+  // Unconditionally reject shared Curriculum Flow / core Cloud SQL instances
+  if (
+    resolvedInstanceName &&
+    (PROHIBITED_SHARED_CLOUD_SQL_INSTANCES.has(resolvedInstanceName) ||
+      SCHOOL_OR_SHARED_INSTANCE_RE.test(resolvedInstanceName) ||
+      !/scme/i.test(resolvedInstanceName))
+  ) {
+    throw new ScmeError(
+      'SCME_DATABASE_CONFIGURATION_INVALID',
+      `curriculum-scme cannot attach to shared or non-SCME Cloud SQL instance '${resolvedInstanceName}'. SCME requires its own dedicated Cloud SQL PostgreSQL 17 instance (e.g. '${SCME_CANONICAL_CLOUD_SQL_INSTANCE}').`,
+      503
+    );
+  }
+
+  // Reject public IP / non-private TCP hostnames in strict production mode
+  if (strictProduction && !usesCloudSqlSocket && !isPrivateOrInternalHost(urlDetails.hostname)) {
+    throw new ScmeError(
+      'SCME_DATABASE_CONFIGURATION_INVALID',
+      `curriculum-scme requires private Cloud SQL connectivity (Unix socket or RFC1918 private IP); public host '${urlDetails.hostname}' is prohibited.`,
+      503
+    );
+  }
+
   const sslMode = (env.PGSSLMODE || urlDetails.sslmode || '').trim().toLowerCase();
   if (strictProduction && !usesCloudSqlSocket && sslMode !== 'verify-full') {
     throw new ScmeError(
@@ -310,13 +441,13 @@ export function validateScmeDatabaseEnvironment(
     );
   }
 
-  // 7. Enforce conservative shared-core Cloud SQL connection pool sizing (PG_POOL_MAX <= 3) and total budget
+  // 7. Enforce conservative dedicated SCME Cloud SQL connection pool sizing (PG_POOL_MAX <= 3) and total budget
   const rawPoolMax = env.PG_POOL_MAX?.trim();
   const poolMax = rawPoolMax ? Number(rawPoolMax) : SCME_MAX_ALLOWED_POOL_MAX;
   if (!Number.isInteger(poolMax) || poolMax < 1 || poolMax > SCME_MAX_ALLOWED_POOL_MAX) {
     throw new ScmeError(
       'SCME_DATABASE_CONFIGURATION_INVALID',
-      `curriculum-scme PG_POOL_MAX must be an integer between 1 and ${SCME_MAX_ALLOWED_POOL_MAX} for shared-core Cloud SQL safety (received '${rawPoolMax ?? ''}').`,
+      `curriculum-scme PG_POOL_MAX must be an integer between 1 and ${SCME_MAX_ALLOWED_POOL_MAX} for dedicated Cloud SQL connection-budget safety (received '${rawPoolMax ?? ''}').`,
       503
     );
   }
@@ -328,13 +459,18 @@ export function validateScmeDatabaseEnvironment(
   const connectionBudget = validateConnectionBudget({
     maxInstances,
     poolMaxPerInstance: poolMax,
-    databaseMaxConnections: SCME_SHARED_CORE_CLOUD_SQL_MAX_CONNECTIONS
+    databaseMaxConnections: SCME_DEDICATED_CLOUD_SQL_MAX_CONNECTIONS
+  });
+  const detailedConnectionBudget = calculateScmeConnectionBudget({
+    maxInstances,
+    poolMaxPerInstance: poolMax,
+    databaseMaxConnections: SCME_DEDICATED_CLOUD_SQL_MAX_CONNECTIONS
   });
 
-  if (!connectionBudget.valid) {
+  if (!connectionBudget.valid || !detailedConnectionBudget.valid) {
     throw new ScmeError(
       'SCME_DATABASE_CONFIGURATION_INVALID',
-      `curriculum-scme shared-core Cloud SQL connection budget exceeded (${connectionBudget.requiredConnections} required connections).`,
+      `curriculum-scme dedicated Cloud SQL connection budget exceeded (runtime=${detailedConnectionBudget.runtimeConnections}, totalAggregate=${detailedConnectionBudget.totalAggregateConnections}, limit=${detailedConnectionBudget.databaseMaxConnections}).`,
       503
     );
   }
@@ -344,12 +480,14 @@ export function validateScmeDatabaseEnvironment(
     poolMode: 'direct',
     databaseName: actualDbName,
     runtimeUser: urlDetails.username,
+    cloudSqlInstanceName: resolvedInstanceName,
     cloudSqlConnectionName: resolvedCloudSqlConnection,
-    transportMode: usesCloudSqlSocket ? 'cloud_sql_unix_socket' : 'encrypted_tcp',
+    transportMode: usesCloudSqlSocket ? 'cloud_sql_unix_socket' : 'private_encrypted_tcp',
     sslMode: sslMode || 'verify-full',
     poolMax,
     maxInstances,
-    connectionBudget
+    connectionBudget,
+    detailedConnectionBudget
   };
 }
 

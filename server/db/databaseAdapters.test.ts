@@ -1001,13 +1001,15 @@ test('Unified Backend and CS-SCME Cloud Run manifests enforce authoritative DB s
   assert.equal(backendYaml.includes('MIGRATION_DATABASE_URL'), false, 'unified-backend must never expose MIGRATION_DATABASE_URL');
   assert.equal(backendYaml.includes('cloudsql-instances'), false, 'unified-backend shared manifest must not bind Cloud SQL');
 
-  // CS-SCME: Dedicated Cloud SQL PG17 database (`curriculum_scme`) on existing shared-core instance, ZERO Supabase fallback
+  // CS-SCME: Dedicated SCME Cloud SQL PG17 instance (`curriculum-scme-postgres` / `curriculum_scme`), ZERO Supabase or Curriculum Flow sharing
   assert.match(scmeYaml, /DATABASE_PROVIDER[\s\S]{0,80}cloud_sql_postgres/, 'curriculum-scme must use cloud_sql_postgres');
   assert.match(scmeYaml, /DATABASE_POOL_MODE[\s\S]{0,80}direct/, 'curriculum-scme must use direct Cloud SQL pool mode');
   assert.match(scmeYaml, /SCME_DATABASE_NAME[\s\S]{0,80}curriculum_scme/, 'curriculum-scme must target dedicated curriculum_scme DB');
   assert.match(scmeYaml, /PGSSLMODE[\s\S]{0,80}verify-full/, 'curriculum-scme must require verify-full TLS');
   assert.match(scmeYaml, /curriculum-scme-postgres-runtime-url/, 'curriculum-scme must use dedicated SCME runtime DB secret');
-  assert.equal(scmeYaml.includes('run.googleapis.com/cloudsql-instances'), true, 'curriculum-scme must bind existing shared-core Cloud SQL instance');
+  assert.equal(scmeYaml.includes('run.googleapis.com/cloudsql-instances'), true, 'curriculum-scme must bind dedicated SCME Cloud SQL instance');
+  assert.equal(scmeYaml.includes('curriculum-scme-postgres'), true, 'curriculum-scme must bind canonical curriculum-scme-postgres');
+  assert.equal(scmeYaml.includes('curriculum-postgres-prod'), false, 'curriculum-scme must never share Curriculum Flow Cloud SQL instance');
   assert.equal(scmeYaml.includes('supabase_postgres'), false, 'curriculum-scme must never allow Supabase fallback');
   assert.equal(scmeYaml.includes('curriculum-postgres-runtime-url'), false, 'curriculum-scme must never reuse central Supabase DB secret');
   assert.equal(scmeYaml.includes('MIGRATION_DATABASE_URL'), false, 'curriculum-scme must never expose MIGRATION_DATABASE_URL');

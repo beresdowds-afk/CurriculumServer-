@@ -14,12 +14,14 @@
 
 export type CanonicalDeploymentCategory =
   | 'central_curriculum_server'
+  | 'scme_secrets_management'
   | 'curriculum_flow_standalone_school'
   | 'customer_owned_standalone_school'
   | 'eastforte_organisational_project';
 
 export const CANONICAL_DEPLOYMENT_CATEGORIES: readonly CanonicalDeploymentCategory[] = Object.freeze([
   'central_curriculum_server',
+  'scme_secrets_management',
   'curriculum_flow_standalone_school',
   'customer_owned_standalone_school',
   'eastforte_organisational_project'
@@ -32,6 +34,7 @@ export type CanonicalDatabaseProvider =
 
 export type CanonicalDatabaseStrategy =
   | 'shared_schema_isolated'
+  | 'dedicated_scme_cloud_sql_instance'
   | 'dedicated_database'
   | 'dedicated_customer_gcp_project'
   | 'organisational_dedicated_database';
@@ -79,6 +82,78 @@ export interface CanonicalCloudSqlConfigurationRegistry {
   readonly authorizedServiceIdentities: readonly string[];
 }
 
+export interface CanonicalScmeCloudSqlRegistry {
+  readonly authoritativeGcpProjectId: string;
+  readonly authoritativeProjectNumber: string;
+  readonly authoritativeRegion: string;
+  readonly proposedInstanceName: 'curriculum-scme-postgres';
+  readonly proposedConnectionName: 'curious-subject-477114-e4:europe-west1:curriculum-scme-postgres';
+  readonly canonicalDatabaseName: 'curriculum_scme';
+  readonly requiredDatabaseVersion: 'POSTGRES_17';
+  readonly requiredAvailabilityType: 'REGIONAL';
+  readonly requiredSslMode: 'ENCRYPTED_ONLY';
+  readonly privateIpOnly: true;
+  readonly publicIpProhibited: true;
+  readonly requiredDeletionProtection: true;
+  readonly requiredPointInTimeRecovery: true;
+  readonly minRetainedBackupsCount: number;
+  readonly requiredStorageAutoResize: true;
+  readonly runtimeServiceAccount: 'scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com';
+  readonly backendCallerServiceAccount: 'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com';
+  readonly expectedOidcAudience: 'https://curriculum-scme-797788066041.europe-west1.run.app';
+  readonly applicationKmsKeyResource: 'projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key';
+  readonly proposedCloudSqlCmekKeyResource: 'projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-cloudsql-cmek';
+  readonly runtimeDatabaseRole: 'scme_runtime_user';
+  readonly migrationDatabaseRole: 'scme_migrator';
+  readonly runtimeSecretName: 'curriculum-scme-postgres-runtime-url';
+  readonly migrationSecretName: 'curriculum-scme-postgres-migration-url';
+  readonly prohibitedSharedInstanceNames: readonly string[];
+  readonly prohibitedExternalWorkloads: readonly string[];
+}
+
+export const CANONICAL_SCME_CLOUD_SQL_CONFIG: CanonicalScmeCloudSqlRegistry = Object.freeze({
+  authoritativeGcpProjectId: 'curious-subject-477114-e4',
+  authoritativeProjectNumber: '797788066041',
+  authoritativeRegion: 'europe-west1',
+  proposedInstanceName: 'curriculum-scme-postgres',
+  proposedConnectionName: 'curious-subject-477114-e4:europe-west1:curriculum-scme-postgres',
+  canonicalDatabaseName: 'curriculum_scme',
+  requiredDatabaseVersion: 'POSTGRES_17',
+  requiredAvailabilityType: 'REGIONAL',
+  requiredSslMode: 'ENCRYPTED_ONLY',
+  privateIpOnly: true,
+  publicIpProhibited: true,
+  requiredDeletionProtection: true,
+  requiredPointInTimeRecovery: true,
+  minRetainedBackupsCount: 30,
+  requiredStorageAutoResize: true,
+  runtimeServiceAccount: 'scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
+  backendCallerServiceAccount: 'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
+  expectedOidcAudience: 'https://curriculum-scme-797788066041.europe-west1.run.app',
+  applicationKmsKeyResource:
+    'projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key',
+  proposedCloudSqlCmekKeyResource:
+    'projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-cloudsql-cmek',
+  runtimeDatabaseRole: 'scme_runtime_user',
+  migrationDatabaseRole: 'scme_migrator',
+  runtimeSecretName: 'curriculum-scme-postgres-runtime-url',
+  migrationSecretName: 'curriculum-scme-postgres-migration-url',
+  prohibitedSharedInstanceNames: Object.freeze([
+    'curriculum-postgres-prod',
+    'curriculum-postgres-primary',
+    'curriculum-flow-postgres',
+    'curriculum-flow-prod'
+  ]),
+  prohibitedExternalWorkloads: Object.freeze([
+    'central_curriculum_server',
+    'curriculum_flow_standalone_school',
+    'customer_owned_standalone_school',
+    'eastforte_organisational_project',
+    'rentmaikar',
+    'rentmycar'
+  ])
+});
+
 export const CANONICAL_CLOUD_SQL_CONFIG: CanonicalCloudSqlConfigurationRegistry = Object.freeze({
   authoritativeGcpProjectId: 'curious-subject-477114-e4',
   authoritativeRegion: 'europe-west1',
@@ -93,24 +168,27 @@ export const CANONICAL_CLOUD_SQL_CONFIG: CanonicalCloudSqlConfigurationRegistry 
     'curriculum_platform',
     'rentmaikar',
     'rentmaikar_prod',
-    'rentmaikar_db'
+    'rentmaikar_db',
+    'rentmycar',
+    'rentmycar_prod',
+    'rentmycar_db'
   ]),
   forbiddenWorkloadsOnEastForteCloudSql: Object.freeze([
     'central_curriculum_server',
     'curriculum-server-central',
-    'rentmaikar'
+    'rentmaikar',
+    'rentmycar'
   ]),
   recordedInstanceNameDiscrepancy: Object.freeze({
     resolved: false as const,
     legacyDeploymentScriptName: 'curriculum-postgres-prod' as const,
     phase1ArchitectureDocName: 'curriculum-postgres-primary' as const,
     policy:
-      'Operators MUST pass an explicit, live-verified Cloud SQL instance name; automated tooling must never guess between curriculum-postgres-prod and curriculum-postgres-primary.'
+      'Operators MUST pass an explicit, live-verified Cloud SQL instance name; automated tooling must never guess between curriculum-postgres-prod and curriculum-postgres-primary. SCME uses its own separate dedicated instance (curriculum-scme-postgres).'
   }),
   authorizedServiceIdentities: Object.freeze([
     'curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
     'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
-    'scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
     'provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com'
   ])
 });
@@ -119,7 +197,8 @@ const GCP_PROJECT_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const GCP_REGION_RE = /^[a-z]+-[a-z]+\d$/;
 const PG_IDENT_RE = /^[a-z][a-z0-9_]{1,62}$/;
 const CLOUD_SQL_INSTANCE_RE = /^[a-z][a-z0-9-]{2,62}$/;
-const RENTMAIKAR_RE = /rentmaikar/i;
+const RENTMAIKAR_RE = /rentmaikar|rentmycar/i;
+const SCME_INSTANCE_RE = /(?:^|-)scme(?:-|$)/i;
 
 export function validateDatabaseAllocation(
   input: DatabaseAllocationRequest
@@ -138,6 +217,8 @@ export function validateDatabaseAllocation(
   const workload = (input.workloadName || '').trim();
   const region = (input.region || '').trim();
   const pgVersion = (input.postgresqlVersion || '').trim();
+  const instanceName = (input.cloudSqlInstanceName || '').trim().toLowerCase();
+  const projectId = (input.gcpProjectId || '').trim();
 
   if (!dbName || !PG_IDENT_RE.test(dbName)) {
     violations.push(
@@ -156,13 +237,13 @@ export function validateDatabaseAllocation(
     );
   }
 
-  // Hard restriction: Rentmaikar must NEVER be routed to EastForte Cloud SQL.
+  // Hard restriction: RentMyCar / Rentmaikar must NEVER be routed to EastForte or SCME Cloud SQL.
   if (
     input.databaseProvider === 'cloud_sql_postgres' &&
     (RENTMAIKAR_RE.test(dbName) || RENTMAIKAR_RE.test(owner) || RENTMAIKAR_RE.test(workload))
   ) {
     violations.push(
-      'RENTMAIKAR_CLOUD_SQL_PROHIBITED: Rentmaikar must preserve its existing database allocation and cannot be provisioned on EastForte corporate Cloud SQL.'
+      'RENTMAIKAR_CLOUD_SQL_PROHIBITED: RentMyCar/Rentmaikar must remain outside both SCME and Curriculum Flow Cloud SQL boundaries.'
     );
   }
 
@@ -170,7 +251,7 @@ export function validateDatabaseAllocation(
   if (input.deploymentCategory === 'central_curriculum_server') {
     if (input.databaseProvider === 'cloud_sql_postgres') {
       violations.push(
-        'CENTRAL_CURRICULUM_SERVER_CLOUD_SQL_PROHIBITED: Central Curriculum Server remains on Supabase PostgreSQL 17 and must NEVER be provisioned on EastForte Cloud SQL.'
+        'CENTRAL_CURRICULUM_SERVER_CLOUD_SQL_PROHIBITED: Central Curriculum Server remains on Supabase PostgreSQL 17 and must NEVER be provisioned on EastForte or SCME Cloud SQL.'
       );
     }
     if (env === 'production' && input.databaseProvider !== 'supabase_postgres') {
@@ -187,14 +268,58 @@ export function validateDatabaseAllocation(
         `UNSAFE_CLOUD_SQL_DATABASE_NAME: Database name '${dbName}' is forbidden on EastForte Cloud SQL (never use implicit 'curriculum_platform' or reserved external workload names).`
       );
     }
-    const projectId = (input.gcpProjectId || '').trim();
-    const instanceName = (input.cloudSqlInstanceName || '').trim();
     if (!projectId || !GCP_PROJECT_RE.test(projectId)) {
       violations.push('MISSING_OR_INVALID_GCP_PROJECT: Explicit valid GCP project ID is required for Cloud SQL.');
     }
     if (!instanceName || !CLOUD_SQL_INSTANCE_RE.test(instanceName)) {
       violations.push('MISSING_OR_INVALID_CLOUD_SQL_INSTANCE: Explicit confirmed Cloud SQL instance name is required.');
     }
+  }
+
+  // Hard restriction: Dedicated SCME Cloud SQL security boundary (exclusive to secrets management)
+  if (input.deploymentCategory === 'scme_secrets_management') {
+    if (input.databaseProvider !== 'cloud_sql_postgres') {
+      violations.push(
+        'SCME_REQUIRES_DEDICATED_CLOUD_SQL: SCME requires its own dedicated Google Cloud SQL PostgreSQL 17 instance (Supabase fallback is prohibited).'
+      );
+    }
+    if (input.databaseStrategy !== 'dedicated_scme_cloud_sql_instance') {
+      violations.push(
+        'SCME_STRATEGY_MISMATCH: SCME requires strategy dedicated_scme_cloud_sql_instance.'
+      );
+    }
+    if (dbName !== CANONICAL_SCME_CLOUD_SQL_CONFIG.canonicalDatabaseName) {
+      violations.push(
+        `SCME_DATABASE_NAME_REQUIRED: SCME must use dedicated database '${CANONICAL_SCME_CLOUD_SQL_CONFIG.canonicalDatabaseName}' (got '${dbName}').`
+      );
+    }
+    if (
+      CANONICAL_SCME_CLOUD_SQL_CONFIG.prohibitedSharedInstanceNames.includes(instanceName) ||
+      (instanceName && !SCME_INSTANCE_RE.test(instanceName))
+    ) {
+      violations.push(
+        `SCME_SHARED_CLOUD_SQL_INSTANCE_PROHIBITED: Instance '${instanceName}' is not a dedicated SCME Cloud SQL instance. SCME must not share Curriculum Flow or central Cloud SQL instances.`
+      );
+    }
+    if (projectId && projectId !== CANONICAL_SCME_CLOUD_SQL_CONFIG.authoritativeGcpProjectId) {
+      violations.push(
+        `SCME_PROJECT_MISMATCH: Dedicated SCME Cloud SQL must reside in authoritative project '${CANONICAL_SCME_CLOUD_SQL_CONFIG.authoritativeGcpProjectId}'.`
+      );
+    }
+    if (region && region !== CANONICAL_SCME_CLOUD_SQL_CONFIG.authoritativeRegion) {
+      violations.push(
+        `SCME_REGION_MISMATCH: Dedicated SCME Cloud SQL must reside in authoritative region '${CANONICAL_SCME_CLOUD_SQL_CONFIG.authoritativeRegion}'.`
+      );
+    }
+  } else if (
+    input.databaseProvider === 'cloud_sql_postgres' &&
+    (instanceName === CANONICAL_SCME_CLOUD_SQL_CONFIG.proposedInstanceName ||
+      SCME_INSTANCE_RE.test(instanceName) ||
+      dbName === CANONICAL_SCME_CLOUD_SQL_CONFIG.canonicalDatabaseName)
+  ) {
+    violations.push(
+      `NON_SCME_WORKLOAD_ON_SCME_INSTANCE_PROHIBITED: Workload category '${input.deploymentCategory}' cannot share the dedicated SCME Cloud SQL instance ('${instanceName}') or '${CANONICAL_SCME_CLOUD_SQL_CONFIG.canonicalDatabaseName}' database.`
+    );
   }
 
   if (input.deploymentCategory === 'curriculum_flow_standalone_school') {
@@ -221,7 +346,6 @@ export function validateDatabaseAllocation(
         'CUSTOMER_OWNED_SCHOOL_STRATEGY_MISMATCH: Customer-owned standalone school requires strategy dedicated_customer_gcp_project.'
       );
     }
-    const projectId = (input.gcpProjectId || '').trim();
     if (projectId === CANONICAL_CLOUD_SQL_CONFIG.authoritativeGcpProjectId) {
       violations.push(
         'CUSTOMER_OWNED_PROJECT_CONFLICT: Customer-owned standalone school cannot target the central EastForte platform GCP project.'

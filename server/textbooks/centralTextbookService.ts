@@ -174,20 +174,49 @@ export class CentralTextbookService {
       immutable: isImmutable
     });
 
-    const recorded = await this.repository.recordMediaAsset(actor, {
-      textbookId: input.textbookId,
-      chapterId: input.chapterId,
-      sectionId: input.sectionId,
-      assetType: input.assetType,
-      title: input.title,
-      altText: input.altText,
-      mimeType: input.mimeType,
-      storageProvider: stored.storageProvider,
-      storageKey: stored.storageKey,
-      checksumSha256: stored.checksumSha256,
-      bytesSize: stored.bytesSize,
-      accessScope: input.accessScope || 'entitled_private'
-    });
+    let recorded: CentralTextbookMediaAsset;
+    try {
+      recorded = await this.repository.recordMediaAsset(actor, {
+        textbookId: input.textbookId,
+        chapterId: input.chapterId,
+        sectionId: input.sectionId,
+        assetType: input.assetType,
+        title: input.title,
+        altText: input.altText,
+        mimeType: input.mimeType,
+        storageProvider: stored.storageProvider,
+        storageBucket: stored.storageBucket || null,
+        storageKey: stored.storageKey,
+        editionVersion: stored.editionVersion || null,
+        immutableLocked: Boolean(stored.immutableLocked),
+        uploadStatus: 'verified',
+        checksumSha256: stored.checksumSha256,
+        bytesSize: stored.bytesSize,
+        accessScope: input.accessScope || 'entitled_private'
+      });
+    } catch (dbErr) {
+      // Compensating cleanup: remove orphaned storage object if metadata persistence failed
+      await this.storage
+        .deleteMedia(stored.storageKey, {
+          allowImmutableOverride: true,
+          actor: actor.email || actor.userId || 'editorial_admin'
+        })
+        .catch(() => {});
+      await this.repository
+        .recordStorageAuditLog(actor, {
+          textbookId: input.textbookId,
+          operation: 'write',
+          storageProvider: stored.storageProvider,
+          storageBucket: stored.storageBucket,
+          storageKey: stored.storageKey,
+          checksumSha256: stored.checksumSha256,
+          bytesSize: stored.bytesSize,
+          outcome: 'failure',
+          errorCode: 'MEDIA_METADATA_PERSISTENCE_FAILED_ORPHAN_CLEANED'
+        })
+        .catch(() => {});
+      throw dbErr;
+    }
 
     await this.repository.recordStorageAuditLog(actor, {
       textbookId: input.textbookId,
@@ -297,6 +326,7 @@ export class CentralTextbookService {
         mediaAssetId: asset.id,
         operation: 'read',
         storageProvider: asset.storageProvider,
+        storageBucket: asset.storageBucket || null,
         storageKey: asset.storageKey,
         checksumSha256: asset.checksumSha256,
         bytesSize: buffer.byteLength,

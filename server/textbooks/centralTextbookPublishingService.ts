@@ -135,20 +135,26 @@ export class CentralTextbookPublishingService {
           );
         }
 
-        // Check latest whole-textbook QA report for any critical failures
+        // Check latest whole-textbook QA report for presence and zero critical failures
         const qaRes = await client.query<{
           overall_passed?: boolean;
           qa_decision?: string | null;
           critical_failures?: unknown;
         }>(
           `SELECT overall_passed, qa_decision, critical_failures
-           FROM production.central_textbook_validation_reports
+           FROM central_textbooks.textbook_validation_reports
            WHERE textbook_id = $1
              AND COALESCE(evaluation_mode, 'whole_textbook') = 'whole_textbook'
            ORDER BY validated_at DESC
            LIMIT 1`,
           [textbookId]
         );
+        if (tb.provenance_kind === 'ai_generated' && (!qaRes.rowCount || !qaRes.rows[0])) {
+          throw new CentralTextbookError(
+            'APPROVAL_REQUIRED',
+            `AI-generated textbook ${textbookId} requires a passing independent whole-textbook QA report before publication.`
+          );
+        }
         if (qaRes.rowCount && qaRes.rows[0]) {
           const latestQa = qaRes.rows[0];
           const criticalFailures = Array.isArray(latestQa.critical_failures) ? latestQa.critical_failures : [];
@@ -240,23 +246,40 @@ export class CentralTextbookPublishingService {
         const covRes = await client.query<{
           total_learning_objectives?: number;
           objectives_mapped_to_content?: number;
+          objectives_verified?: number | null;
+          objectives_partially_addressed?: number | null;
+          objectives_missing?: number | null;
           coverage_percentage?: number;
           missing_requirements?: unknown;
         }>(
-          `SELECT total_learning_objectives, objectives_mapped_to_content, coverage_percentage, missing_requirements
+          `SELECT total_learning_objectives, objectives_mapped_to_content,
+                  objectives_verified, objectives_partially_addressed, objectives_missing,
+                  coverage_percentage, missing_requirements
            FROM production.central_textbook_coverage_manifests
            WHERE textbook_id = $1
            LIMIT 1`,
           [textbookId]
         );
         if (covRes.rowCount && covRes.rows[0]) {
-          const totalObj = Number(covRes.rows[0].total_learning_objectives ?? 0);
-          const mappedObj = Number(covRes.rows[0].objectives_mapped_to_content ?? 0);
-          const covPct = Number(covRes.rows[0].coverage_percentage ?? 100);
-          if (totalObj > 0 && (mappedObj < totalObj || covPct < 100)) {
+          const row = covRes.rows[0];
+          const totalObj = Number(row.total_learning_objectives ?? 0);
+          const verifiedObj =
+            row.objectives_verified !== undefined && row.objectives_verified !== null
+              ? Number(row.objectives_verified)
+              : Number(row.objectives_mapped_to_content ?? 0);
+          const partialObj = Number(row.objectives_partially_addressed ?? 0);
+          const missingObj = Number(row.objectives_missing ?? 0);
+          const missingReqs = Array.isArray(row.missing_requirements) ? row.missing_requirements : [];
+          const covPct = Number(row.coverage_percentage ?? 100);
+          if (
+            (totalObj > 0 && (verifiedObj < totalObj || covPct < 100)) ||
+            partialObj > 0 ||
+            missingObj > 0 ||
+            missingReqs.length > 0
+          ) {
             throw new CentralTextbookError(
               'VALIDATION_ERROR',
-              `Textbook ${textbookId} has incomplete mandatory curriculum coverage (${mappedObj}/${totalObj} objectives, ${covPct}%) and cannot be published.`
+              `Textbook ${textbookId} has incomplete verified curriculum coverage (${verifiedObj}/${totalObj} verified, ${partialObj} partial, ${missingObj} missing, ${covPct}%) and cannot be published.`
             );
           }
         }
@@ -332,6 +355,14 @@ export class CentralTextbookPublishingService {
            SET status = 'published', updated_at = now()
            WHERE textbook_id = $1`,
           [textbookId]
+        );
+
+        await client.query(
+          `UPDATE production.central_textbook_media_assets
+           SET immutable_locked = true,
+               edition_version = COALESCE(edition_version, $2)
+           WHERE textbook_id = $1`,
+          [textbookId, nextVersion]
         );
 
         // Keep values[4] === snapshotChecksum (64-char sha256) and never overwrite a published version

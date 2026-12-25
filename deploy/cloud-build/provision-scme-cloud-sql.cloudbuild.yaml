@@ -1,0 +1,296 @@
+# ==============================================================================
+# CS-SCME — Pipelines A & B: SCME Infrastructure Validation & Dedicated
+# Cloud SQL PostgreSQL 17 Provisioning (Google Cloud Build ONLY)
+# ==============================================================================
+# Project:    curious-subject-477114-e4 (Project Number: 797788066041)
+# Region:     europe-west1
+# Repository: beresdowds-afk/CurriculumServer-
+# Deployer:   curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+#
+# STRICT ARCHITECTURAL & SECURITY SAFEGUARDS:
+#   1. Dedicated SCME Cloud SQL PostgreSQL 17 instance (`curriculum-scme-postgres`)
+#      STRICTLY SEPARATE from:
+#        - Central Curriculum Server (Supabase PostgreSQL 17)
+#        - Curriculum Flow standalone school Cloud SQL (`curriculum-postgres-prod`)
+#        - RentMyCar / Rentmaikar & other EastForte organisational products
+#   2. Fail-closed defaults: `_DRY_RUN: 'true'`, `_APPROVAL_VERIFIED: 'false'`,
+#      `_PIAM_APPROVAL_ID: 'UNSET'`, `_REQUESTER_IDENTITY: 'UNSET'`,
+#      `_APPROVER_IDENTITY: 'UNSET'`.
+#   3. Separation of duties: requester != approver != executor.
+#   4. Network hardening: `--no-assign-ip` + private VPC `--network` ONLY;
+#      zero public IPv4/IPv6 exposure (`0.0.0.0/0` strictly prohibited).
+#   5. Encryption separation: Optional Cloud SQL CMEK MUST use a dedicated
+#      Cloud SQL KMS key (`curriculum-scme-cloudsql-cmek`) and NEVER reuse
+#      SCME's application master key (`curriculum-scme-master-key`).
+#   6. HA & Recovery: `--availability-type=REGIONAL`, `--deletion-protection`,
+#      automated backups (`--retained-backups-count=30`), PITR enabled,
+#      `--ssl-mode=ENCRYPTED_ONLY`.
+#   7. Never executes as default Compute Engine SA, default Cloud Build SA,
+#      `vertex-express`, or `scme-runtime`.
+# ==============================================================================
+
+substitutions:
+  _PROJECT_ID: curious-subject-477114-e4
+  _REGION: europe-west1
+  _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  _CLOUD_SQL_INSTANCE: curriculum-scme-postgres
+  _SCME_DATABASE_NAME: curriculum_scme
+  _SCME_TIER: db-custom-2-7680
+  _SCME_STORAGE_SIZE_GB: '50'
+  _SCME_BACKUP_START_TIME: '02:00'
+  _SCME_RETAINED_BACKUPS: '30'
+  _PRIVATE_NETWORK: UNSET
+  _ENABLE_CMEK: 'false'
+  _CLOUDSQL_CMEK_KEY: UNSET
+  _TRIGGER_CONTEXT: manual_approved
+  _DRY_RUN: 'true'
+  _APPROVAL_VERIFIED: 'false'
+  _PIAM_APPROVAL_ID: UNSET
+  _REQUESTER_IDENTITY: UNSET
+  _APPROVER_IDENTITY: UNSET
+  _PR_NUMBER: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+timeout: 2400s
+
+steps:
+  # ----------------------------------------------------------------------------
+  # 1. PIPELINE A — VALIDATE GOVERNANCE BOUNDARIES, APPROVALS, ISOLATION & KMS
+  # ----------------------------------------------------------------------------
+  - id: validate-scme-cloudsql-governance-and-isolation
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_REGION=$_REGION'
+      - 'CB_DEPLOYER_SA=$_DEPLOYER_SA'
+      - 'CB_INSTANCE=$_CLOUD_SQL_INSTANCE'
+      - 'CB_DB_NAME=$_SCME_DATABASE_NAME'
+      - 'CB_PRIVATE_NETWORK=$_PRIVATE_NETWORK'
+      - 'CB_ENABLE_CMEK=$_ENABLE_CMEK'
+      - 'CB_CLOUDSQL_CMEK_KEY=$_CLOUDSQL_CMEK_KEY'
+      - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
+      - 'CB_DRY_RUN=$_DRY_RUN'
+      - 'CB_APPROVAL_VERIFIED=$_APPROVAL_VERIFIED'
+      - 'CB_PIAM_APPROVAL_ID=$_PIAM_APPROVAL_ID'
+      - 'CB_REQUESTER=$_REQUESTER_IDENTITY'
+      - 'CB_APPROVER=$_APPROVER_IDENTITY'
+      - 'CB_PR_NUMBER=$_PR_NUMBER'
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_BUILD_ID=$BUILD_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/scme-cloud-sql"
+      mkdir -p "${OUT}"
+
+      # Reject pull requests and non-main branches for live provisioning
+      if [[ -n "${CB_PR_NUMBER}" || "${CB_TRIGGER_CONTEXT}" == "pull_request" ]]; then
+        echo "ERROR: SCME Cloud SQL provisioning can NEVER be triggered from pull requests."
+        exit 1
+      fi
+
+      BRANCH="${CB_BRANCH_NAME:-main}"
+      if [[ "${CB_DRY_RUN}" != "true" && "${BRANCH}" != "main" ]]; then
+        echo "ERROR: Live SCME Cloud SQL provisioning requires approved branch 'main' (got '${BRANCH}')."
+        exit 1
+      fi
+
+      # Enforce canonical deployer service account (never default SA or runtime SA)
+      ACTIVE_SA="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1 || true)"
+      if [[ "${ACTIVE_SA}" != "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Active SA '${ACTIVE_SA}' does not match canonical deployer '${CB_DEPLOYER_SA}'."
+        exit 1
+      fi
+      case "${ACTIVE_SA}" in
+        *scme-runtime*|*backend-runtime*|*cs-frontend-runtime*|*cf-frontend-runtime*|*vertex-express*|*-compute@developer.gserviceaccount.com|*@cloudbuild.gserviceaccount.com)
+          echo "ERROR: Forbidden service account '${ACTIVE_SA}' for SCME Cloud SQL provisioning."
+          exit 1
+          ;;
+      esac
+
+      # Enforce dedicated SCME Cloud SQL instance & database naming isolation
+      case "${CB_INSTANCE}" in
+        curriculum-postgres-prod|curriculum-postgres-primary|curriculum-flow-*|school-*|tenant-*|*rentmycar*|*rentmaikar*)
+          echo "ERROR: SCME_SHARED_INSTANCE_PROHIBITED — instance '${CB_INSTANCE}' violates SCME isolation from Curriculum Flow / RentMyCar / shared infrastructure."
+          exit 1
+          ;;
+      esac
+      if [[ "${CB_INSTANCE}" != "curriculum-scme-postgres" ]]; then
+        echo "ERROR: Canonical dedicated SCME instance must be 'curriculum-scme-postgres' (got '${CB_INSTANCE}')."
+        exit 1
+      fi
+      if [[ "${CB_DB_NAME}" != "curriculum_scme" ]]; then
+        echo "ERROR: Canonical dedicated SCME database must be 'curriculum_scme' (got '${CB_DB_NAME}')."
+        exit 1
+      fi
+
+      # Enforce KMS key separation: NEVER reuse SCME application master key for Cloud SQL CMEK
+      if [[ "${CB_CLOUDSQL_CMEK_KEY}" == *"curriculum-scme-master-key"* ]]; then
+        echo "ERROR: SCME_KMS_KEY_REUSE_PROHIBITED — Cloud SQL CMEK MUST NOT reuse application key 'curriculum-scme-master-key'. Use a separate Cloud SQL CMEK key (e.g. curriculum-scme-cloudsql-cmek)."
+        exit 1
+      fi
+
+      # Enforce fail-closed approval, separation of duties, and private VPC requirement for live mode
+      if [[ "${CB_DRY_RUN}" != "true" ]]; then
+        if [[ "${CB_APPROVAL_VERIFIED}" != "true" || "${CB_PIAM_APPROVAL_ID}" == "UNSET" || -z "${CB_PIAM_APPROVAL_ID}" ]]; then
+          echo "ERROR: SCME_PROVISIONING_APPROVAL_REQUIRED — live provisioning requires _APPROVAL_VERIFIED=true and a valid _PIAM_APPROVAL_ID."
+          exit 1
+        fi
+        if [[ "${CB_REQUESTER}" == "UNSET" || "${CB_APPROVER}" == "UNSET" || -z "${CB_REQUESTER}" || -z "${CB_APPROVER}" ]]; then
+          echo "ERROR: SCME_SEPARATION_OF_DUTIES_REQUIRED — both _REQUESTER_IDENTITY and _APPROVER_IDENTITY must be supplied."
+          exit 1
+        fi
+        REQ_LC="$(printf '%s' "${CB_REQUESTER}" | tr '[:upper:]' '[:lower:]')"
+        APP_LC="$(printf '%s' "${CB_APPROVER}" | tr '[:upper:]' '[:lower:]')"
+        EXE_LC="$(printf '%s' "${ACTIVE_SA}" | tr '[:upper:]' '[:lower:]')"
+        if [[ "${REQ_LC}" == "${APP_LC}" || "${REQ_LC}" == "${EXE_LC}" || "${APP_LC}" == "${EXE_LC}" ]]; then
+          echo "ERROR: SCME_SEPARATION_OF_DUTIES_VIOLATION — requester, approver, and executor must be strictly distinct identities."
+          exit 1
+        fi
+        if [[ "${CB_PRIVATE_NETWORK}" == "UNSET" || -z "${CB_PRIVATE_NETWORK}" ]]; then
+          echo "ERROR: SCME_PRIVATE_VPC_REQUIRED — _PRIVATE_NETWORK must be set to a valid private VPC resource path (zero public IP allowed)."
+          exit 1
+        fi
+        if [[ "${CB_ENABLE_CMEK}" == "true" && ( "${CB_CLOUDSQL_CMEK_KEY}" == "UNSET" || -z "${CB_CLOUDSQL_CMEK_KEY}" ) ]]; then
+          echo "ERROR: _ENABLE_CMEK=true requires a valid dedicated _CLOUDSQL_CMEK_KEY resource path."
+          exit 1
+        fi
+      fi
+
+      echo "Pipeline A governance and isolation checks passed for ${CB_INSTANCE}/${CB_DB_NAME} (dry_run=${CB_DRY_RUN})."
+
+  # ----------------------------------------------------------------------------
+  # 2. PIPELINE A — STATIC REPOSITORY & SCME MIGRATION CHAIN VALIDATION
+  # ----------------------------------------------------------------------------
+  - id: validate-scme-repository-and-migrations
+    name: node:22-bookworm-slim
+    env:
+      - 'NODE_ENV=test'
+      - 'CONTROL_PLANE_SECRET=cloud-build-validation-only-secret-32chars'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      npm ci
+      npm run verify:cicd-authority
+      npx tsx scripts/scme/run-scme-migrations.ts --verify-static
+      npx tsx scripts/scme/migrate-scme-data.ts --inventory >/dev/null
+      npx tsx --test server/scme/scmeCloudSqlMigration.test.ts server/scme/scmeStandaloneExtraction.test.ts
+
+  # ----------------------------------------------------------------------------
+  # 3. PIPELINE B — PROVISION DEDICATED SCME CLOUD SQL POSTGRESQL 17 INSTANCE
+  # ----------------------------------------------------------------------------
+  - id: provision-dedicated-scme-cloud-sql
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_REGION=$_REGION'
+      - 'CB_INSTANCE=$_CLOUD_SQL_INSTANCE'
+      - 'CB_DB_NAME=$_SCME_DATABASE_NAME'
+      - 'CB_TIER=$_SCME_TIER'
+      - 'CB_STORAGE_SIZE_GB=$_SCME_STORAGE_SIZE_GB'
+      - 'CB_BACKUP_START_TIME=$_SCME_BACKUP_START_TIME'
+      - 'CB_RETAINED_BACKUPS=$_SCME_RETAINED_BACKUPS'
+      - 'CB_PRIVATE_NETWORK=$_PRIVATE_NETWORK'
+      - 'CB_ENABLE_CMEK=$_ENABLE_CMEK'
+      - 'CB_CLOUDSQL_CMEK_KEY=$_CLOUDSQL_CMEK_KEY'
+      - 'CB_DRY_RUN=$_DRY_RUN'
+      - 'CB_PIAM_APPROVAL_ID=$_PIAM_APPROVAL_ID'
+      - 'CB_BUILD_ID=$BUILD_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/scme-cloud-sql"
+
+      if [[ "${CB_DRY_RUN}" == "true" ]]; then
+        cat > "${OUT}/provision-plan.json" <<EOF
+      {
+        "mode": "DRY_RUN_NO_LIVE_PROVISIONING",
+        "projectId": "${CB_PROJECT_ID}",
+        "region": "${CB_REGION}",
+        "instance": "${CB_INSTANCE}",
+        "database": "${CB_DB_NAME}",
+        "databaseVersion": "POSTGRES_17",
+        "availabilityType": "REGIONAL",
+        "tier": "${CB_TIER}",
+        "storageSizeGb": ${CB_STORAGE_SIZE_GB},
+        "privateIpOnly": true,
+        "publicIpAssigned": false,
+        "deletionProtection": true,
+        "pitrEnabled": true,
+        "retainedBackups": ${CB_RETAINED_BACKUPS},
+        "sslMode": "ENCRYPTED_ONLY",
+        "cmekEnabled": "${CB_ENABLE_CMEK}",
+        "buildId": "${CB_BUILD_ID}"
+      }
+      EOF
+        cat "${OUT}/provision-plan.json"
+        exit 0
+      fi
+
+      # Idempotent creation of dedicated SCME Cloud SQL PG17 instance (private IP only)
+      if ! gcloud sql instances describe "${CB_INSTANCE}" --project="${CB_PROJECT_ID}" >/dev/null 2>&1; then
+        CREATE_ARGS=(
+          sql instances create "${CB_INSTANCE}"
+          --project="${CB_PROJECT_ID}"
+          --region="${CB_REGION}"
+          --database-version=POSTGRES_17
+          --edition=ENTERPRISE
+          --tier="${CB_TIER}"
+          --storage-type=SSD
+          --storage-size="${CB_STORAGE_SIZE_GB}"
+          --storage-auto-increase
+          --availability-type=REGIONAL
+          --no-assign-ip
+          --network="${CB_PRIVATE_NETWORK}"
+          --backup-start-time="${CB_BACKUP_START_TIME}"
+          --retained-backups-count="${CB_RETAINED_BACKUPS}"
+          --enable-point-in-time-recovery
+          --retained-transaction-log-days=7
+          --deletion-protection
+          --require-ssl
+          --database-flags=log_connections=on,log_disconnections=on,log_checkpoints=on,log_lock_waits=on,pgaudit.log=ddl
+          --labels=service=curriculum-scme,boundary=dedicated-scme-only,managed_by=cloud-build
+          --quiet
+        )
+        if [[ "${CB_ENABLE_CMEK}" == "true" ]]; then
+          CREATE_ARGS+=(--disk-encryption-key="${CB_CLOUDSQL_CMEK_KEY}")
+        fi
+        gcloud "${CREATE_ARGS[@]}"
+      else
+        echo "Dedicated SCME Cloud SQL instance '${CB_INSTANCE}' already exists; verifying security posture."
+      fi
+
+      # Verify zero public IP exposure & deletion protection on live instance
+      gcloud sql instances describe "${CB_INSTANCE}" --project="${CB_PROJECT_ID}" --format=json > "${OUT}/instance-posture.json"
+      python3 - "${OUT}/instance-posture.json" <<'PY'
+      import json, sys
+      inst = json.load(open(sys.argv[1]))
+      settings = inst.get("settings", {})
+      ip_cfg = settings.get("ipConfiguration", {})
+      if ip_cfg.get("ipv4Enabled", False) is not False:
+        raise SystemExit("FATAL: SCME Cloud SQL instance has public IPv4 enabled (strictly prohibited).")
+      if ip_cfg.get("authorizedNetworks"):
+        raise SystemExit("FATAL: SCME Cloud SQL instance has public authorizedNetworks configured.")
+      if not settings.get("deletionProtectionEnabled", False):
+        raise SystemExit("FATAL: SCME Cloud SQL instance does not have deletionProtectionEnabled=true.")
+      if inst.get("databaseVersion") != "POSTGRES_17":
+        raise SystemExit(f"FATAL: Expected POSTGRES_17, got {inst.get('databaseVersion')}.")
+      print("Verified dedicated SCME Cloud SQL posture: POSTGRES_17, private IP only, zero public networks, deletion protection enabled.")
+      PY
+
+      # Idempotently create dedicated database `curriculum_scme`
+      if ! gcloud sql databases describe "${CB_DB_NAME}" --instance="${CB_INSTANCE}" --project="${CB_PROJECT_ID}" >/dev/null 2>&1; then
+        gcloud sql databases create "${CB_DB_NAME}" \
+          --instance="${CB_INSTANCE}" \
+          --project="${CB_PROJECT_ID}" \
+          --charset=UTF8 \
+          --collation=en_US.UTF8
+      fi
+
+      echo "Dedicated SCME Cloud SQL instance '${CB_INSTANCE}' and database '${CB_DB_NAME}' provisioned and verified (approval=${CB_PIAM_APPROVAL_ID})."

@@ -11,6 +11,7 @@ test('TextbookGovernanceControlPlane renders Super Admin governance workspace wi
   assert.ok(html.includes('Policy Studio &amp; Versions'));
   assert.ok(html.includes('Prompt Preview &amp; Test Gen'));
   assert.ok(html.includes('QA, Illustrations &amp; Approval'));
+  assert.ok(html.includes('Generation Jobs'));
   assert.ok(html.includes('Governance Audit Log'));
   assert.ok(!html.includes('GEMINI_API_KEY'));
   assert.ok(!/AIza[0-9A-Za-z_-]{20,}/.test(html));

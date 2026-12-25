@@ -138,51 +138,68 @@ export class CentralTextbookCoverageService {
         [textbookId]
       );
 
-      // Count ONLY mappings linked to non-empty sections (never joins curriculum tables directly)
+      // Count ONLY mappings linked to non-empty authored sections (NEVER count section_id IS NULL outline-only mappings)
       const mappedRes = await client.query<{
         mapped_objectives: string;
         covered_topics: string;
         verified_objectives?: string;
         partial_objectives?: string;
+        covered_topic_ids?: string[] | null;
+        section_addressed_objective_ids?: string[] | null;
+        verified_objective_ids?: string[] | null;
+        partial_objective_ids?: string[] | null;
       }>(
         `SELECT
            count(DISTINCT m.learning_objective_id)::text AS mapped_objectives,
            count(DISTINCT m.topic_id)::text AS covered_topics,
            count(DISTINCT m.learning_objective_id) FILTER (
-             WHERE s.id IS NOT NULL
-               AND length(trim(COALESCE(s.content_markdown, ''))) >= 180
+             WHERE length(trim(COALESCE(s.content_markdown, ''))) >= 180
                AND m.mapping_strength = 'primary'
            )::text AS verified_objectives,
            count(DISTINCT m.learning_objective_id) FILTER (
-             WHERE s.id IS NOT NULL
-               AND (length(trim(COALESCE(s.content_markdown, ''))) < 180 OR m.mapping_strength = 'supporting')
-           )::text AS partial_objectives
+             WHERE length(trim(COALESCE(s.content_markdown, ''))) < 180
+                OR m.mapping_strength = 'supporting'
+           )::text AS partial_objectives,
+           COALESCE(array_agg(DISTINCT m.topic_id) FILTER (WHERE m.topic_id IS NOT NULL), ARRAY[]::text[]) AS covered_topic_ids,
+           COALESCE(array_agg(DISTINCT m.learning_objective_id), ARRAY[]::text[]) AS section_addressed_objective_ids,
+           COALESCE(array_agg(DISTINCT m.learning_objective_id) FILTER (
+             WHERE length(trim(COALESCE(s.content_markdown, ''))) >= 180
+               AND m.mapping_strength = 'primary'
+           ), ARRAY[]::text[]) AS verified_objective_ids,
+           COALESCE(array_agg(DISTINCT m.learning_objective_id) FILTER (
+             WHERE length(trim(COALESCE(s.content_markdown, ''))) < 180
+                OR m.mapping_strength = 'supporting'
+           ), ARRAY[]::text[]) AS partial_objective_ids
          FROM production.central_textbook_objective_mappings m
-         LEFT JOIN production.central_textbook_sections s ON s.id = m.section_id
+         INNER JOIN production.central_textbook_sections s
+           ON s.id = m.section_id
+          AND s.textbook_id = m.textbook_id
          WHERE m.textbook_id = $1
-           AND (m.section_id IS NULL OR length(trim(COALESCE(s.content_markdown, ''))) >= 40)`,
+           AND m.section_id IS NOT NULL
+           AND length(trim(COALESCE(s.content_markdown, ''))) >= 40`,
         [textbookId]
       );
 
       const topicsIncludedInOutline = outlineTopicIds.size;
       const chaptersWithSections = Number(sectionsRes.rows[0]?.chapter_count_with_sections ?? 0);
-      const mappedFromTable = Number(mappedRes.rows[0]?.mapped_objectives ?? 0);
-      const coveredTopicsFromTable = Number(mappedRes.rows[0]?.covered_topics ?? 0);
-      const verifiedFromTable = mappedRes.rows[0]?.verified_objectives !== undefined
-        ? Number(mappedRes.rows[0].verified_objectives)
+      const mappedRow = mappedRes.rows[0];
+      const mappedFromTable = Number(mappedRow?.mapped_objectives ?? 0);
+      const coveredTopicsFromTable = Number(mappedRow?.covered_topics ?? 0);
+      const verifiedFromTable = mappedRow?.verified_objectives !== undefined
+        ? Number(mappedRow.verified_objectives)
         : mappedFromTable;
-      const partialFromTable = mappedRes.rows[0]?.partial_objectives !== undefined
-        ? Number(mappedRes.rows[0].partial_objectives)
+      const partialFromTable = mappedRow?.partial_objectives !== undefined
+        ? Number(mappedRow.partial_objectives)
         : 0;
 
       // Never inflate section coverage with outline-only presence when 0 sections exist
       const topicsCoveredBySections =
         chaptersWithSections > 0
           ? Math.min(totalRequiredTopics || Math.max(coveredTopicsFromTable, topicsIncludedInOutline), coveredTopicsFromTable)
-          : coveredTopicsFromTable;
+          : 0;
 
       const objectivesAssignedToChapters = assignedObjectiveIds.size;
-      const objectivesAddressedBySections = mappedFromTable;
+      const objectivesAddressedBySections = chaptersWithSections > 0 ? mappedFromTable : 0;
       const objectivesVerified = Math.min(objectivesAddressedBySections, verifiedFromTable);
       const objectivesPartiallyAddressed = Math.max(
         0,
@@ -220,17 +237,44 @@ export class CentralTextbookCoverageService {
         );
       }
 
+      // Compute coveragePercentage strictly from independently verified substantive coverage
+      // so outline-only or partially-addressed content never inflates coverage to 100%.
       const denominator = totalLearningObjectives > 0 ? totalLearningObjectives : Math.max(1, totalRequiredTopics);
-      const numerator = totalLearningObjectives > 0 ? objectivesMappedToContent : topicsCoveredBySections;
+      const numerator = totalLearningObjectives > 0 ? objectivesVerified : topicsCoveredBySections;
       const coveragePercentage = Math.min(100, Number(((numerator / denominator) * 100).toFixed(2)));
 
       const sectionsAwaitingReview = Number(sectionsRes.rows[0]?.awaiting_review ?? 0);
       const approvedContentCount = Number(sectionsRes.rows[0]?.approved_count ?? 0);
       const rejectedContentCount = Number(sectionsRes.rows[0]?.rejected_count ?? 0);
 
-      const breakdown: Partial<CentralTextbookCoverageBreakdown> = {
+      const contentCoveredTopicIds = Array.isArray(mappedRow?.covered_topic_ids)
+        ? mappedRow.covered_topic_ids.map(String)
+        : [];
+      const contentCoveredTopicSet = new Set(contentCoveredTopicIds);
+      const sectionAddressedObjectiveIds = Array.isArray(mappedRow?.section_addressed_objective_ids)
+        ? mappedRow.section_addressed_objective_ids.map(String)
+        : [];
+      const verifiedObjectiveIds = Array.isArray(mappedRow?.verified_objective_ids)
+        ? mappedRow.verified_objective_ids.map(String)
+        : [];
+      const verifiedObjectiveSet = new Set(verifiedObjectiveIds);
+      const partiallyAddressedObjectiveIds = Array.isArray(mappedRow?.partial_objective_ids)
+        ? mappedRow.partial_objective_ids.map(String).filter(id => !verifiedObjectiveSet.has(id))
+        : [];
+      const addressedSet = new Set(sectionAddressedObjectiveIds);
+
+      const breakdown: CentralTextbookCoverageBreakdown = {
         outlineTopicIds: Array.from(outlineTopicIds),
-        assignedObjectiveIds: Array.from(assignedObjectiveIds)
+        contentCoveredTopicIds,
+        missingTopicIds: Array.from(outlineTopicIds).filter(id => !contentCoveredTopicSet.has(id)),
+        assignedObjectiveIds: Array.from(assignedObjectiveIds),
+        sectionAddressedObjectiveIds,
+        verifiedObjectiveIds,
+        partiallyAddressedObjectiveIds,
+        missingObjectiveIds: Array.from(assignedObjectiveIds).filter(id => !addressedSet.has(id)),
+        fabricatedObjectiveIds: [],
+        fabricatedTopicIds: [],
+        wrongChapterObjectiveMappings: []
       };
 
       const upserted = await client.query(

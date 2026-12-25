@@ -302,10 +302,20 @@ test('privileged-execution-triggers.yaml enforces native human approval, zero PR
       name: 'curriculum-provision-postgresql-databases',
       configFile: 'deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml',
       sa: CANONICAL_DEPLOYER_SA
+    },
+    {
+      name: 'curriculum-scme-cloud-sql-provision',
+      configFile: 'deploy/cloud-build/provision-scme-cloud-sql.cloudbuild.yaml',
+      sa: CANONICAL_DEPLOYER_SA
+    },
+    {
+      name: 'curriculum-scme-database-migration',
+      configFile: 'deploy/cloud-build/migrate-scme-database.cloudbuild.yaml',
+      sa: CANONICAL_DEPLOYER_SA
     }
   ];
 
-  // Exactly 4 approvalRequired: true declarations in active YAML (one per trigger)
+  // Exactly 6 approvalRequired: true declarations in active YAML (one per trigger)
   const approvalMatches = active.match(/^\s+approvalRequired:\s*true$/gm) ?? [];
   assert.equal(approvalMatches.length, expectedTriggers.length, 'Every privileged trigger must require native Cloud Build approval');
 

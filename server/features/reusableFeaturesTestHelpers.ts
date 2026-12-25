@@ -32,6 +32,10 @@ export interface MockReusableFeaturesState {
   cbtSubmissions: Array<Record<string, unknown>>;
   cbtMarkingRecords: Array<Record<string, unknown>>;
   cbtPublications: Array<Record<string, unknown>>;
+  examResultRecords: Array<Record<string, unknown>>;
+  examResultScoreAuditLogs: Array<Record<string, unknown>>;
+  examResultAppeals: Array<Record<string, unknown>>;
+  instanceExamSnapshots: Array<Record<string, unknown>>;
   feeSchedules: Array<Record<string, unknown>>;
   studentInvoices: Array<Record<string, unknown>>;
   invoiceLineItems: Array<Record<string, unknown>>;
@@ -170,6 +174,10 @@ export function createMockReusableFeaturesPool(): {
     cbtSubmissions: [],
     cbtMarkingRecords: [],
     cbtPublications: [],
+    examResultRecords: [],
+    examResultScoreAuditLogs: [],
+    examResultAppeals: [],
+    instanceExamSnapshots: [],
     feeSchedules: [],
     studentInvoices: [],
     invoiceLineItems: [],
@@ -659,6 +667,16 @@ export function createMockReusableFeaturesPool(): {
       const row = state.cbtExams.find(e => e.tenant_id === values[0] && e.application_instance_id === values[1] && e.id === values[2]);
       return qr<R>((row ? [row] : []) as unknown as R[]);
     }
+    if (sql.includes("FROM production.cbt_exams WHERE tenant_id = $1 AND application_instance_id = $2 AND status IN ('published', 'in_progress', 'closed')")) {
+      return qr<R>(
+        state.cbtExams.filter(
+          e =>
+            e.tenant_id === values[0] &&
+            e.application_instance_id === values[1] &&
+            ['published', 'in_progress', 'closed'].includes(String(e.status))
+        ) as unknown as R[]
+      );
+    }
     if (sql.includes('FROM production.cbt_exams WHERE tenant_id = $1 AND application_instance_id = $2')) {
       return qr<R>(state.cbtExams.filter(e => e.tenant_id === values[0] && e.application_instance_id === values[1]) as unknown as R[]);
     }
@@ -712,6 +730,22 @@ export function createMockReusableFeaturesPool(): {
     if (sql.includes("FROM production.cbt_candidate_sessions WHERE tenant_id = $1 AND exam_id = $2 AND student_id = $3 AND status IN ('active', 'paused')")) {
       const rows = state.cbtSessions.filter(
         s => s.tenant_id === values[0] && s.exam_id === values[1] && s.student_id === values[2] && ['active', 'paused'].includes(String(s.status))
+      );
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.includes('FROM production.cbt_candidate_sessions WHERE tenant_id = $1 AND exam_id = $2 AND student_id = $3')) {
+      const rows = state.cbtSessions
+        .filter(s => s.tenant_id === values[0] && s.exam_id === values[1] && s.student_id === values[2])
+        .sort((a, b) => new Date(String(b.started_at || 0)).getTime() - new Date(String(a.started_at || 0)).getTime());
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.includes('FROM production.instance_exam_snapshots')) {
+      const rows = state.instanceExamSnapshots.filter(
+        s =>
+          s.tenant_id === values[0] &&
+          s.application_instance_id === values[1] &&
+          (s.id === values[2] || s.exam_configuration_id === values[2]) &&
+          s.publication_status === 'published'
       );
       return qr<R>(rows as unknown as R[]);
     }
@@ -920,6 +954,272 @@ export function createMockReusableFeaturesPool(): {
       if (idx >= 0) state.cbtPublications[idx] = rec;
       else state.cbtPublications.push(rec);
       return qr<R>([rec as unknown as R], 'INSERT', 1);
+    }
+
+    // ---- Staged Exam Results, Immutable Audit Trail & Appeals (Migration 097) ----
+    if (sql.includes("SELECT COUNT(*)::text AS cnt FROM production.exam_result_records WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3 AND workflow_status IN ('draft', 'marked', 'moderated')")) {
+      const cnt = state.examResultRecords.filter(
+        r =>
+          r.tenant_id === values[0] &&
+          r.application_instance_id === values[1] &&
+          r.exam_id === values[2] &&
+          ['draft', 'marked', 'moderated'].includes(String(r.workflow_status))
+      ).length;
+      return qr<R>([{ cnt: String(cnt) } as unknown as R]);
+    }
+    if (sql.includes("FROM production.exam_result_records WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3 AND workflow_status IN ('marked', 'moderated')")) {
+      const rows = state.examResultRecords.filter(
+        r =>
+          r.tenant_id === values[0] &&
+          r.application_instance_id === values[1] &&
+          r.exam_id === values[2] &&
+          ['marked', 'moderated'].includes(String(r.workflow_status))
+      );
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.includes("FROM production.exam_result_records WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3 AND workflow_status = 'approved'")) {
+      const rows = state.examResultRecords.filter(
+        r =>
+          r.tenant_id === values[0] &&
+          r.application_instance_id === values[1] &&
+          r.exam_id === values[2] &&
+          r.workflow_status === 'approved'
+      );
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.includes("FROM production.exam_result_records WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3 AND student_id = $4 AND workflow_status IN ('published', 'reissued')")) {
+      const row = state.examResultRecords.find(
+        r =>
+          r.tenant_id === values[0] &&
+          r.application_instance_id === values[1] &&
+          r.exam_id === values[2] &&
+          r.student_id === values[3] &&
+          ['published', 'reissued'].includes(String(r.workflow_status))
+      );
+      return qr<R>((row ? [row] : []) as unknown as R[]);
+    }
+    if (sql.includes('FROM production.exam_result_records WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3')) {
+      const row = state.examResultRecords.find(
+        r => r.tenant_id === values[0] && r.application_instance_id === values[1] && r.id === values[2]
+      );
+      return qr<R>((row ? [row] : []) as unknown as R[]);
+    }
+    if (sql.includes('FROM production.exam_result_records WHERE tenant_id = $1 AND exam_id = $2 AND student_id = $3')) {
+      const row = state.examResultRecords.find(
+        r => r.tenant_id === values[0] && r.exam_id === values[1] && r.student_id === values[2]
+      );
+      return qr<R>((row ? [row] : []) as unknown as R[]);
+    }
+    if (sql.includes('FROM production.exam_result_records WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3')) {
+      const rows = state.examResultRecords
+        .filter(r => r.tenant_id === values[0] && r.application_instance_id === values[1] && r.exam_id === values[2])
+        .sort((a, b) => Number(b.total_score || 0) - Number(a.total_score || 0));
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.startsWith('INSERT INTO production.exam_result_records')) {
+      const idx = state.examResultRecords.findIndex(
+        r => r.tenant_id === values[0] && r.exam_id === values[3] && r.student_id === values[7]
+      );
+      const now = new Date();
+      const existing = idx >= 0 ? state.examResultRecords[idx] : null;
+      const rec = {
+        id: existing ? existing.id : randomUUID(),
+        tenant_id: values[0],
+        school_id: values[1],
+        application_instance_id: values[2],
+        exam_id: values[3],
+        exam_configuration_id: values[4],
+        exam_snapshot_id: values[5],
+        session_id: values[6],
+        student_id: values[7],
+        student_name: values[8],
+        student_email: values[9],
+        objective_score: Number(values[10]),
+        subjective_score: Number(values[11]),
+        moderation_adjustment: 0,
+        total_score: Number(values[12]),
+        max_score: Number(values[13]),
+        percentage: Number(values[14]),
+        grade_letter: values[15],
+        grade_remark: values[16],
+        passed: Boolean(values[17]),
+        rubric_breakdown: typeof values[18] === 'string' ? JSON.parse(values[18]) : values[18],
+        examiner_notes: values[19],
+        moderator_notes: existing?.moderator_notes ?? null,
+        workflow_status: 'marked',
+        marked_by: values[20],
+        marked_at: now,
+        moderated_by: existing?.moderated_by ?? null,
+        moderated_at: existing?.moderated_at ?? null,
+        approved_by: existing?.approved_by ?? null,
+        approved_at: existing?.approved_at ?? null,
+        published_by: existing?.published_by ?? null,
+        published_at: existing?.published_at ?? null,
+        result_version: Number(existing?.result_version || 1),
+        publication_checksum: existing?.publication_checksum ?? null,
+        created_at: existing?.created_at ?? now,
+        updated_at: now
+      };
+      if (idx >= 0) state.examResultRecords[idx] = rec;
+      else state.examResultRecords.push(rec);
+      return qr<R>([rec as unknown as R], 'INSERT', 1);
+    }
+    if (sql.startsWith('UPDATE production.exam_result_records SET moderation_adjustment = $4')) {
+      const rec = state.examResultRecords.find(
+        r => r.tenant_id === values[0] && r.application_instance_id === values[1] && r.id === values[2]
+      );
+      if (rec) {
+        rec.moderation_adjustment = Number(values[3]);
+        rec.total_score = Number(values[4]);
+        rec.percentage = Number(values[5]);
+        rec.grade_letter = values[6];
+        rec.grade_remark = values[7];
+        rec.passed = Boolean(values[8]);
+        rec.moderator_notes = values[9];
+        rec.workflow_status = 'moderated';
+        rec.moderated_by = values[10];
+        rec.moderated_at = new Date();
+        rec.updated_at = new Date();
+      }
+      return qr<R>((rec ? [rec] : []) as unknown as R[], 'UPDATE', rec ? 1 : 0);
+    }
+    if (sql.startsWith("UPDATE production.exam_result_records SET workflow_status = 'approved'")) {
+      const rec = state.examResultRecords.find(
+        r => r.tenant_id === values[0] && r.application_instance_id === values[1] && r.id === values[2]
+      );
+      if (rec) {
+        rec.workflow_status = 'approved';
+        rec.approved_by = values[3];
+        rec.approved_at = new Date();
+        rec.updated_at = new Date();
+      }
+      return qr<R>((rec ? [rec] : []) as unknown as R[], 'UPDATE', rec ? 1 : 0);
+    }
+    if (sql.startsWith("UPDATE production.exam_result_records SET workflow_status = 'published'")) {
+      const rec = state.examResultRecords.find(
+        r => r.tenant_id === values[0] && r.application_instance_id === values[1] && r.id === values[2]
+      );
+      if (rec) {
+        rec.workflow_status = 'published';
+        rec.published_by = values[3];
+        rec.published_at = new Date();
+        rec.publication_checksum = values[4];
+        rec.updated_at = new Date();
+      }
+      return qr<R>((rec ? [rec] : []) as unknown as R[], 'UPDATE', rec ? 1 : 0);
+    }
+    if (sql.startsWith("UPDATE production.exam_result_records SET workflow_status = 'under_appeal'")) {
+      const rec = state.examResultRecords.find(
+        r => r.tenant_id === values[0] && r.application_instance_id === values[1] && r.id === values[2]
+      );
+      if (rec) {
+        rec.workflow_status = 'under_appeal';
+        rec.updated_at = new Date();
+      }
+      return qr<R>((rec ? [rec] : []) as unknown as R[], 'UPDATE', rec ? 1 : 0);
+    }
+    if (sql.startsWith('UPDATE production.exam_result_records SET total_score = $4')) {
+      const rec = state.examResultRecords.find(
+        r => r.tenant_id === values[0] && r.application_instance_id === values[1] && r.id === values[2]
+      );
+      if (rec) {
+        rec.total_score = Number(values[3]);
+        rec.percentage = Number(values[4]);
+        rec.grade_letter = values[5];
+        rec.grade_remark = values[6];
+        rec.passed = Boolean(values[7]);
+        rec.workflow_status = values[8];
+        rec.result_version = Number(values[9]);
+        rec.publication_checksum = values[10];
+        rec.updated_at = new Date();
+      }
+      return qr<R>((rec ? [rec] : []) as unknown as R[], 'UPDATE', rec ? 1 : 0);
+    }
+    if (sql.startsWith('INSERT INTO production.exam_result_score_audit_logs')) {
+      const isFixedAction = !sql.includes('VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)');
+      const actionMatch = sql.match(/'(moderation_adjustment|approval|publication|appeal_resolution)'/);
+      const rec = isFixedAction
+        ? {
+            id: randomUUID(),
+            tenant_id: values[0],
+            application_instance_id: values[1],
+            result_record_id: values[2],
+            exam_id: values[3],
+            student_id: values[4],
+            action: actionMatch ? actionMatch[1] : 'manual_score_update',
+            previous_total_score: values[5],
+            new_total_score: values[6],
+            previous_grade: values[7],
+            new_grade: values[8],
+            reason: values[9],
+            actor_user_id: values[10],
+            actor_role: values[11],
+            created_at: new Date()
+          }
+        : {
+            id: randomUUID(),
+            tenant_id: values[0],
+            application_instance_id: values[1],
+            result_record_id: values[2],
+            exam_id: values[3],
+            student_id: values[4],
+            action: values[5],
+            previous_total_score: values[6],
+            new_total_score: values[7],
+            previous_grade: values[8],
+            new_grade: values[9],
+            reason: values[10],
+            actor_user_id: values[11],
+            actor_role: values[12],
+            created_at: new Date()
+          };
+      state.examResultScoreAuditLogs.push(rec);
+      return qr<R>([rec as unknown as R], 'INSERT', 1);
+    }
+    if (sql.includes('FROM production.exam_result_score_audit_logs WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3')) {
+      const rows = state.examResultScoreAuditLogs.filter(
+        l => l.tenant_id === values[0] && l.application_instance_id === values[1] && l.exam_id === values[2]
+      );
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.startsWith('INSERT INTO production.exam_result_appeals')) {
+      const rec = {
+        id: randomUUID(),
+        tenant_id: values[0],
+        application_instance_id: values[1],
+        result_record_id: values[2],
+        exam_id: values[3],
+        student_id: values[4],
+        reason: values[5],
+        status: 'submitted',
+        original_score: Number(values[6]),
+        revised_score: null as number | null,
+        reviewer_user_id: null as string | null,
+        resolution_notes: null as string | null,
+        submitted_at: new Date(),
+        resolved_at: null as Date | null
+      };
+      state.examResultAppeals.push(rec);
+      return qr<R>([rec as unknown as R], 'INSERT', 1);
+    }
+    if (sql.includes('FROM production.exam_result_appeals WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3')) {
+      const row = state.examResultAppeals.find(
+        a => a.tenant_id === values[0] && a.application_instance_id === values[1] && a.id === values[2]
+      );
+      return qr<R>((row ? [row] : []) as unknown as R[]);
+    }
+    if (sql.startsWith('UPDATE production.exam_result_appeals SET status = $4')) {
+      const a = state.examResultAppeals.find(
+        x => x.tenant_id === values[0] && x.application_instance_id === values[1] && x.id === values[2]
+      );
+      if (a) {
+        a.status = values[3];
+        a.revised_score = Number(values[4]);
+        a.reviewer_user_id = values[5];
+        a.resolution_notes = values[6];
+        a.resolved_at = new Date();
+      }
+      return qr<R>((a ? [a] : []) as unknown as R[], 'UPDATE', a ? 1 : 0);
     }
 
     // ---- Bursary PSP Multi-Split ----

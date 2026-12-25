@@ -83,6 +83,17 @@ export interface StandaloneScmeRuntimeOptions {
   deferInitialization?: boolean;
 }
 
+export interface ScmeComponentHealthSummary {
+  readonly applicationLiveness: boolean;
+  readonly databaseConnectivity: boolean;
+  readonly databaseSchemaReadiness: boolean;
+  readonly migrationCompleteness: boolean;
+  readonly cryptographicServiceReadiness: boolean;
+  readonly secretManagementReadiness: boolean;
+  readonly auditIntegrity: boolean;
+  readonly overallReady: boolean;
+}
+
 export interface StandaloneScmeRuntime {
   app: Express;
   config: ScmeRuntimeConfig;
@@ -91,6 +102,7 @@ export interface StandaloneScmeRuntime {
   auditBackend: ScmeOperationalAuditBackend;
   allowedCallerServiceAccounts: string[];
   initialize: () => Promise<void>;
+  evaluateHealthComponents: () => Promise<ScmeComponentHealthSummary>;
   isReady: () => Promise<boolean>;
   isShuttingDown: () => boolean;
   shutdown: (timeoutMs?: number) => Promise<{
@@ -277,36 +289,73 @@ export async function createStandaloneScmeRuntime(
     fallbackAuthMiddleware
   });
 
-  // Safe readiness evaluation for Cloud Run `/readyz` (never leaks secrets or internal details)
-  const isReady = async (): Promise<boolean> => {
-    if (shuttingDown || !initialized || initializationError) {
-      return false;
-    }
+  // Component-level safe readiness evaluation for Cloud Run `/readyz` (Section 8.4)
+  // Distinguishes liveness, DB connectivity, schema readiness, migration completeness,
+  // cryptographic service readiness, and secret-management readiness — ZERO sensitive details leaked.
+  const evaluateHealthComponents = async (): Promise<ScmeComponentHealthSummary> => {
+    const applicationLiveness = !shuttingDown;
     const initReport = scmeService.getInitializationReport();
-    if (initReport.requireDurableHydration && initReport.state !== 'ready') {
-      return false;
-    }
-    if (strictProduction) {
-      const kmsManager = scmeService.encryptionProvider.getKmsManager();
-      if (!kmsManager || !kmsManager.isConfigured()) {
-        return false;
-      }
-    }
+
+    let databaseConnectivity = initialized && !initializationError;
     if (dbRuntime) {
       const dbHealth = await dbRuntime.healthCheck();
-      if (!dbHealth.configured || !dbHealth.connectionVerified) {
-        return false;
-      }
+      databaseConnectivity = Boolean(dbHealth.configured && dbHealth.connectionVerified);
+    } else if (initReport.requireDurableHydration) {
+      databaseConnectivity = Boolean(initReport.dbConnectivityVerified);
     }
+
+    const databaseSchemaReadiness = initReport.requireDurableHydration
+      ? initReport.state === 'ready' &&
+        initReport.missingTables.length === 0 &&
+        initReport.outboxSchemaVerified !== false
+      : initialized && !initializationError;
+
+    const migrationCompleteness = initReport.requireDurableHydration
+      ? initReport.state === 'ready' &&
+        initReport.migrationsVerified &&
+        initReport.missingMigrations.length === 0
+      : initialized && !initializationError;
+
+    const kmsManager = scmeService.encryptionProvider.getKmsManager();
+    const cryptographicServiceReadiness = strictProduction
+      ? Boolean(kmsManager && kmsManager.isConfigured())
+      : Boolean(scmeService.encryptionProvider);
+
     const persistenceHealth = await scmeService.getPersistenceHealthAsync();
-    if (persistenceHealth.status === 'degraded') {
-      return false;
-    }
-    const auditIntegrity = auditBackend.verifyLedgerIntegrity();
-    if (!auditIntegrity.isValid) {
-      return false;
-    }
-    return true;
+    const secretManagementReadiness =
+      initialized &&
+      !initializationError &&
+      persistenceHealth.status !== 'degraded' &&
+      (!strictProduction || config.secretManagerEnabled);
+
+    const auditIntegrity = auditBackend.verifyLedgerIntegrity().isValid;
+
+    const overallReady =
+      applicationLiveness &&
+      initialized &&
+      !initializationError &&
+      databaseConnectivity &&
+      databaseSchemaReadiness &&
+      migrationCompleteness &&
+      cryptographicServiceReadiness &&
+      secretManagementReadiness &&
+      auditIntegrity;
+
+    return {
+      applicationLiveness,
+      databaseConnectivity,
+      databaseSchemaReadiness,
+      migrationCompleteness,
+      cryptographicServiceReadiness,
+      secretManagementReadiness,
+      auditIntegrity,
+      overallReady
+    };
+  };
+
+  const isReady = async (): Promise<boolean> => {
+    const components = await evaluateHealthComponents();
+    return components.overallReady;
   };
 
   // Step 12–14: Build dedicated Express app with zero frontend/Unified Backend coupling
@@ -328,12 +377,13 @@ export async function createStandaloneScmeRuntime(
     next();
   });
 
-  // Minimal unauthenticated liveness probes (non-secret deployment identity only)
+  // Minimal unauthenticated liveness probes (application process liveness ONLY — never proof of DB readiness)
   const livenessHandler = (_req: Request, res: Response) => {
     res.status(200).json({
       success: true,
       service: SCME_SERVICE_NAME,
       runtime: SCME_SERVICE_NAME,
+      probe: 'liveness',
       projectId: process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4',
       region: process.env.GCP_REGION || 'europe-west1',
       revision: process.env.K_REVISION || 'local-dev',
@@ -342,17 +392,26 @@ export async function createStandaloneScmeRuntime(
       timestamp: new Date().toISOString()
     });
   };
+  app.get('/livez', livenessHandler);
   app.get('/healthz', livenessHandler);
   app.get(`${SCME_API_PREFIX}/health`, livenessHandler);
 
-  // Safe unauthenticated Cloud Run readiness probe (zero sensitive diagnostics, project IDs, or secrets)
+  // Safe unauthenticated Cloud Run readiness probe (boolean component flags only — zero secrets, hostnames, or key IDs)
   app.get('/readyz', async (_req: Request, res: Response) => {
     try {
-      const ready = await isReady();
-      res.status(ready ? 200 : 503).json({
-        ready,
+      const components = await evaluateHealthComponents();
+      res.status(components.overallReady ? 200 : 503).json({
+        ready: components.overallReady,
         service: SCME_SERVICE_NAME,
-        status: ready ? 'ready' : 'not_ready',
+        status: components.overallReady ? 'ready' : 'not_ready',
+        checks: {
+          applicationLiveness: components.applicationLiveness,
+          databaseConnectivity: components.databaseConnectivity,
+          databaseSchemaReadiness: components.databaseSchemaReadiness,
+          migrationCompleteness: components.migrationCompleteness,
+          cryptographicServiceReadiness: components.cryptographicServiceReadiness,
+          secretManagementReadiness: components.secretManagementReadiness
+        },
         timestamp: new Date().toISOString()
       });
     } catch {
@@ -360,6 +419,14 @@ export async function createStandaloneScmeRuntime(
         ready: false,
         service: SCME_SERVICE_NAME,
         status: 'not_ready',
+        checks: {
+          applicationLiveness: !shuttingDown,
+          databaseConnectivity: false,
+          databaseSchemaReadiness: false,
+          migrationCompleteness: false,
+          cryptographicServiceReadiness: false,
+          secretManagementReadiness: false
+        },
         timestamp: new Date().toISOString()
       });
     }
@@ -467,6 +534,7 @@ export async function createStandaloneScmeRuntime(
     auditBackend,
     allowedCallerServiceAccounts,
     initialize,
+    evaluateHealthComponents,
     isReady,
     isShuttingDown: () => shuttingDown,
     shutdown

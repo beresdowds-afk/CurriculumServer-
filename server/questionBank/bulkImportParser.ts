@@ -112,7 +112,19 @@ const DEFAULT_MAX_ROWS = 500;
 const MAX_XLSX_UNCOMPRESSED_BYTES = 15 * 1024 * 1024; // 15 MB zip-bomb guard
 const MAX_XLSX_ENTRIES = 64;
 
-const VALID_QUESTION_TYPES = new Set<string>(['objective', 'theory', 'practical', 'calculation']);
+const VALID_QUESTION_TYPES = new Set<string>([
+  'objective',
+  'true_false',
+  'fill_in_the_gap',
+  'short_answer',
+  'structured',
+  'theory',
+  'essay',
+  'calculation',
+  'practical',
+  'diagram',
+  'application'
+]);
 const VALID_DIFFICULTIES = new Map<string, QuestionDifficulty>([
   ['easy', 'Easy'],
   ['medium', 'Medium'],
@@ -1004,7 +1016,7 @@ export function parseAndValidateBulkImport(
       errors.push({
         code: 'INVALID_QUESTION_TYPE',
         field: 'questionType',
-        message: `Invalid questionType "${questionTypeRaw}". Must be objective, theory, practical, or calculation.`
+        message: `Invalid questionType "${questionTypeRaw}". Must be one of: ${Array.from(VALID_QUESTION_TYPES).join(', ')}.`
       });
     }
     if (stem.length < 8) {
@@ -1120,12 +1132,29 @@ export function parseAndValidateBulkImport(
           });
         }
       }
+    } else if (questionTypeRaw === 'true_false') {
+      const normTf = correctAnswer.trim().toLowerCase();
+      if (!['true', 'false', 't', 'f'].includes(normTf)) {
+        errors.push({
+          code: 'INVALID_ANSWER_KEY',
+          field: 'correctAnswer',
+          message: `True/False correctAnswer must be "True" or "False" (got "${correctAnswer}").`
+        });
+      }
+    } else if (questionTypeRaw === 'fill_in_the_gap') {
+      if (!correctAnswer) {
+        errors.push({
+          code: 'MISSING_EXPECTED_ANSWER',
+          field: 'correctAnswer',
+          message: 'Fill-in-the-gap questions require a non-empty expected answer.'
+        });
+      }
     } else {
       if (!correctAnswer) {
         errors.push({
           code: 'MISSING_EXPECTED_ANSWER',
           field: 'correctAnswer',
-          message: 'Theory, practical, and calculation questions require an expected/model answer.'
+          message: `${questionTypeRaw} questions require an expected/model answer.`
         });
       }
       if (markingRubric) {
@@ -1137,11 +1166,11 @@ export function parseAndValidateBulkImport(
             message: `Marking criteria total (${sum}) does not equal question marks (${marks}).`
           });
         }
-      } else if (questionTypeRaw === 'theory' || questionTypeRaw === 'practical') {
+      } else if (questionTypeRaw === 'theory' || questionTypeRaw === 'practical' || questionTypeRaw === 'essay' || questionTypeRaw === 'structured') {
         errors.push({
           code: 'MISSING_MARKING_CRITERIA',
           field: 'markingRubric',
-          message: 'Theory and practical questions require structured markingRubric criteria summing to marks.'
+          message: `${questionTypeRaw} questions require structured markingRubric criteria summing to marks.`
         });
       }
     }

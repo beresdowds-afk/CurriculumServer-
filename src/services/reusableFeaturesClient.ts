@@ -231,6 +231,12 @@ export const reusableFeaturesClient = {
         { method: 'POST', body: JSON.stringify(body) },
         instanceId
       ),
+    createExamFromSnapshot: (instanceId: string, body: Record<string, unknown>) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; exam: Record<string, unknown> }>(
+        '/api/v1/cbt/exams/from-snapshot',
+        { method: 'POST', body: JSON.stringify(body) },
+        instanceId
+      ),
     approveExam: (instanceId: string, examId: string, body: { decision: 'approved' | 'rejected'; notes?: string }) =>
       unifiedApiClient.requestSchoolFlow<{ success: boolean; examId: string; status: string }>(
         `/api/v1/cbt/exams/${encodeURIComponent(examId)}/approve`,
@@ -279,6 +285,64 @@ export const reusableFeaturesClient = {
       unifiedApiClient.requestSchoolFlow<Record<string, unknown>>(
         `/api/v1/cbt/marking/${encodeURIComponent(examId)}/publish`,
         { method: 'POST', body: JSON.stringify(body) },
+        instanceId
+      ),
+    listExamResults: (instanceId: string, examId: string) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; results: Record<string, unknown>[] }>(
+        `/api/v1/cbt/exams/${encodeURIComponent(examId)}/results`,
+        { method: 'GET', cache: 'no-store' },
+        instanceId
+      ),
+    getMyPublishedResult: (instanceId: string, examId: string) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; result: Record<string, unknown> }>(
+        `/api/v1/cbt/exams/${encodeURIComponent(examId)}/my-result`,
+        { method: 'GET', cache: 'no-store' },
+        instanceId
+      ),
+    markSubmission: (instanceId: string, examId: string, submissionId: string, body: Record<string, unknown>) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; result: Record<string, unknown> }>(
+        `/api/v1/cbt/exams/${encodeURIComponent(examId)}/submissions/${encodeURIComponent(submissionId)}/mark`,
+        { method: 'POST', body: JSON.stringify(body) },
+        instanceId
+      ),
+    moderateResult: (instanceId: string, resultId: string, body: Record<string, unknown>) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; result: Record<string, unknown> }>(
+        `/api/v1/cbt/results/${encodeURIComponent(resultId)}/moderate`,
+        { method: 'POST', body: JSON.stringify(body) },
+        instanceId
+      ),
+    approveResults: (instanceId: string, examId: string, body: { approvalNotes?: string } = {}) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; examId: string; approvedCount: number; results: Record<string, unknown>[] }>(
+        `/api/v1/cbt/exams/${encodeURIComponent(examId)}/results/approve`,
+        { method: 'POST', body: JSON.stringify(body) },
+        instanceId
+      ),
+    publishApprovedResults: (instanceId: string, examId: string) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; published: boolean; examId: string; candidateCount: number; publicationChecksum: string; results: Record<string, unknown>[] }>(
+        `/api/v1/cbt/exams/${encodeURIComponent(examId)}/results/publish-approved`,
+        { method: 'POST', body: JSON.stringify({}) },
+        instanceId
+      ),
+    submitAppeal: (instanceId: string, resultId: string, body: { reason: string }) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; appeal: Record<string, unknown> }>(
+        `/api/v1/cbt/results/${encodeURIComponent(resultId)}/appeals`,
+        { method: 'POST', body: JSON.stringify(body) },
+        instanceId
+      ),
+    resolveAppeal: (
+      instanceId: string,
+      appealId: string,
+      body: { decision: 'upheld_score_changed' | 'dismissed'; revisedScore?: number; resolutionNotes: string }
+    ) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; appeal: Record<string, unknown>; result: Record<string, unknown> }>(
+        `/api/v1/cbt/appeals/${encodeURIComponent(appealId)}/resolve`,
+        { method: 'POST', body: JSON.stringify(body) },
+        instanceId
+      ),
+    listResultAuditLogs: (instanceId: string, examId: string) =>
+      unifiedApiClient.requestSchoolFlow<{ success: boolean; logs: Record<string, unknown>[] }>(
+        `/api/v1/cbt/exams/${encodeURIComponent(examId)}/results/audit`,
+        { method: 'GET', cache: 'no-store' },
         instanceId
       )
   },

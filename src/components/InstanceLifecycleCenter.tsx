@@ -8,6 +8,7 @@ import {
   CustomerSelfServiceRequest
 } from '../types/instanceLifecycle';
 import { instanceLifecycleClient } from '../services/instanceLifecycleClient';
+import { UnifiedSchoolLifecyclePanel } from './UnifiedSchoolLifecyclePanel';
 import {
   Server,
   Activity,
@@ -41,7 +42,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
   const [instances, setInstances] = useState<GovernedInstanceRecord[]>([]);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>(initialInstanceId || '');
   const [loading, setLoading] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<'governance' | 'versioning' | 'migration' | 'monitoring' | 'self_service'>('governance');
+  const [activeTab, setActiveTab] = useState<'governance' | 'composition_lifecycle' | 'versioning' | 'migration' | 'monitoring' | 'self_service'>('governance');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [pendingRollbackConfirm, setPendingRollbackConfirm] = useState(false);
 
@@ -371,6 +372,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
           <div className="flex items-center gap-2 border-b border-slate-800 pb-2 overflow-x-auto">
             {[
               { id: 'governance', label: 'Lifecycle & Transitions', icon: ShieldCheck },
+              { id: 'composition_lifecycle', label: 'Provisioning & Composition Lifecycle', icon: Sparkles },
               { id: 'versioning', label: 'Version Rollout & Rollback', icon: Layers },
               { id: 'migration', label: 'Architecture Migration', icon: Server },
               { id: 'monitoring', label: 'Real-Time Monitoring', icon: Activity },
@@ -399,6 +401,16 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
               );
             })}
           </div>
+
+          {/* TAB 1B: UNIFIED PROVISIONING & COMPOSITION LIFECYCLE (MODE A & MODE B) */}
+          {activeTab === 'composition_lifecycle' && (
+            <UnifiedSchoolLifecyclePanel
+              tenantId={currentInstance.tenantId}
+              schoolId={currentInstance.instanceId}
+              applicationInstanceId={currentInstance.instanceId}
+              schoolName={currentInstance.organizationName}
+            />
+          )}
 
           {/* TAB 1: LIFECYCLE GOVERNANCE & STATE TRANSITIONS */}
           {activeTab === 'governance' && (

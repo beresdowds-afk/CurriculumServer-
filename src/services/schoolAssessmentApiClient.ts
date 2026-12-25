@@ -2,6 +2,7 @@ import type {
   AssessmentGenerationJobDto,
   ConfidentialAnswerKeyDto,
   ConfidentialMarkingSchemeEntryDto,
+  ExamCompositionValidationResult,
   GeneratedAssessmentQuestionDto,
   GenerateSchoolAssessmentRequest,
   GenerateSchoolQuestionsRequest,
@@ -697,6 +698,63 @@ export const schoolAssessmentApiClient = {
       applicationInstanceId
     );
     return res.jobs || [];
+  },
+
+  async resumeGenerationJob(
+    jobId: string,
+    applicationInstanceId?: string
+  ): Promise<QuestionGenerationApiResponse> {
+    return unifiedApiClient.requestSchoolFlow<QuestionGenerationApiResponse>(
+      `/api/v1/assessments/jobs/${encodeURIComponent(jobId)}/resume`,
+      { method: 'POST', body: JSON.stringify({}) },
+      applicationInstanceId
+    );
+  },
+
+  async validateExamComposition(
+    examId: string,
+    constraints?: {
+      expectedQuestionCount?: number;
+      expectedTotalMarks?: number;
+      requiredQuestionTypeCounts?: Record<string, number>;
+      requiredTopicIds?: string[];
+      requiredLearningObjectives?: string[];
+      difficultyMix?: Record<string, number>;
+      cognitiveDistribution?: Record<string, number>;
+    },
+    applicationInstanceId?: string
+  ): Promise<ExamCompositionValidationResult> {
+    const res = await unifiedApiClient.requestSchoolFlow<{
+      success: boolean;
+      validation: ExamCompositionValidationResult;
+    }>(
+      `/api/v1/assessments/exams/${encodeURIComponent(examId)}/validate-composition`,
+      { method: 'POST', body: JSON.stringify(constraints || {}) },
+      applicationInstanceId
+    );
+    return res.validation;
+  },
+
+  async createExamRevision(
+    examId: string,
+    patch?: {
+      title?: string;
+      term?: string;
+      academicSession?: string;
+      durationMinutes?: number;
+      instructions?: string[];
+    },
+    applicationInstanceId?: string
+  ): Promise<SchoolExamConfigurationDto> {
+    const res = await unifiedApiClient.requestSchoolFlow<{
+      success: boolean;
+      exam: SchoolExamConfigurationDto;
+    }>(
+      `/api/v1/assessments/exams/${encodeURIComponent(examId)}/revisions`,
+      { method: 'POST', body: JSON.stringify(patch || {}) },
+      applicationInstanceId
+    );
+    return res.exam;
   },
 
   async getUsageSummary(applicationInstanceId?: string): Promise<SchoolAiUsageSummaryDto> {

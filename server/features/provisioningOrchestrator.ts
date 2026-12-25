@@ -16,6 +16,26 @@ import {
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withControlPlaneTransaction, withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import {
+  PostgresUnifiedProvisioningLifecycleRepository,
+  type UnifiedProvisioningLifecycleStore
+} from '../db/unifiedProvisioningLifecycleRepository';
+import {
+  UnifiedSchoolLifecycleCoordinator,
+  type UnifiedActivationInput,
+  type UnifiedApprovalDecisionInput,
+  type UnifiedDryRunInput,
+  type UnifiedLifecycleExecutionAdapters,
+  type UnifiedModeASubmissionInput,
+  type UnifiedModeBUpgradeInput
+} from '../provisioning/unifiedLifecycleCoordinator';
+import type {
+  CanonicalInstanceCompositionRecord,
+  UnifiedDryRunEvaluationResult,
+  UnifiedLifecycleEventRecord,
+  UnifiedLifecycleRunRecord,
+  UnifiedSchoolLifecycleStatus
+} from '../../packages/shared-types/src/unifiedSchoolLifecycle';
+import {
   evaluateAuthoritativeFeatureReadiness,
   evaluateSevenFeatureReadiness,
   resolveFeatureDependencyGraph,
@@ -240,6 +260,7 @@ export interface FeatureProvisioningOrchestratorOptions {
   cfipreReadinessEvaluator?: CfipreReadinessEvaluatorFn | null;
   piamAdapter?: PiamVerificationAdapter | null;
   lifecycleStore?: SchoolProvisioningLifecycleStore;
+  unifiedLifecycleStore?: UnifiedProvisioningLifecycleStore;
   defaultProjectId?: string;
   defaultRegion?: string;
   defaultExecutionIdentity?: string;
@@ -251,6 +272,8 @@ export class FeatureProvisioningOrchestrator {
   private readonly cfipreReadinessEvaluator: CfipreReadinessEvaluatorFn | null;
   private readonly piamAdapter: PiamVerificationAdapter | null;
   private readonly lifecycleStore: SchoolProvisioningLifecycleStore;
+  private readonly unifiedLifecycleStore: UnifiedProvisioningLifecycleStore;
+  private readonly unifiedLifecycleCoordinator: UnifiedSchoolLifecycleCoordinator;
   private readonly defaultProjectId: string;
   private readonly defaultRegion: string;
   private readonly defaultExecutionIdentity: string;
@@ -265,6 +288,13 @@ export class FeatureProvisioningOrchestrator {
     this.cfipreReadinessEvaluator = options?.cfipreReadinessEvaluator ?? null;
     this.piamAdapter = options?.piamAdapter ?? null;
     this.lifecycleStore = options?.lifecycleStore ?? new InMemorySchoolProvisioningLifecycleStore();
+    this.unifiedLifecycleStore =
+      options?.unifiedLifecycleStore ??
+      new PostgresUnifiedProvisioningLifecycleRepository(this.pool);
+    this.unifiedLifecycleCoordinator = new UnifiedSchoolLifecycleCoordinator(
+      this.unifiedLifecycleStore,
+      this.env
+    );
     this.defaultProjectId = options?.defaultProjectId ?? env.GCP_PROJECT_ID ?? 'curious-subject-477114-e4';
     this.defaultRegion = options?.defaultRegion ?? env.GCP_REGION ?? 'europe-west1';
     this.defaultExecutionIdentity = options?.defaultExecutionIdentity ?? 'curriculum-infra-provisioner';
@@ -3022,5 +3052,131 @@ export class FeatureProvisioningOrchestrator {
     }
     await this.lifecycleStore.save(op);
     return { operation: op, rawInvitationToken: created.rawToken };
+  }
+
+  // ==========================================================================
+  // UNIFIED END-TO-END SCHOOL INSTANCE PROVISIONING (MODE A) &
+  // EXISTING INSTANCE COMPOSITION UPGRADE (MODE B) LIFECYCLE
+  // ==========================================================================
+
+  /**
+   * Non-mutating dry-run evaluation for Mode A or Mode B.
+   */
+  async evaluateUnifiedCompositionDryRun(
+    principal: VerifiedTenantPrincipal,
+    input: UnifiedDryRunInput
+  ): Promise<UnifiedDryRunEvaluationResult> {
+    return this.unifiedLifecycleCoordinator.evaluateDryRun(principal, input);
+  }
+
+  /**
+   * Mode A: Submit a new school application instance provisioning lifecycle request.
+   */
+  async submitUnifiedModeASchoolProvisioning(
+    principal: VerifiedTenantPrincipal,
+    input: UnifiedModeASubmissionInput,
+    adapters: UnifiedLifecycleExecutionAdapters = {}
+  ): Promise<{ run: UnifiedLifecycleRunRecord; idempotentReplay: boolean }> {
+    return this.unifiedLifecycleCoordinator.submitNewSchoolInstance(principal, input, adapters);
+  }
+
+  /**
+   * Mode B: Request an existing school application instance composition upgrade.
+   */
+  async requestUnifiedModeBCompositionUpgrade(
+    principal: VerifiedTenantPrincipal,
+    input: UnifiedModeBUpgradeInput,
+    adapters: UnifiedLifecycleExecutionAdapters = {}
+  ): Promise<{ run: UnifiedLifecycleRunRecord; idempotentReplay: boolean }> {
+    return this.unifiedLifecycleCoordinator.requestExistingInstanceUpgrade(principal, input, adapters);
+  }
+
+  /**
+   * Approve or reject a governed Mode A or Mode B run awaiting internal / PIAM approval.
+   */
+  async approveUnifiedLifecycleRun(
+    principal: VerifiedTenantPrincipal,
+    runId: string,
+    decision: UnifiedApprovalDecisionInput
+  ): Promise<UnifiedLifecycleRunRecord> {
+    return this.unifiedLifecycleCoordinator.approveRun(principal, runId, decision);
+  }
+
+  /**
+   * Execute or resume a Mode A provisioning run or Mode B composition upgrade from checkpoint.
+   */
+  async executeOrResumeUnifiedLifecycleRun(
+    principal: VerifiedTenantPrincipal,
+    runId: string,
+    adapters: UnifiedLifecycleExecutionAdapters = {}
+  ): Promise<UnifiedLifecycleRunRecord> {
+    return this.unifiedLifecycleCoordinator.executeOrResumeRun(principal, runId, adapters);
+  }
+
+  /**
+   * Mode A: Final activation gate check and operational transition.
+   */
+  async activateVerifiedSchoolInstance(
+    principal: VerifiedTenantPrincipal,
+    runId: string,
+    activationInput: UnifiedActivationInput
+  ): Promise<UnifiedLifecycleRunRecord> {
+    return this.unifiedLifecycleCoordinator.activateVerifiedInstance(
+      principal,
+      runId,
+      activationInput
+    );
+  }
+
+  /**
+   * Mode B: Governed rollback for a failed or unverified composition upgrade.
+   */
+  async rollbackFailedCompositionUpgrade(
+    principal: VerifiedTenantPrincipal,
+    runId: string,
+    reason: string,
+    adapters: UnifiedLifecycleExecutionAdapters = {}
+  ): Promise<UnifiedLifecycleRunRecord> {
+    return this.unifiedLifecycleCoordinator.rollbackFailedUpgrade(
+      principal,
+      runId,
+      reason,
+      adapters
+    );
+  }
+
+  async getUnifiedLifecycleRunDetails(
+    principal: VerifiedTenantPrincipal,
+    runId: string
+  ): Promise<{ run: UnifiedLifecycleRunRecord; events: UnifiedLifecycleEventRecord[] } | null> {
+    return this.unifiedLifecycleCoordinator.getRunDetails(principal, runId);
+  }
+
+  async listUnifiedLifecycleRuns(
+    principal: VerifiedTenantPrincipal,
+    filter?: {
+      tenantId?: string;
+      applicationInstanceId?: string;
+      operationMode?: UnifiedLifecycleRunRecord['operationMode'];
+      unifiedStatus?: UnifiedSchoolLifecycleStatus;
+      limit?: number;
+    }
+  ): Promise<UnifiedLifecycleRunRecord[]> {
+    return this.unifiedLifecycleCoordinator.listRuns(principal, filter);
+  }
+
+  async getUnifiedInstanceCompositionHistory(
+    principal: VerifiedTenantPrincipal,
+    tenantId: string,
+    applicationInstanceId: string
+  ): Promise<{
+    activeComposition: CanonicalInstanceCompositionRecord | null;
+    history: CanonicalInstanceCompositionRecord[];
+  }> {
+    return this.unifiedLifecycleCoordinator.getCompositionHistory(
+      principal,
+      tenantId,
+      applicationInstanceId
+    );
   }
 }

@@ -846,7 +846,11 @@ test('Scenario E: Durable worker claims atomically with SKIP LOCKED, reclaims ex
   };
 
   const { pool, queries } = createMockPool((sql, values) => {
-    if (sql.includes('UPDATE production.central_textbook_generation_jobs') && sql.includes('lease_expires_at <= now()')) {
+    if (
+      sql.includes('UPDATE production.central_textbook_generation_jobs') &&
+      sql.includes("SET status = 'paused_for_recovery'") &&
+      sql.includes('lease_expires_at <= now()')
+    ) {
       reclaimCalled = true;
       return {
         rows: [{
@@ -962,12 +966,12 @@ test('Scenario F: Publishing service locks rows inside transaction and blocks te
     (err: unknown) => err instanceof CentralTextbookError && /test generation/i.test(err.message)
   );
 
-  // 2. Block critical QA failure in whole_textbook report
+  // 2. Block critical QA failure in whole_textbook report (canonical central_textbooks.textbook_validation_reports table)
   const badQaPool = createMockPool(sql => {
     if (sql.includes('FROM production.central_textbooks tb') && sql.includes('FOR UPDATE')) {
       return { rows: [makeBaseRow()] };
     }
-    if (sql.includes('FROM production.central_textbook_validation_reports')) {
+    if (sql.includes('FROM central_textbooks.textbook_validation_reports')) {
       return { rows: [{ overall_passed: false, qa_decision: 'reject', critical_failures: [{ code: 'MISSING_MANDATORY_TOPICS' }] }] };
     }
     return { rows: [] };
@@ -977,10 +981,31 @@ test('Scenario F: Publishing service locks rows inside transaction and blocks te
     (err: unknown) => err instanceof CentralTextbookError && err.code === 'APPROVAL_REQUIRED'
   );
 
-  // 3. Block incomplete mandatory curriculum coverage
+  // 2b. Block AI-generated textbook with ZERO whole_textbook QA report rows (fail closed)
+  const missingQaPool = createMockPool(sql => {
+    if (sql.includes('FROM production.central_textbooks tb') && sql.includes('FOR UPDATE')) {
+      return { rows: [makeBaseRow()] };
+    }
+    if (sql.includes('FROM central_textbooks.textbook_validation_reports')) {
+      return { rows: [] };
+    }
+    return { rows: [] };
+  }).pool;
+  await assert.rejects(
+    () => new CentralTextbookPublishingService(missingQaPool).publishTextbook(superAdmin(), 'tb-pub-1'),
+    (err: unknown) =>
+      err instanceof CentralTextbookError &&
+      err.code === 'APPROVAL_REQUIRED' &&
+      /whole-textbook QA report/i.test(err.message)
+  );
+
+  // 3. Block incomplete verified curriculum coverage (including partially addressed objectives)
   const lowCovPool = createMockPool(sql => {
     if (sql.includes('FROM production.central_textbooks tb') && sql.includes('FOR UPDATE')) {
       return { rows: [makeBaseRow()] };
+    }
+    if (sql.includes('FROM central_textbooks.textbook_validation_reports')) {
+      return { rows: [{ overall_passed: true, qa_decision: 'eligible_for_review_and_approval', critical_failures: [] }] };
     }
     if (sql.includes('FROM production.central_textbook_chapters')) {
       return { rows: [{ id: 'ch-1', chapter_number: 1, title: 'Ch 1', summary: 'S' }] };
@@ -989,19 +1014,34 @@ test('Scenario F: Publishing service locks rows inside transaction and blocks te
       return { rows: [{ id: 'sec-1', chapter_id: 'ch-1', section_number: 1, title: 'Sec 1', content_markdown: 'Body', review_status: 'approved' }] };
     }
     if (sql.includes('FROM production.central_textbook_coverage_manifests')) {
-      return { rows: [{ total_learning_objectives: 5, objectives_mapped_to_content: 3, coverage_percentage: 60 }] };
+      return {
+        rows: [
+          {
+            total_learning_objectives: 5,
+            objectives_mapped_to_content: 5,
+            objectives_verified: 3,
+            objectives_partially_addressed: 2,
+            objectives_missing: 0,
+            coverage_percentage: 60,
+            missing_requirements: []
+          }
+        ]
+      };
     }
     return { rows: [] };
   }).pool;
   await assert.rejects(
     () => new CentralTextbookPublishingService(lowCovPool).publishTextbook(superAdmin(), 'tb-pub-1'),
-    (err: unknown) => err instanceof CentralTextbookError && /incomplete mandatory curriculum coverage/i.test(err.message)
+    (err: unknown) => err instanceof CentralTextbookError && /incomplete verified curriculum coverage/i.test(err.message)
   );
 
   // 4. Block overwriting an already-published immutable version number
   const { pool: immutableVerPool, queries } = createMockPool(sql => {
     if (sql.includes('FROM production.central_textbooks tb') && sql.includes('FOR UPDATE')) {
       return { rows: [makeBaseRow()] };
+    }
+    if (sql.includes('FROM central_textbooks.textbook_validation_reports')) {
+      return { rows: [{ overall_passed: true, qa_decision: 'eligible_for_review_and_approval', critical_failures: [] }] };
     }
     if (sql.includes('FROM production.central_textbook_chapters')) {
       return { rows: [{ id: 'ch-1', chapter_number: 1, title: 'Ch 1', summary: 'S' }] };
@@ -1250,3 +1290,233 @@ test('Scenario I: GeminiTextbookOperationalAdapter verifies models, captures AI 
   assert.equal(logLines.length, 1);
   assert.doesNotMatch(logLines[0], /my-secret|AIzaSyD|supersecret/);
 });
+
+// =========================================================================
+// REMEDIATION VERIFICATION TESTS (Shared Multi-Topic Objectives, Worker State
+// Machine, Fail-Closed QA, Orphan Upload Cleanup, Keyless IAM V4 Signed URLs)
+// =========================================================================
+test('Remediation J1: Shared multi-topic learning objectives resolve to chapter topic without losing prior topic links', () => {
+  const sharedTopics: CurriculumTopicRecord[] = [
+    {
+      id: 'top-ratio',
+      subjectId: 'sub-math',
+      classGradeId: 'cls-jss1',
+      classGradeName: 'JSS 1',
+      termName: 'Term 1',
+      topicOrder: 1,
+      title: 'Ratio and Proportion',
+      description: 'Compare quantities using ratio',
+      contentOutline: [],
+      objectives: [
+        { id: 'obj-shared-unit-rate', objectiveOrder: 1, description: 'Compute unit rates in everyday Nigerian market transactions', bloomLevel: 'apply' }
+      ],
+      teacherActivities: [],
+      studentActivities: [],
+      teachingResources: [],
+      evaluationGuide: []
+    } as unknown as CurriculumTopicRecord,
+    {
+      id: 'top-commercial',
+      subjectId: 'sub-math',
+      classGradeId: 'cls-jss1',
+      classGradeName: 'JSS 1',
+      termName: 'Term 2',
+      topicOrder: 2,
+      title: 'Commercial Arithmetic',
+      description: 'Apply unit rates to profit and loss',
+      contentOutline: [],
+      objectives: [
+        { id: 'obj-shared-unit-rate', objectiveOrder: 1, description: 'Compute unit rates in everyday Nigerian market transactions', bloomLevel: 'apply' }
+      ],
+      teacherActivities: [],
+      studentActivities: [],
+      teachingResources: [],
+      evaluationGuide: []
+    } as unknown as CurriculumTopicRecord
+  ];
+
+  const index = buildCurriculumRelationshipIndex(sharedTopics);
+  assert.equal(index.topicsByObjectiveId.get('obj-shared-unit-rate')?.size, 2);
+
+  const mappedCh1 = resolveVerifiedSectionObjectiveMappings(
+    { id: 'ch-1', topicIds: ['top-ratio'], learningObjectiveIds: ['obj-shared-unit-rate'] },
+    [
+      {
+        id: 'sec-1',
+        sectionNumber: 1,
+        title: 'Unit Rates in Nigerian Markets',
+        contentMarkdown:
+          'Learners compute unit rates in everyday Nigerian market transactions by comparing quantities using ratio and proportion across rice, garri, and tomato purchases.',
+        learningObjectiveIds: ['obj-shared-unit-rate']
+      }
+    ],
+    index
+  );
+  assert.equal(mappedCh1.mappings.length, 1);
+  assert.equal(mappedCh1.mappings[0].topicId, 'top-ratio');
+
+  const mappedCh2 = resolveVerifiedSectionObjectiveMappings(
+    { id: 'ch-2', topicIds: ['top-commercial'], learningObjectiveIds: ['obj-shared-unit-rate'] },
+    [
+      {
+        id: 'sec-2',
+        sectionNumber: 1,
+        title: 'Commercial Arithmetic Unit Rates',
+        contentMarkdown:
+          'Learners compute unit rates in everyday Nigerian market transactions and apply commercial arithmetic to evaluate profit and loss per kilogram.',
+        learningObjectiveIds: ['obj-shared-unit-rate']
+      }
+    ],
+    index
+  );
+  assert.equal(mappedCh2.mappings.length, 1);
+  assert.equal(mappedCh2.mappings[0].topicId, 'top-commercial');
+});
+
+test('Remediation J2: CentralTextbookRepository enforces legal job transitions, max_attempts bounds, lease dead-lettering, and aligned queue telemetry', async () => {
+  // 1. Illegal transition from terminal completed job MUST fail
+  const completedPool = createMockPool(sql => {
+    if (sql.includes('SELECT * FROM production.central_textbook_generation_jobs WHERE id = $1')) {
+      return { rows: [{ id: 'job-done', status: 'completed', checkpoint_data: {} }] };
+    }
+    return { rows: [] };
+  }).pool;
+  const repo1 = new CentralTextbookRepository(completedPool);
+  await assert.rejects(
+    () => repo1.updateGenerationJob(superAdmin(), 'job-done', { status: 'running' }),
+    (err: unknown) =>
+      err instanceof CentralTextbookError &&
+      err.code === 'CONFLICT' &&
+      /Illegal generation job state transition/i.test(err.message)
+  );
+
+  // 2. claimNextRunnableJob checks attempt_count < max_attempts, reclaimExpiredLeases dead-letters exhausted leases,
+  //    and getOperationalQueueSnapshot returns both legacy *Count and aligned UI fields
+  const { pool: opsPool, queries } = createMockPool(sql => {
+    if (sql.includes('SELECT count(*)::text AS active_count')) {
+      return { rows: [{ active_count: '0' }] };
+    }
+    if (sql.includes('FOR UPDATE SKIP LOCKED')) {
+      return { rows: [] };
+    }
+    if (sql.includes("SET status = 'dead_lettered'") && sql.includes('lease_expires_at <= now()')) {
+      return {
+        rows: [
+          {
+            id: 'job-exhausted',
+            curriculum_version_id: 'v1',
+            subject_id: 's1',
+            class_grade_name: 'JSS 1',
+            job_type: 'full_textbook',
+            status: 'dead_lettered',
+            progress_percent: 40,
+            attempt_count: 3,
+            max_attempts: 3,
+            initiated_by: 'admin',
+            created_at: new Date(),
+            updated_at: new Date()
+          }
+        ]
+      };
+    }
+    if (sql.includes('dead_lettered_count')) {
+      return {
+        rows: [
+          {
+            queued_count: '2',
+            running_count: '1',
+            paused_count: '1',
+            completed_count: '5',
+            failed_count: '0',
+            dead_lettered_count: '1',
+            cancelled_count: '1',
+            stuck_count: '0'
+          }
+        ]
+      };
+    }
+    return { rows: [] };
+  });
+
+  const repo2 = new CentralTextbookRepository(opsPool);
+  await repo2.claimNextRunnableJob(superAdmin(), { workerId: 'w-1', leaseDurationMs: 60_000 });
+  const claimSql = queries.find(q => q.sql.includes('FOR UPDATE SKIP LOCKED'))?.sql || '';
+  assert.match(claimSql, /attempt_count.*<.*max_attempts/i);
+
+  const reclaimed = await repo2.reclaimExpiredLeases(superAdmin());
+  assert.equal(reclaimed.length, 1);
+  assert.equal(reclaimed[0].status, 'dead_lettered');
+
+  const snap = await repo2.getOperationalQueueSnapshot(superAdmin());
+  assert.equal(snap.queued, 2);
+  assert.equal(snap.queuedCount, 2);
+  assert.equal(snap.completed, 5);
+  assert.equal(snap.deadLettered, 1);
+  assert.equal(snap.expiredRunningLeases, 0);
+});
+
+test('Remediation J3: Editorial QA fails closed when authoritative curriculum lookup fails', async () => {
+  const failingCurriculumPort: CurriculumRetrievalPort = {
+    async getSubjectForApprovedPublishedCurriculum() {
+      throw new Error('Upstream curriculum store unavailable');
+    }
+  } as unknown as CurriculumRetrievalPort;
+
+  const mockRepo = {
+    async getTextbookById() {
+      return {
+        id: 'tb-fail-closed',
+        subjectId: 'sub-math',
+        curriculumVersionId: 'v-2024',
+        classGradeName: 'JSS 1',
+        chapters: [],
+        objectiveMappings: []
+      };
+    }
+  } as unknown as CentralTextbookRepository;
+
+  const editorial = new CentralTextbookEditorialService(
+    createMockPool(() => ({ rows: [] })).pool,
+    mockRepo,
+    undefined,
+    failingCurriculumPort
+  );
+
+  await assert.rejects(
+    () => editorial.validateTextbook(superAdmin(), 'tb-fail-closed'),
+    (err: unknown) =>
+      err instanceof CentralTextbookError &&
+      err.code === 'GENERATION_FAILED' &&
+      /authoritative curriculum topics could not be retrieved/i.test(err.message)
+  );
+});
+
+test('Remediation J4 [Mocked GCS]: GoogleCloudTextbookStorageProvider supports keyless IAM signBlob V4 signed URLs', async () => {
+  const fakeSignature = Buffer.from('0123456789abcdef', 'hex').toString('base64');
+  let signBlobCalled = false;
+
+  const mockFetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('iamcredentials.googleapis.com') && url.endsWith(':signBlob')) {
+      signBlobCalled = true;
+      assert.equal(init?.method, 'POST');
+      return new Response(JSON.stringify({ signedBlob: fakeSignature }), { status: 200 });
+    }
+    return new Response('Not Found', { status: 404 });
+  }) as unknown as typeof fetch;
+
+  const gcs = new GoogleCloudTextbookStorageProvider({
+    bucketName: 'central-textbooks-prod',
+    keyPrefix: 'central-textbooks',
+    signingServiceAccountEmail: 'unified-backend-sa@project.iam.gserviceaccount.com',
+    tokenProvider: async () => 'adc-bearer-token',
+    fetchImpl: mockFetch
+  });
+
+  const signed = await gcs.getSignedReadUrl('published/tb-1/1.0.0/diagram.png', 300);
+  assert.equal(signBlobCalled, true);
+  assert.match(signed.url, /^https:\/\/storage\.googleapis\.com\/central-textbooks-prod\//);
+  assert.match(signed.url, /X-Goog-Algorithm=GOOG4-RSA-SHA256/);
+  assert.match(signed.url, /X-Goog-Signature=0123456789abcdef$/);
+});
+

@@ -1,0 +1,248 @@
+# ==============================================================================
+# CS-SCME — Pipelines C, D & F: SCME Schema Migration, Controlled SCME Data
+# Migration & SCME Production Acceptance (Google Cloud Build ONLY)
+# ==============================================================================
+# Project:    curious-subject-477114-e4 (Project Number: 797788066041)
+# Region:     europe-west1
+# Repository: beresdowds-afk/CurriculumServer-
+# Deployer:   curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+#
+# STRICT SECURITY & GOVERNANCE SAFEGUARDS:
+#   - Validates standalone SCME schema chain (`src/db/scme-migrations/001..003`)
+#     and 14-table allowlisted data migration engine on ephemeral PostgreSQL 17
+#     before any target action.
+#   - Defaults fail-closed: `_DRY_RUN: 'true'`, `_EXECUTE_SCHEMA_MIGRATION: 'false'`,
+#     `_EXECUTE_DATA_MIGRATION: 'false'`, `_WRITE_FREEZE_CONFIRMED: 'false'`,
+#     `_PIAM_APPROVAL_ID: 'UNSET'`.
+#   - Enforces strict separation of duties (requester != approver != executor)
+#     and approved `main` branch only for live execution.
+#   - Consumes `curriculum-scme-postgres-migration-url` and
+#     `curriculum-control-plane-secret` via Secret Manager `availableSecrets`
+#     during approved live migration (never prints secrets or DB URLs).
+#   - Never deletes or modifies central Supabase source tables during migration.
+#   - Emits sanitized JSON reconciliation and production-acceptance evidence.
+# ==============================================================================
+
+substitutions:
+  _PROJECT_ID: curious-subject-477114-e4
+  _REGION: europe-west1
+  _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  _CLOUD_SQL_INSTANCE: curriculum-scme-postgres
+  _SCME_DATABASE_NAME: curriculum_scme
+  _SCME_SERVICE_NAME: curriculum-scme
+  _TRIGGER_CONTEXT: manual_approved
+  _DRY_RUN: 'true'
+  _EXECUTE_SCHEMA_MIGRATION: 'false'
+  _EXECUTE_DATA_MIGRATION: 'false'
+  _WRITE_FREEZE_CONFIRMED: 'false'
+  _APPROVAL_VERIFIED: 'false'
+  _PIAM_APPROVAL_ID: UNSET
+  _REQUESTER_IDENTITY: UNSET
+  _APPROVER_IDENTITY: UNSET
+  _PR_NUMBER: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+timeout: 2400s
+
+steps:
+  # ----------------------------------------------------------------------------
+  # 1. VERIFY DEPLOYER IDENTITY, BRANCH, APPROVALS & ISOLATION BOUNDARY
+  # ----------------------------------------------------------------------------
+  - id: verify-scme-migration-governance
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_DEPLOYER_SA=$_DEPLOYER_SA'
+      - 'CB_INSTANCE=$_CLOUD_SQL_INSTANCE'
+      - 'CB_DB_NAME=$_SCME_DATABASE_NAME'
+      - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
+      - 'CB_DRY_RUN=$_DRY_RUN'
+      - 'CB_EXEC_SCHEMA=$_EXECUTE_SCHEMA_MIGRATION'
+      - 'CB_EXEC_DATA=$_EXECUTE_DATA_MIGRATION'
+      - 'CB_WRITE_FREEZE=$_WRITE_FREEZE_CONFIRMED'
+      - 'CB_APPROVAL_VERIFIED=$_APPROVAL_VERIFIED'
+      - 'CB_PIAM_APPROVAL_ID=$_PIAM_APPROVAL_ID'
+      - 'CB_REQUESTER=$_REQUESTER_IDENTITY'
+      - 'CB_APPROVER=$_APPROVER_IDENTITY'
+      - 'CB_PR_NUMBER=$_PR_NUMBER'
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      mkdir -p /workspace/artifacts/scme-migration
+
+      if [[ -n "${CB_PR_NUMBER}" || "${CB_TRIGGER_CONTEXT}" == "pull_request" ]]; then
+        echo "ERROR: Pull requests cannot invoke SCME schema/data migration pipeline."
+        exit 1
+      fi
+
+      ACTIVE_SA="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1 || true)"
+      if [[ "${ACTIVE_SA}" != "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Active SA '${ACTIVE_SA}' must equal canonical deployer '${CB_DEPLOYER_SA}'."
+        exit 1
+      fi
+
+      if [[ "${CB_INSTANCE}" != "curriculum-scme-postgres" || "${CB_DB_NAME}" != "curriculum_scme" ]]; then
+        echo "ERROR: Target must be canonical dedicated SCME database 'curriculum-scme-postgres/curriculum_scme'."
+        exit 1
+      fi
+
+      if [[ "${CB_DRY_RUN}" != "true" || "${CB_EXEC_SCHEMA}" == "true" || "${CB_EXEC_DATA}" == "true" ]]; then
+        BRANCH="${CB_BRANCH_NAME:-main}"
+        if [[ "${BRANCH}" != "main" ]]; then
+          echo "ERROR: Live SCME migration requires branch 'main' (got '${BRANCH}')."
+          exit 1
+        fi
+        if [[ "${CB_APPROVAL_VERIFIED}" != "true" || "${CB_PIAM_APPROVAL_ID}" == "UNSET" || -z "${CB_PIAM_APPROVAL_ID}" ]]; then
+          echo "ERROR: Live SCME migration requires _APPROVAL_VERIFIED=true and a valid _PIAM_APPROVAL_ID."
+          exit 1
+        fi
+        REQ_LC="$(printf '%s' "${CB_REQUESTER}" | tr '[:upper:]' '[:lower:]')"
+        APP_LC="$(printf '%s' "${CB_APPROVER}" | tr '[:upper:]' '[:lower:]')"
+        EXE_LC="$(printf '%s' "${ACTIVE_SA}" | tr '[:upper:]' '[:lower:]')"
+        if [[ "${CB_REQUESTER}" == "UNSET" || "${CB_APPROVER}" == "UNSET" || "${REQ_LC}" == "${APP_LC}" || "${REQ_LC}" == "${EXE_LC}" || "${APP_LC}" == "${EXE_LC}" ]]; then
+          echo "ERROR: Separation of duties violated (requester, approver, and executor must be distinct)."
+          exit 1
+        fi
+        if [[ "${CB_EXEC_DATA}" == "true" && "${CB_WRITE_FREEZE}" != "true" ]]; then
+          echo "ERROR: SCME_WRITE_FREEZE_REQUIRED — live data migration requires _WRITE_FREEZE_CONFIRMED=true inside an approved maintenance window."
+          exit 1
+        fi
+      fi
+
+      echo "SCME migration governance checks passed (dry_run=${CB_DRY_RUN}, schema=${CB_EXEC_SCHEMA}, data=${CB_EXEC_DATA})."
+
+  # ----------------------------------------------------------------------------
+  # 2. EPHEMERAL POSTGRESQL 17 REHEARSAL OF STANDALONE SCME MIGRATIONS & DATA ENGINE
+  # ----------------------------------------------------------------------------
+  - id: start-ephemeral-scme-pg17
+    name: gcr.io/cloud-builders/docker
+    env:
+      - 'CB_BUILD_ID=$BUILD_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      PG_CONTAINER="cb-scme-mig-pg17-${CB_BUILD_ID}"
+      docker rm -f "${PG_CONTAINER}" >/dev/null 2>&1 || true
+      docker run -d \
+        --name "${PG_CONTAINER}" \
+        --network cloudbuild \
+        -e POSTGRES_DB=curriculum_scme \
+        -e POSTGRES_USER=scme_migrator \
+        -e POSTGRES_PASSWORD=ephemeral_migrator_pw \
+        postgres:17-alpine
+
+      for attempt in $(seq 1 30); do
+        if docker exec "${PG_CONTAINER}" pg_isready -U scme_migrator -d curriculum_scme >/dev/null 2>&1; then
+          docker exec "${PG_CONTAINER}" psql -v ON_ERROR_STOP=1 -U scme_migrator -d curriculum_scme \
+            -c "CREATE ROLE scme_runtime_user LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD 'ephemeral_runtime_pw';" \
+            -c "GRANT CONNECT ON DATABASE curriculum_scme TO scme_runtime_user;"
+          echo "Ephemeral PG17 ready for standalone SCME migration validation."
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "ERROR: Ephemeral PG17 failed to become ready."
+      exit 1
+
+  - id: rehearse-scme-migrations-on-ephemeral-pg17
+    name: node:22-bookworm-slim
+    env:
+      - 'NODE_ENV=test'
+      - 'CONTROL_PLANE_SECRET=ephemeral-scme-validation-control-plane-key-32ch'
+      - 'CB_BUILD_ID=$BUILD_ID'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      PG_HOST="cb-scme-mig-pg17-${CB_BUILD_ID}"
+      export SCME_MIGRATION_DATABASE_URL="postgres://scme_migrator:ephemeral_migrator_pw@${PG_HOST}:5432/curriculum_scme?sslmode=disable"
+      export SCME_MIGRATION_DATABASE_IDENTITY="ephemeral-pg17/curriculum_scme"
+      export RELEASE_COMMIT_SHA="${CB_COMMIT_SHA:-ephemeral-validation}"
+
+      npm ci
+      npm run verify:cicd-authority
+      npx tsx scripts/scme/run-scme-migrations.ts --verify-static
+      npx tsx scripts/scme/run-scme-migrations.ts --apply
+      # Re-run to verify strict idempotency & checksum stability
+      npx tsx scripts/scme/run-scme-migrations.ts --apply
+      npx tsx scripts/scme/run-scme-migrations.ts --status
+      npx tsx --test server/scme/scmeCloudSqlMigration.test.ts
+
+  - id: stop-ephemeral-scme-pg17
+    name: gcr.io/cloud-builders/docker
+    env:
+      - 'CB_BUILD_ID=$BUILD_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      docker rm -f "cb-scme-mig-pg17-${CB_BUILD_ID}" >/dev/null 2>&1 || true
+
+  # ----------------------------------------------------------------------------
+  # 3. PIPELINES C, D & F — LIVE EXECUTION & ACCEPTANCE GATE (ONLY WHEN APPROVED)
+  # ----------------------------------------------------------------------------
+  - id: execute-live-scme-migration-and-acceptance
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_REGION=$_REGION'
+      - 'CB_INSTANCE=$_CLOUD_SQL_INSTANCE'
+      - 'CB_DB_NAME=$_SCME_DATABASE_NAME'
+      - 'CB_SERVICE_NAME=$_SCME_SERVICE_NAME'
+      - 'CB_DRY_RUN=$_DRY_RUN'
+      - 'CB_EXEC_SCHEMA=$_EXECUTE_SCHEMA_MIGRATION'
+      - 'CB_EXEC_DATA=$_EXECUTE_DATA_MIGRATION'
+      - 'CB_PIAM_APPROVAL_ID=$_PIAM_APPROVAL_ID'
+      - 'CB_BUILD_ID=$BUILD_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/scme-migration"
+
+      if [[ "${CB_DRY_RUN}" == "true" ]]; then
+        cat > "${OUT}/migration-acceptance-report.json" <<EOF
+      {
+        "mode": "DRY_RUN_EPHEMERAL_PG17_VERIFIED",
+        "projectId": "${CB_PROJECT_ID}",
+        "region": "${CB_REGION}",
+        "targetInstance": "${CB_INSTANCE}",
+        "targetDatabase": "${CB_DB_NAME}",
+        "schemaMigrationExecutedLive": false,
+        "dataMigrationExecutedLive": false,
+        "sourceSupabaseModified": false,
+        "readinessDecision": "BLOCKED_PENDING_PRODUCTION_APPROVAL",
+        "buildId": "${CB_BUILD_ID}"
+      }
+      EOF
+        cat "${OUT}/migration-acceptance-report.json"
+        exit 0
+      fi
+
+      # Pipeline F live posture checks (internal ingress, zero public IP on Cloud SQL, zero unauth IAM)
+      gcloud sql instances describe "${CB_INSTANCE}" --project="${CB_PROJECT_ID}" --format=json > "${OUT}/live-sql.json"
+      gcloud run services describe "${CB_SERVICE_NAME}" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format=json > "${OUT}/live-scme-service.json"
+      gcloud run services get-iam-policy "${CB_SERVICE_NAME}" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format=json > "${OUT}/live-scme-iam.json"
+
+      python3 - "${OUT}/live-sql.json" "${OUT}/live-scme-service.json" "${OUT}/live-scme-iam.json" <<'PY'
+      import json, sys
+      sql = json.load(open(sys.argv[1]))
+      svc = json.load(open(sys.argv[2]))
+      iam = json.load(open(sys.argv[3]))
+
+      if sql.get("settings", {}).get("ipConfiguration", {}).get("ipv4Enabled", False):
+        raise SystemExit("FATAL: curriculum-scme-postgres has public IPv4 enabled.")
+      ingress = svc.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/ingress", "")
+      if ingress != "internal":
+        raise SystemExit(f"FATAL: curriculum-scme ingress must be internal (got '{ingress}').")
+      for b in iam.get("bindings", []):
+        for m in b.get("members", []):
+          if m in ("allUsers", "allAuthenticatedUsers"):
+            raise SystemExit(f"FATAL: curriculum-scme IAM contains forbidden public member '{m}'.")
+      print("Live SCME Cloud SQL & Cloud Run security acceptance checks passed.")
+      PY

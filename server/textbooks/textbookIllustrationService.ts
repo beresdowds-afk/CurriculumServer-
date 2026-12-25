@@ -67,6 +67,37 @@ function resolveVisionModel(env: NodeJS.ProcessEnv = process.env): string {
   return (env.GEMINI_TEXTBOOK_VISION_MODEL || 'gemini-4-hydrogen').trim();
 }
 
+function resolveVisualTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const parsed = Number(env.GEMINI_TEXTBOOK_VISUAL_TIMEOUT_MS || 90_000);
+  return Number.isFinite(parsed) && parsed >= 5_000 ? Math.min(parsed, 300_000) : 90_000;
+}
+
+function redactVisualErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[REDACTED_API_KEY]')
+    .replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
+    .slice(0, 400);
+}
+
+async function withVisualTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new CentralTextbookError('GENERATION_FAILED', `${label} timed out after ${timeoutMs}ms.`));
+        }, timeoutMs);
+        timer.unref?.();
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function createDefaultVisualTransport(
   credentialProvider: ImpersonatedGeminiCredentialProvider = defaultGeminiCredentialProvider,
   getEnv: () => NodeJS.ProcessEnv = () => process.env
@@ -88,17 +119,31 @@ export function createDefaultVisualTransport(
         throw err;
       }
 
-      const response = await ai.models.generateContent({
-        model: input.model,
-        contents: {
-          parts: [{ text: input.prompt }]
-        },
-        config: {
-          imageConfig: {
-            aspectRatio: input.aspectRatio || '4:3'
-          }
-        }
-      });
+      const timeoutMs = resolveVisualTimeoutMs(env);
+      let response;
+      try {
+        response = await withVisualTimeout(
+          ai.models.generateContent({
+            model: input.model,
+            contents: {
+              parts: [{ text: input.prompt }]
+            },
+            config: {
+              imageConfig: {
+                aspectRatio: input.aspectRatio || '4:3'
+              }
+            }
+          }),
+          timeoutMs,
+          `Gemini illustration rendering (${input.model})`
+        );
+      } catch (err) {
+        if (err instanceof CentralTextbookError) throw err;
+        throw new CentralTextbookError(
+          'GENERATION_FAILED',
+          `Illustration rendering failed: ${redactVisualErrorMessage(err)}`
+        );
+      }
 
       const parts = response.candidates?.[0]?.content?.parts ?? [];
       for (const part of parts) {
@@ -144,44 +189,58 @@ export function createDefaultVisualTransport(
         'Return strictly valid JSON matching the schema.'
       ].join('\n');
 
-      const response = await ai.models.generateContent({
-        model: input.model,
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: input.mimeType,
-                data: input.base64Data
+      const timeoutMs = resolveVisualTimeoutMs(env);
+      let response;
+      try {
+        response = await withVisualTimeout(
+          ai.models.generateContent({
+            model: input.model,
+            contents: {
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: input.mimeType,
+                    data: input.base64Data
+                  }
+                },
+                { text: prompt }
+              ]
+            },
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  conceptAccurate: { type: Type.BOOLEAN },
+                  labelsMatchExplanation: { type: Type.BOOLEAN },
+                  captionMatchesImage: { type: Type.BOOLEAN },
+                  unitsAndValuesConsistent: { type: Type.BOOLEAN },
+                  contradictions: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  missingLabels: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  summary: { type: Type.STRING }
+                },
+                required: [
+                  'conceptAccurate',
+                  'labelsMatchExplanation',
+                  'captionMatchesImage',
+                  'unitsAndValuesConsistent',
+                  'contradictions',
+                  'missingLabels',
+                  'summary'
+                ]
               }
-            },
-            { text: prompt }
-          ]
-        },
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              conceptAccurate: { type: Type.BOOLEAN },
-              labelsMatchExplanation: { type: Type.BOOLEAN },
-              captionMatchesImage: { type: Type.BOOLEAN },
-              unitsAndValuesConsistent: { type: Type.BOOLEAN },
-              contradictions: { type: Type.ARRAY, items: { type: Type.STRING } },
-              missingLabels: { type: Type.ARRAY, items: { type: Type.STRING } },
-              summary: { type: Type.STRING }
-            },
-            required: [
-              'conceptAccurate',
-              'labelsMatchExplanation',
-              'captionMatchesImage',
-              'unitsAndValuesConsistent',
-              'contradictions',
-              'missingLabels',
-              'summary'
-            ]
-          }
-        }
-      });
+            }
+          }),
+          timeoutMs,
+          `Gemini multimodal illustration inspection (${input.model})`
+        );
+      } catch (err) {
+        if (err instanceof CentralTextbookError) throw err;
+        throw new CentralTextbookError(
+          'GENERATION_FAILED',
+          `Multimodal visual verification failed: ${redactVisualErrorMessage(err)}`
+        );
+      }
 
       const raw = (response.text || '').trim();
       if (!raw) {

@@ -364,41 +364,89 @@ export class PostgresScmeRepository implements ScmeRepository {
 
       let missingMigrations: number[] = [];
       let highestMigrationVersion: number | null = null;
+      let ledgerMode: 'scme_dedicated' | 'central_legacy' | 'none' = 'none';
 
-      const migTableRes = await this.pool.query<{ present: boolean }>(
-        `SELECT to_regclass('control_plane.schema_migrations') IS NOT NULL AS present`
-      );
-      if (migTableRes.rows[0]?.present) {
-        const appliedRes = await this.pool.query<{ version: number }>(
-          `SELECT version FROM control_plane.schema_migrations
-           WHERE version = ANY($1::int[])
-             AND (status IS NULL OR status = 'applied')`,
-          [requiredMigrations]
+      let scmeLedgerPresent = false;
+      try {
+        const scmeLedgerRes = await this.pool.query<{ present: boolean }>(
+          `SELECT to_regclass('control_plane.scme_schema_migrations') IS NOT NULL AS present`
         );
-        const appliedSet = new Set(appliedRes.rows.map(r => Number(r.version)));
-        missingMigrations = requiredMigrations.filter(v => !appliedSet.has(v));
+        scmeLedgerPresent = Boolean(scmeLedgerRes.rows[0]?.present);
+      } catch {
+        scmeLedgerPresent = false;
+      }
+
+      if (scmeLedgerPresent) {
+        ledgerMode = 'scme_dedicated';
+        const standaloneRequired = [1, 2, 3];
+        const appliedRes = await this.pool.query<{ version: number; status: string }>(
+          `SELECT version, status FROM control_plane.scme_schema_migrations
+           WHERE version = ANY($1::int[])`,
+          [standaloneRequired]
+        );
+        const appliedSet = new Set(
+          appliedRes.rows.filter(r => r.status === 'applied').map(r => Number(r.version))
+        );
+        const failedRes = await this.pool.query<{ version: number }>(
+          `SELECT version FROM control_plane.scme_schema_migrations
+           WHERE status <> 'applied'`
+        );
+        const failedVersions = failedRes.rows.map(r => Number(r.version));
+        missingMigrations = Array.from(
+          new Set([
+            ...standaloneRequired.filter(v => !appliedSet.has(v)),
+            ...failedVersions
+          ])
+        );
         const maxRes = await this.pool.query<{ max_version: number | null }>(
-          `SELECT MAX(version) AS max_version FROM control_plane.schema_migrations
-           WHERE status IS NULL OR status = 'applied'`
+          `SELECT MAX(version) AS max_version FROM control_plane.scme_schema_migrations
+           WHERE status = 'applied'`
         );
         highestMigrationVersion =
           maxRes.rows[0]?.max_version !== null && maxRes.rows[0]?.max_version !== undefined
             ? Number(maxRes.rows[0].max_version)
             : null;
+      } else {
+        const migTableRes = await this.pool.query<{ present: boolean }>(
+          `SELECT to_regclass('control_plane.schema_migrations') IS NOT NULL AS present`
+        );
+        if (migTableRes.rows[0]?.present) {
+          ledgerMode = 'central_legacy';
+          const appliedRes = await this.pool.query<{ version: number }>(
+            `SELECT version FROM control_plane.schema_migrations
+             WHERE version = ANY($1::int[])
+               AND (status IS NULL OR status = 'applied')`,
+            [requiredMigrations]
+          );
+          const appliedSet = new Set(appliedRes.rows.map(r => Number(r.version)));
+          missingMigrations = requiredMigrations.filter(v => !appliedSet.has(v));
+          const maxRes = await this.pool.query<{ max_version: number | null }>(
+            `SELECT MAX(version) AS max_version FROM control_plane.schema_migrations
+             WHERE status IS NULL OR status = 'applied'`
+          );
+          highestMigrationVersion =
+            maxRes.rows[0]?.max_version !== null && maxRes.rows[0]?.max_version !== undefined
+              ? Number(maxRes.rows[0].max_version)
+              : null;
+        }
       }
 
       const schemaCompatible = missingTables.length === 0 && missingMigrations.length === 0;
+      const outboxMigrationMissing =
+        ledgerMode === 'scme_dedicated'
+          ? missingMigrations.includes(3)
+          : missingMigrations.includes(80);
       return {
         connected: true,
         schemaCompatible,
-        outboxSchemaVerified: outboxSchemaVerified && !missingMigrations.includes(80),
+        outboxSchemaVerified: outboxSchemaVerified && !outboxMigrationMissing,
         highestMigrationVersion,
         missingTables,
         missingMigrations,
         errorKind: schemaCompatible ? null : 'schema_mismatch',
         safeDetail: schemaCompatible
-          ? `PostgreSQL connected and SCME schema verified (${REQUIRED_SCME_TABLES.length} tables, migration ${highestMigrationVersion ?? 'verified'}).`
-          : `SCME schema verification failed (missingTables=${missingTables.length}, missingMigrations=${missingMigrations.join(',') || 'none'}).`
+          ? `PostgreSQL connected and SCME schema verified (${REQUIRED_SCME_TABLES.length} tables, ledger=${ledgerMode}, migration=${highestMigrationVersion ?? 'verified'}).`
+          : `SCME schema verification failed (ledger=${ledgerMode}, missingTables=${missingTables.length}, missingMigrations=${missingMigrations.join(',') || 'none'}).`
       };
     } catch (err) {
       const kind = classifyDatabaseError(err);

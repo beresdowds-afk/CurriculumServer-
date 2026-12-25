@@ -390,7 +390,11 @@ export class CentralTextbookRepository {
         altText: m.alt_text || '',
         mimeType: m.mime_type,
         storageProvider: m.storage_provider,
+        storageBucket: m.storage_bucket || null,
         storageKey: m.storage_key,
+        editionVersion: m.edition_version || null,
+        immutableLocked: Boolean(m.immutable_locked),
+        uploadStatus: (m.upload_status || 'verified') as CentralTextbookMediaAsset['uploadStatus'],
         checksumSha256: m.checksum_sha256,
         bytesSize: Number(m.bytes_size ?? 0),
         accessScope: m.access_scope,
@@ -633,7 +637,11 @@ export class CentralTextbookRepository {
         altText: m.alt_text || '',
         mimeType: m.mime_type,
         storageProvider: m.storage_provider,
+        storageBucket: m.storage_bucket || null,
         storageKey: m.storage_key,
+        editionVersion: m.edition_version || null,
+        immutableLocked: Boolean(m.immutable_locked),
+        uploadStatus: (m.upload_status || 'verified') as CentralTextbookMediaAsset['uploadStatus'],
         checksumSha256: m.checksum_sha256,
         bytesSize: Number(m.bytes_size ?? 0),
         accessScope: m.access_scope,
@@ -1059,6 +1067,10 @@ export class CentralTextbookRepository {
       checksumSha256: string;
       bytesSize: number;
       accessScope?: 'editorial_only' | 'entitled_private';
+      storageBucket?: string | null;
+      editionVersion?: string | null;
+      immutableLocked?: boolean;
+      uploadStatus?: 'pending' | 'verified' | 'failed';
     }
   ): Promise<CentralTextbookMediaAsset> {
     const actorName = actor.email || actor.userId || 'editorial_admin';
@@ -1066,8 +1078,9 @@ export class CentralTextbookRepository {
       const res = await client.query(
         `INSERT INTO production.central_textbook_media_assets
            (textbook_id, chapter_id, section_id, asset_type, title, alt_text, mime_type,
-            storage_provider, storage_key, checksum_sha256, bytes_size, access_scope, uploaded_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            storage_provider, storage_bucket, storage_key, edition_version, immutable_locked,
+            upload_status, checksum_sha256, bytes_size, access_scope, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          RETURNING *`,
         [
           input.textbookId,
@@ -1078,7 +1091,11 @@ export class CentralTextbookRepository {
           input.altText || '',
           input.mimeType,
           input.storageProvider,
+          input.storageBucket || null,
           input.storageKey,
+          input.editionVersion || null,
+          Boolean(input.immutableLocked),
+          input.uploadStatus || 'verified',
           input.checksumSha256,
           input.bytesSize,
           input.accessScope || 'entitled_private',
@@ -1096,7 +1113,11 @@ export class CentralTextbookRepository {
         altText: m.alt_text || '',
         mimeType: m.mime_type,
         storageProvider: m.storage_provider,
+        storageBucket: m.storage_bucket || null,
         storageKey: m.storage_key,
+        editionVersion: m.edition_version || null,
+        immutableLocked: Boolean(m.immutable_locked),
+        uploadStatus: (m.upload_status || 'verified') as CentralTextbookMediaAsset['uploadStatus'],
         checksumSha256: m.checksum_sha256,
         bytesSize: Number(m.bytes_size ?? 0),
         accessScope: m.access_scope,
@@ -1224,17 +1245,36 @@ export class CentralTextbookRepository {
       lastError?: string | null;
       checkpointData?: Record<string, unknown>;
       completed?: boolean;
+      allowAdminRecovery?: boolean;
     }
   ): Promise<CentralTextbookGenerationJob> {
     return withControlPlaneTransaction(this.pool, actor, async client => {
       const existing = await client.query(
-        `SELECT * FROM production.central_textbook_generation_jobs WHERE id = $1`,
+        `SELECT * FROM production.central_textbook_generation_jobs WHERE id = $1 FOR UPDATE`,
         [jobId]
       );
       if (existing.rowCount === 0) {
         throw new CentralTextbookError('NOT_FOUND', `Generation job ${jobId} not found`);
       }
       const prev = existing.rows[0];
+      const prevStatus = String(prev.status) as GenerationJobStatus;
+      const nextStatus = (patch.status || prevStatus) as GenerationJobStatus;
+      if (nextStatus !== prevStatus) {
+        const isTerminalImmutable = prevStatus === 'completed' || prevStatus === 'cancelled';
+        const isDeadLetterWithoutRecovery =
+          prevStatus === 'dead_lettered' && !patch.allowAdminRecovery;
+        if (isTerminalImmutable || isDeadLetterWithoutRecovery) {
+          throw new CentralTextbookError(
+            'CONFLICT',
+            `Illegal generation job state transition from '${prevStatus}' to '${nextStatus}' for job ${jobId}.`
+          );
+        }
+      }
+      const releaseWorkerLease =
+        nextStatus === 'completed' ||
+        nextStatus === 'failed' ||
+        nextStatus === 'dead_lettered' ||
+        nextStatus === 'cancelled';
       const mergedCheckpoint = patch.checkpointData
         ? { ...(prev.checkpoint_data || {}), ...patch.checkpointData }
         : prev.checkpoint_data || {};
@@ -1248,6 +1288,8 @@ export class CentralTextbookRepository {
              attempt_count = COALESCE($6, attempt_count),
              last_error = $7,
              checkpoint_data = $8::jsonb,
+             worker_id = CASE WHEN $10 THEN NULL ELSE worker_id END,
+             lease_expires_at = CASE WHEN $10 THEN NULL ELSE lease_expires_at END,
              completed_at = CASE WHEN $9 THEN now() ELSE completed_at END,
              updated_at = now()
          WHERE id = $1
@@ -1261,7 +1303,8 @@ export class CentralTextbookRepository {
           patch.attemptCount ?? null,
           patch.lastError === undefined ? prev.last_error : patch.lastError,
           JSON.stringify(mergedCheckpoint),
-          Boolean(patch.completed)
+          Boolean(patch.completed),
+          releaseWorkerLease
         ]
       );
       return mapGenerationJob(updated.rows[0]);
@@ -1502,6 +1545,7 @@ export class CentralTextbookRepository {
            OR (j.status = 'running' AND j.lease_expires_at IS NOT NULL AND j.lease_expires_at <= now())
          )
          AND COALESCE(j.cancellation_requested, false) = false
+         AND COALESCE(j.attempt_count, 0) < COALESCE(j.max_attempts, 3)
          AND NOT EXISTS (
            SELECT 1
            FROM production.central_textbook_generation_jobs active
@@ -1600,7 +1644,6 @@ export class CentralTextbookRepository {
       const isTerminal =
         Boolean(input.forceDeadLetter) ||
         input.failureClass === 'permanent' ||
-        input.failureClass === 'validation' ||
         attempts >= maxAttempts;
 
       const nextStatus: GenerationJobStatus = isTerminal ? 'dead_lettered' : 'queued';
@@ -1696,7 +1739,24 @@ export class CentralTextbookRepository {
     actor: VerifiedTenantPrincipal
   ): Promise<CentralTextbookGenerationJob[]> {
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const res = await client.query(
+      const deadLettered = await client.query(
+        `UPDATE production.central_textbook_generation_jobs
+         SET status = 'dead_lettered',
+             failure_class = COALESCE(failure_class, 'timeout'),
+             last_error = COALESCE(last_error, 'Worker lease expired after reaching maximum retry attempts.'),
+             worker_id = NULL,
+             lease_expires_at = NULL,
+             dead_lettered_at = now(),
+             completed_at = now(),
+             current_step = 'Worker lease expired after max attempts; moved to dead-letter',
+             updated_at = now()
+         WHERE status = 'running'
+           AND lease_expires_at IS NOT NULL
+           AND lease_expires_at <= now()
+           AND COALESCE(attempt_count, 0) >= COALESCE(max_attempts, 3)
+         RETURNING *`
+      );
+      const reclaimed = await client.query(
         `UPDATE production.central_textbook_generation_jobs
          SET status = 'paused_for_recovery',
              worker_id = NULL,
@@ -1706,9 +1766,10 @@ export class CentralTextbookRepository {
          WHERE status = 'running'
            AND lease_expires_at IS NOT NULL
            AND lease_expires_at <= now()
+           AND COALESCE(attempt_count, 0) < COALESCE(max_attempts, 3)
          RETURNING *`
       );
-      return res.rows.map(mapGenerationJob);
+      return [...reclaimed.rows, ...deadLettered.rows].map(mapGenerationJob);
     });
   }
 
@@ -1755,36 +1816,68 @@ export class CentralTextbookRepository {
     queuedCount: number;
     runningCount: number;
     pausedForRecoveryCount: number;
+    completedCount: number;
     failedCount: number;
     deadLetteredCount: number;
+    cancelledCount: number;
     stuckExpiredLeaseCount: number;
+    queued: number;
+    running: number;
+    pausedForRecovery: number;
+    completed: number;
+    failed: number;
+    deadLettered: number;
+    cancelled: number;
+    expiredRunningLeases: number;
   }> {
     return withControlPlaneTransaction(this.pool, actor, async client => {
       const res = await client.query<{
         queued_count: string;
         running_count: string;
         paused_count: string;
+        completed_count: string;
         failed_count: string;
         dead_lettered_count: string;
+        cancelled_count: string;
         stuck_count: string;
       }>(
         `SELECT
            count(*) FILTER (WHERE status = 'queued')::text AS queued_count,
            count(*) FILTER (WHERE status = 'running')::text AS running_count,
            count(*) FILTER (WHERE status = 'paused_for_recovery')::text AS paused_count,
+           count(*) FILTER (WHERE status = 'completed')::text AS completed_count,
            count(*) FILTER (WHERE status = 'failed')::text AS failed_count,
            count(*) FILTER (WHERE status = 'dead_lettered')::text AS dead_lettered_count,
+           count(*) FILTER (WHERE status = 'cancelled')::text AS cancelled_count,
            count(*) FILTER (WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= now())::text AS stuck_count
          FROM production.central_textbook_generation_jobs`
       );
       const r = res.rows[0];
+      const queued = Number(r?.queued_count ?? 0);
+      const running = Number(r?.running_count ?? 0);
+      const pausedForRecovery = Number(r?.paused_count ?? 0);
+      const completed = Number(r?.completed_count ?? 0);
+      const failed = Number(r?.failed_count ?? 0);
+      const deadLettered = Number(r?.dead_lettered_count ?? 0);
+      const cancelled = Number(r?.cancelled_count ?? 0);
+      const expiredRunningLeases = Number(r?.stuck_count ?? 0);
       return {
-        queuedCount: Number(r?.queued_count ?? 0),
-        runningCount: Number(r?.running_count ?? 0),
-        pausedForRecoveryCount: Number(r?.paused_count ?? 0),
-        failedCount: Number(r?.failed_count ?? 0),
-        deadLetteredCount: Number(r?.dead_lettered_count ?? 0),
-        stuckExpiredLeaseCount: Number(r?.stuck_count ?? 0)
+        queuedCount: queued,
+        runningCount: running,
+        pausedForRecoveryCount: pausedForRecovery,
+        completedCount: completed,
+        failedCount: failed,
+        deadLetteredCount: deadLettered,
+        cancelledCount: cancelled,
+        stuckExpiredLeaseCount: expiredRunningLeases,
+        queued,
+        running,
+        pausedForRecovery,
+        completed,
+        failed,
+        deadLettered,
+        cancelled,
+        expiredRunningLeases
       };
     });
   }

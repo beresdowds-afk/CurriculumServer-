@@ -45,9 +45,10 @@ ENV BUILD_COMMIT_SHA=${BUILD_COMMIT_SHA}
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-# Copy compiled SCME bundle and read-only SQL migrations for startup schema/migration verification
+# Copy compiled SCME bundle and read-only SQL migrations (dedicated SCME chain + central reference)
 COPY --from=builder --chown=node:node /app/dist/scme/server.cjs ./dist/scme/server.cjs
 COPY --from=builder --chown=node:node /app/dist/scme/server.cjs.map ./dist/scme/server.cjs.map
+COPY --from=builder --chown=node:node /app/src/db/scme-migrations ./src/db/scme-migrations
 COPY --from=builder --chown=node:node /app/src/db/migrations ./src/db/migrations
 
 USER node

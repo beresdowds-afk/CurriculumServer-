@@ -261,7 +261,7 @@ export function auditStage7ProductionSecretsRepository(
       localViolations.push(`${manifestRel} contains a Cloud SQL attachment, violating approved central Supabase PostgreSQL architecture.`);
     }
     if (manifestRel === CORE_SCME_MANIFEST && !/run\.googleapis\.com\/cloudsql-instances/i.test(activeYaml)) {
-      localViolations.push(`${manifestRel} must attach the existing shared-core Cloud SQL instance for dedicated curriculum_scme DB.`);
+      localViolations.push(`${manifestRel} must attach the dedicated SCME Cloud SQL instance (curriculum-scme-postgres) for curriculum_scme.`);
     }
 
     // No hardcoded literal secrets

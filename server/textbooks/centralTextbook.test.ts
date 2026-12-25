@@ -426,6 +426,9 @@ test('CentralTextbookPublishingService enforces editorial approval before publis
         })]
       };
     }
+    if (sql.includes('FROM central_textbooks.textbook_validation_reports')) {
+      return { rows: [{ overall_passed: true, qa_decision: 'eligible_for_review_and_approval', critical_failures: [] }] };
+    }
     if (sql.includes('FROM production.central_textbook_chapters')) {
       return { rows: [{ id: 'ch-1', textbook_id: 'tb-mth-jss1-1', chapter_number: 1, title: 'Ch 1', summary: '', topic_ids: [], learning_objective_ids: [], learning_objectives: [], status: 'approved' }] };
     }

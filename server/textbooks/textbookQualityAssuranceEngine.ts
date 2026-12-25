@@ -664,8 +664,27 @@ export class TextbookQualityAssuranceEngine {
         });
       }
     } else {
+      const sectionTopicMap = new Map<string, { topicId: string | null; objectiveIds: string[] }>();
+      for (const mapping of textbook.objectiveMappings || []) {
+        if (!mapping.sectionId) continue;
+        const entry = sectionTopicMap.get(mapping.sectionId) || { topicId: null, objectiveIds: [] };
+        if (!entry.topicId && mapping.topicId) {
+          entry.topicId = mapping.topicId;
+        }
+        if (mapping.learningObjectiveId && !entry.objectiveIds.includes(mapping.learningObjectiveId)) {
+          entry.objectiveIds.push(mapping.learningObjectiveId);
+        }
+        sectionTopicMap.set(mapping.sectionId, entry);
+      }
       for (const ch of allChapters) {
         for (const sec of ch.sections || []) {
+          const secMeta = sectionTopicMap.get(sec.id);
+          const resolvedTopicId =
+            secMeta?.topicId || (ch.topicIds.length === 1 ? ch.topicIds[0] : null);
+          const resolvedObjectiveIds =
+            secMeta && secMeta.objectiveIds.length > 0
+              ? secMeta.objectiveIds
+              : ch.learningObjectiveIds || [];
           for (const rawSpec of sec.illustrationSpecs || []) {
             illustrationsToCheck.push({
               meta: normalizeIllustrationFromTextbook(
@@ -673,8 +692,8 @@ export class TextbookQualityAssuranceEngine {
                 sec.id,
                 ch.id,
                 rawSpec as unknown as Record<string, unknown>,
-                ch.topicIds[0] || null,
-                ch.learningObjectiveIds || []
+                resolvedTopicId,
+                resolvedObjectiveIds
               ),
               sectionMarkdown: sec.contentMarkdown || ''
             });

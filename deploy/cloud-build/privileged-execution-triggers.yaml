@@ -67,6 +67,8 @@ executionTierModel:
     triggerNames:
       - curriculum-csiime-governed-execution
       - curriculum-provision-postgresql-databases
+      - curriculum-scme-cloud-sql-provision
+      - curriculum-scme-database-migration
     coordinationTriggerNames:
       - curriculum-piam-governance-coordination
     executionIdentity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
@@ -274,6 +276,84 @@ triggers:
       _TRIGGER_CONTEXT: manual_approved
       _PR_NUMBER: ""
     replacesGithubWorkflow: .github/workflows/provision-postgresql-databases.yml
+
+  - name: curriculum-scme-cloud-sql-provision
+    tier: tier_b_privileged_infrastructure
+    description: >-
+      Dedicated SCME Cloud SQL PostgreSQL 17 infrastructure validation and
+      provisioning pipeline (`curriculum-scme-postgres` / `curriculum_scme`).
+      Enforces private IP only, deletion protection, regional HA, PITR,
+      separate Cloud SQL CMEK (never reusing `curriculum-scme-master-key`),
+      separation of duties, native Cloud Build approval, and fail-closed dry-run.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/provision-scme-cloud-sql.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    invocation:
+      manualTrigger: true
+      approvedBranch: ^main$
+    sourceToBuild:
+      repoType: GITHUB
+      uri: https://github.com/beresdowds-afk/CurriculumServer-
+      ref: refs/heads/main
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+      _CLOUD_SQL_INSTANCE: curriculum-scme-postgres
+      _SCME_DATABASE_NAME: curriculum_scme
+      _SCME_TIER: db-custom-2-7680
+      _SCME_STORAGE_SIZE_GB: "50"
+      _SCME_BACKUP_START_TIME: "02:00"
+      _SCME_RETAINED_BACKUPS: "30"
+      _PRIVATE_NETWORK: UNSET
+      _ENABLE_CMEK: "false"
+      _CLOUDSQL_CMEK_KEY: UNSET
+      _DRY_RUN: "true"
+      _APPROVAL_VERIFIED: "false"
+      _PIAM_APPROVAL_ID: UNSET
+      _REQUESTER_IDENTITY: UNSET
+      _APPROVER_IDENTITY: UNSET
+      _TRIGGER_CONTEXT: manual_approved
+      _PR_NUMBER: ""
+
+  - name: curriculum-scme-database-migration
+    tier: tier_b_privileged_infrastructure
+    description: >-
+      Dedicated SCME standalone schema migration, 14-table allowlisted data
+      migration, SHA-256 reconciliation, and production acceptance pipeline.
+      Rehearses on ephemeral PG17, enforces write-freeze & separation of duties,
+      retains central Supabase source tables untouched, and defaults fail-closed.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/migrate-scme-database.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    invocation:
+      manualTrigger: true
+      approvedBranch: ^main$
+    sourceToBuild:
+      repoType: GITHUB
+      uri: https://github.com/beresdowds-afk/CurriculumServer-
+      ref: refs/heads/main
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+      _CLOUD_SQL_INSTANCE: curriculum-scme-postgres
+      _SCME_DATABASE_NAME: curriculum_scme
+      _SCME_SERVICE_NAME: curriculum-scme
+      _DRY_RUN: "true"
+      _EXECUTE_SCHEMA_MIGRATION: "false"
+      _EXECUTE_DATA_MIGRATION: "false"
+      _WRITE_FREEZE_CONFIRMED: "false"
+      _APPROVAL_VERIFIED: "false"
+      _PIAM_APPROVAL_ID: UNSET
+      _REQUESTER_IDENTITY: UNSET
+      _APPROVER_IDENTITY: UNSET
+      _TRIGGER_CONTEXT: manual_approved
+      _PR_NUMBER: ""
 
 githubActionsRetirementInventory:
   totalLegacyWorkflows: 8

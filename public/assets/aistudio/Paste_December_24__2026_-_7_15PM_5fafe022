@@ -1,0 +1,730 @@
+MASTER IMPLEMENTATION PROMPT: CURRICULUM SERVER — UNIFIED END-TO-END SCHOOL INSTANCE PROVISIONING AND COMPOSITION LIFECYCLE
+
+1. MANDATE
+
+Act as the principal software architect, senior full-stack engineer, infrastructure integration engineer and production-readiness engineer responsible for completing the Curriculum Server school-instance provisioning architecture.
+
+Your assignment is to inspect the entire existing Curriculum Server repository and implement a unified, production-grade, end-to-end school-instance provisioning lifecycle.
+
+The implementation must reuse and integrate the existing engines, services, repositories, contracts, databases, infrastructure adapters, authorization systems, governance mechanisms and deployment pipelines wherever they already exist.
+
+Do not assume that an existing feature is implemented merely because its class, interface, API route, documentation or test exists. Establish its actual implementation status and production integration before deciding what to change.
+
+Equally, do not rebuild an existing capability merely because it is not connected to the required production workflow.
+
+The objective is to establish one authoritative, coordinated provisioning lifecycle that can:
+
+1. Provision a completely new school application instance.
+2. Add, remove, upgrade or reconfigure capabilities on an existing school application instance.
+3. Coordinate application composition, compatibility, architecture, commercial authorization, feature dependencies, infrastructure requirements, governance, execution, verification, activation and recovery.
+4. Maintain durable, auditable records of the requested, approved, executed and verified composition.
+5. Operate within the existing Curriculum Server GCP infrastructure and its actual permissions and deployment capabilities.
+
+This is an implementation assignment, not an architecture-document-only exercise.
+
+---
+
+2. FIRST PRINCIPLE: REPOSITORY DISCOVERY BEFORE MODIFICATION
+
+Before changing code, inspect the repository comprehensively.
+
+Identify and assess the existing implementation of:
+
+- "src/data/provisioningCompositionEngine.ts"
+- "server/features/featureIntelligenceCompatibilityEngine.ts"
+- "server/iiape/durableIiapeService.ts"
+- "server/db/schoolProvisioningRepository.ts"
+- "server/features/featureLifecycleService.ts"
+- "server/features/provisioningOrchestrator.ts"
+- "server/cfipre/provisioningEngine.ts"
+- "server/cfipre/readinessAndConfigService.ts"
+- "server/csiime/*"
+- "server/piamVerificationAdapter.ts"
+- "server/tenantDatabaseProvisioner.ts"
+- "server/instanceLifecycleManager.ts"
+- "server/onboarding/customerAuthAndOnboardingService.ts"
+- "server/onboarding/customerOnboardingRoutes.ts"
+- "server/schoolProvisioning.ts"
+- "server/commercial/*"
+- "server/authorization/*"
+- "server/scme/*"
+- "server/sil/*"
+- "server/gcpProvisioningEngine.ts"
+- "server/provisioning/*"
+- relevant database migrations
+- "server.ts" production route registration and dependency injection
+- existing Cloud Build configurations and deployment verification mechanisms.
+
+Also discover additional components that may already provide any part of the required lifecycle.
+
+For each relevant component, establish:
+
+1. Whether its implementation exists.
+2. Whether it is complete or partial.
+3. Whether it has durable persistence.
+4. Whether its routes are registered in the production server.
+5. Whether production dependency injection actually supplies its required adapters.
+6. Whether it is called by the authoritative provisioning workflow.
+7. Whether it is covered by meaningful tests.
+8. Whether its execution is real, simulated, in-memory, or merely a planning operation.
+9. Whether it has actual infrastructure execution capability.
+10. Whether it is constrained by outstanding credentials, IAM permissions, external service setup or GCP infrastructure limitations.
+
+Produce a concise internal implementation map and use it to guide the work.
+
+Do not stop after producing this map. Continue with implementation.
+
+---
+
+3. ESTABLISH ONE AUTHORITATIVE PROVISIONING LIFECYCLE
+
+Establish one authoritative orchestration boundary for the complete school-instance provisioning lifecycle.
+
+Prefer extending the existing "FeatureProvisioningOrchestrator" or another already-established authoritative coordinator if repository evidence supports that choice.
+
+Do not create a competing orchestrator.
+
+The coordinator must reuse the existing specialist engines according to their responsibilities.
+
+3.1 Composition Engine
+
+Use the existing Composition Engine to construct and validate the desired application composition.
+
+It must determine:
+
+- application identity and version;
+- selected application suites;
+- mandatory foundation features;
+- explicitly selected optional features;
+- required child capabilities;
+- feature and suite ownership;
+- dependency resolution;
+- configuration requirements;
+- composition validity;
+- canonical composition representation and hash.
+
+The Composition Engine is the authority for determining the requested composition.
+
+Do not duplicate its composition logic in Feature Intelligence, IIAPE, CFIPRE or the orchestrator.
+
+3.2 Feature Intelligence Engine
+
+Use Feature Intelligence to evaluate the requested composition against:
+
+- application and feature compatibility;
+- supported versions;
+- dependency constraints;
+- conflicts;
+- required infrastructure capabilities;
+- database requirements;
+- storage and messaging requirements;
+- tenant isolation;
+- authentication and authorization requirements;
+- deployment target constraints;
+- required activation evidence.
+
+For existing instances, supply the actual persisted instance state and environment capabilities.
+
+Do not interpret "existing_application" as proof that a specific existing school instance has been inspected.
+
+Where necessary, extend the request contract to support explicit instance identity and authoritative current-state evidence.
+
+Feature Intelligence must return a deterministic requirements and compatibility result.
+
+It must not directly execute GCP infrastructure changes.
+
+3.3 IIAPE
+
+Use IIAPE for architecture evaluation and durable, versioned architecture-profile management.
+
+For new instances:
+
+- create the initial approved architecture profile;
+- associate it with the school provisioning request and eventual application-instance identity;
+- preserve its composition hash and architecture decisions.
+
+For existing instances:
+
+- revise the existing architecture profile;
+- preserve previous versions;
+- calculate the new canonical composition hash;
+- retain the previous composition and architecture snapshot;
+- maintain the relationship between the architecture profile and actual application instance.
+
+Do not treat successful IIAPE profile revision as proof that the live application instance has been upgraded.
+
+The revised profile must become an input to the controlled execution workflow.
+
+3.4 CFIPRE
+
+Use CFIPRE for its existing canonical feature manifest, readiness assessment, configuration validation, provisioning contracts, migration coverage, activation evidence and governance capabilities.
+
+Ensure that CFIPRE readiness checks are connected to the authoritative provisioning lifecycle.
+
+Distinguish between:
+
+- non-mutating dry-run evaluation;
+- provisioning request creation;
+- approval;
+- authorized execution;
+- post-execution verification.
+
+A successful dry run must never be reported as completed provisioning.
+
+3.5 PIAM
+
+Preserve PIAM as an independent authorization and governance boundary.
+
+Any operation requiring internal human approval must remain blocked until the required approval is recorded and verified.
+
+Customer payment approval, commercial entitlement or platform automation must never substitute for internal PIAM authorization.
+
+Use existing PIAM contracts and adapters. Extend them only where required to cover missing provisioning operations.
+
+3.6 CS-IIME
+
+CS-IIME must remain the authoritative infrastructure requirements, governance and execution authority.
+
+Use its existing:
+
+- compatibility and infrastructure requirements;
+- execution policies;
+- operation classification;
+- infrastructure plans;
+- dependency ordering;
+- approval requirements;
+- execution adapters;
+- independent verification;
+- rollback and recovery mechanisms.
+
+Do not introduce direct, independent GCP execution paths that bypass CS-IIME.
+
+Where CS-IIME can only compile a plan or validate requirements, do not misrepresent that functionality as completed infrastructure execution.
+
+Complete the missing execution integration using the existing approved architecture and adapters.
+
+---
+
+4. SUPPORT TWO DISTINCT PROVISIONING MODES
+
+The unified orchestrator must explicitly support two modes.
+
+MODE A — NEW SCHOOL APPLICATION INSTANCE
+
+The workflow must support the complete creation of a new school instance.
+
+Expected sequence:
+
+1. Receive and validate the school registration and provisioning request.
+2. Authenticate the initiating principal and establish tenant/customer ownership.
+3. Resolve the application, selected suites and requested features.
+4. Construct the canonical composition through the Composition Engine.
+5. Evaluate feature compatibility and infrastructure requirements through Feature Intelligence.
+6. Evaluate architecture through IIAPE.
+7. Validate CFIPRE readiness and provisioning requirements.
+8. Verify published pricing, payment settlement, commercial authorization and applicable entitlements.
+9. Determine whether the required infrastructure operations need PIAM approval.
+10. Obtain required independent approvals.
+11. Compile and authorize the CS-IIME infrastructure execution plan.
+12. Create the tenant, school and application-instance records using the existing School Provisioning Repository.
+13. Initialize mandatory authentication and identity foundations using SIRAT and Central IAM.
+14. Provision the required database, schema, storage, messaging and shared-service configuration using existing infrastructure adapters.
+15. Provision selected suites and features in dependency order.
+16. Apply authorized migrations and configuration.
+17. Trigger the appropriate deployment workflow through Cloud Build.
+18. Verify deployment health, infrastructure readiness, feature readiness and tenant isolation.
+19. Verify administrator membership and institutional ownership.
+20. Persist the final verified composition and architecture versions.
+21. Activate the application instance only when every mandatory activation gate passes.
+22. Record all lifecycle events and issue the appropriate administrator invitation and activation workflow.
+
+Do not create duplicate tenant or application-instance records if the request is retried.
+
+Use existing idempotency and transactional-outbox mechanisms wherever available.
+
+MODE B — EXISTING SCHOOL INSTANCE COMPOSITION UPGRADE
+
+This mode is equally important.
+
+It must allow an authorized administrator or other permitted principal to change the composition of an existing school application instance without creating another school or application instance.
+
+Examples include:
+
+- adding a suite;
+- adding an optional feature;
+- removing a feature;
+- upgrading a feature version;
+- changing suite composition;
+- changing feature configuration;
+- upgrading the application version;
+- introducing new infrastructure dependencies;
+- changing an architecture profile;
+- migrating from a shared deployment arrangement to an approved dedicated arrangement.
+
+Expected sequence:
+
+1. Authenticate the requester and verify authority over the target instance.
+2. Load the actual tenant, school and application-instance identities.
+3. Load the authoritative current composition.
+4. Load persisted feature lifecycle states, configuration versions, application version, architecture profile and relevant deployment/infrastructure state.
+5. Validate the requested target composition through the Composition Engine.
+6. Evaluate compatibility through Feature Intelligence using the actual current instance state.
+7. Revise the IIAPE architecture profile and create a new versioned snapshot.
+8. Evaluate CFIPRE readiness, migrations, dependencies and activation requirements.
+9. Verify commercial entitlement and pricing implications.
+10. Determine which operations require PIAM authorization.
+11. Calculate a deterministic composition delta.
+12. Compile the corresponding CS-IIME requirements and execution plan.
+13. Obtain all necessary approvals.
+14. Execute the approved changes in dependency-safe order.
+15. Apply required configuration and database migrations.
+16. Add, upgrade, disable or deprovision features according to the approved target composition.
+17. Verify the resulting instance against the target composition.
+18. Persist the new canonical composition version only after successful verification.
+19. Preserve the previous version and a recovery path.
+20. Record a complete audit trail.
+
+Critical invariants:
+
+- Never create a replacement school instance just to change its composition.
+- Preserve "tenant_id", "school_id" and "application_instance_id".
+- Preserve existing school data.
+- Never delete user data merely because a feature is removed.
+- Do not disable mandatory foundation features.
+- Do not remove dependencies still required by another active feature.
+- Do not silently activate features omitted from the approved target composition.
+- Do not treat a feature-level "upgrade" lifecycle transition as a complete composition upgrade.
+- Do not publish a new active composition version before successful verification.
+- Do not allow an unsuccessful partial upgrade to be represented as fully successful.
+- Preserve sufficient previous-state information for controlled rollback or forward recovery.
+
+---
+
+5. IMPLEMENT A CANONICAL COMPOSITION AND DELTA CONTRACT
+
+If no adequate existing contract exists, introduce one using the repository's established TypeScript and shared-type conventions.
+
+The canonical composition should identify:
+
+- application ID and version;
+- application instance ID, when applicable;
+- architecture profile ID and version;
+- selected suite IDs and versions;
+- mandatory foundation features;
+- selected reusable features and versions;
+- child capabilities;
+- feature configuration versions;
+- dependencies;
+- composition hash;
+- approval reference;
+- commercial entitlement references;
+- creation and effective timestamps.
+
+For existing-instance changes, implement a deterministic delta model containing:
+
+- features to install;
+- features to configure;
+- features to upgrade;
+- features to disable;
+- features to deprovision;
+- dependencies to add or retain;
+- dependencies that can safely be retired;
+- database migrations;
+- infrastructure changes;
+- deployment changes;
+- verification requirements;
+- rollback or recovery actions.
+
+The delta must be calculated from the actual persisted current composition and the validated requested target composition.
+
+It must not be inferred solely from a newly submitted list of selected features.
+
+Persist composition history durably and associate each version with the actual school application instance.
+
+---
+
+6. DURABLE ORCHESTRATION AND RECOVERY
+
+The provisioning lifecycle must survive process restarts, retries and temporary external-service failures.
+
+Reuse the existing PostgreSQL infrastructure and transactional-outbox mechanisms.
+
+If existing durable lifecycle tables are sufficient, extend their use.
+
+If additional persistence is genuinely required, create additive, forward-only migrations.
+
+Do not modify or rewrite previously applied migrations.
+
+Persist:
+
+- provisioning request;
+- idempotency key;
+- lifecycle run;
+- tenant and instance identity;
+- requested composition;
+- approved composition;
+- composition delta;
+- architecture profile version;
+- compatibility result;
+- readiness result;
+- commercial authorization;
+- PIAM approval references;
+- CS-IIME plan and execution references;
+- deployment references;
+- migration status;
+- feature transition records;
+- verification evidence;
+- rollback/recovery state;
+- final lifecycle result.
+
+Implement:
+
+- duplicate-request protection;
+- concurrency locking;
+- safe retries;
+- resumable execution;
+- failed-step recovery;
+- durable event history;
+- compensation where possible;
+- explicit manual-intervention states where automatic recovery is unsafe.
+
+A partially completed operation must remain visibly partial or failed until resolved.
+
+Do not report success merely because an orchestration request was accepted or queued.
+
+---
+
+7. DATABASE, TENANT ISOLATION AND FEATURE LIFECYCLE
+
+Use the existing database architecture.
+
+Preserve the established Supabase PostgreSQL connectivity model and existing tenant isolation.
+
+Do not introduce Cloud SQL or another database merely because a provisioning workflow needs additional persistence.
+
+All tenant-owned records must be bound to the correct tenant and application-instance identity.
+
+Reuse the existing:
+
+- "production.schools";
+- "production.application_instances";
+- "production.application_instance_configurations";
+- instance feature-state tables;
+- feature-event tables;
+- provisioning-run tables;
+- IIAPE profile/version tables;
+- commercial entitlement tables;
+- existing migration registry and database adapters.
+
+Inspect the actual schema before writing migrations.
+
+Ensure that the current and target composition records cannot be confused across different tenants or instances.
+
+Feature lifecycle operations must respect the approved composition delta and preserve existing feature-state history.
+
+Where multi-feature execution currently uses separate transactions, implement appropriate durable orchestration and compensation rather than assuming that the individual transitions are atomic as a group.
+
+---
+
+8. COMMERCIAL AUTHORIZATION
+
+Integrate the existing commercial authorization and billing services.
+
+Before initial provisioning or an existing-instance upgrade, verify:
+
+- the published Price Book;
+- applicable product and suite pricing;
+- payment settlement where required;
+- active commercial authorization;
+- entitlement scope;
+- entitlement validity;
+- upgrade or downgrade commercial implications.
+
+An architecture profile revision must not independently create the impression that a paid entitlement has been activated.
+
+For composition upgrades, preserve existing entitlements that remain valid and apply only the approved changes.
+
+A payment or entitlement failure must block the relevant operation without corrupting the existing active instance.
+
+---
+
+9. GCP INFRASTRUCTURE AND CLOUD BUILD GOVERNANCE
+
+This implementation must respect the actual Curriculum Server GCP environment.
+
+Cloud Build is the exclusive production deployment authority.
+
+GitHub remains the source-code repository.
+
+Do not introduce, restore, configure or invoke GitHub Actions for production deployment, infrastructure provisioning, migrations or release execution.
+
+Use the existing Cloud Build configurations and established deployment authority.
+
+Where additional build triggers, deployment targets or pipeline steps are required, implement them through the existing Cloud Build architecture and configuration conventions.
+
+Infrastructure execution constraints
+
+- Use the existing GCP project and region configuration.
+- Reuse existing service accounts and least-privilege IAM.
+- Do not create new broad service-account roles.
+- Do not introduce new service identities without demonstrating why existing identities cannot perform the required operation.
+- Preserve centralized secrets and key management through SCME.
+- Do not bypass CS-IIME to call GCP APIs directly from application routes.
+- Do not expose service credentials to the browser or school instances.
+- Do not assume that a configured adapter means its external infrastructure operation is available.
+- Do not create new GCP projects, Cloud SQL instances, Cloud Run services, buckets, secrets or KMS keys automatically unless the existing governance process authorizes that specific operation.
+
+Existing infrastructure limitations
+
+Where a required GCP operation cannot be performed because of missing IAM, credentials, API enablement, infrastructure configuration, external dependencies or approval:
+
+1. Implement the application-level contract and orchestration integration where safe.
+2. Identify the exact missing prerequisite.
+3. Persist the operation in an explicit blocked or awaiting-authorization state.
+4. Provide the precise prerequisite and responsible authority.
+5. Allow the workflow to resume after the prerequisite is satisfied.
+6. Never simulate successful production execution.
+
+SCME must remain subject to its existing security prerequisites and must not be deployed or bypassed before its required OIDC and credential configuration is verified.
+
+Human approval
+
+No autonomous production execution of:
+
+- new GCP project creation;
+- privileged IAM changes;
+- dedicated school infrastructure;
+- destructive infrastructure operations;
+- irreversible database changes;
+- privileged secret/key operations.
+
+These operations must require the existing PIAM and human-approval controls.
+
+---
+
+10. API AND USER WORKFLOW INTEGRATION
+
+Connect the authoritative provisioning lifecycle to the existing application routes and user interfaces.
+
+Preserve existing API contracts where practical.
+
+Provide appropriate API operations for:
+
+- submitting a new school provisioning request;
+- evaluating its composition;
+- viewing its readiness and blockers;
+- approving required operations;
+- starting or resuming provisioning;
+- inspecting provisioning status and history;
+- retrying recoverable failed operations;
+- activating a verified school instance;
+- requesting an existing-instance composition upgrade;
+- reviewing the proposed composition delta;
+- approving the upgrade;
+- executing or resuming the upgrade;
+- viewing verification and recovery status.
+
+All operations must enforce existing Central IAM, tenant RBAC, platform roles and resource ownership rules.
+
+The frontend must distinguish clearly between:
+
+- draft composition;
+- submitted request;
+- awaiting commercial authorization;
+- awaiting internal approval;
+- readiness blocked;
+- provisioning queued;
+- provisioning in progress;
+- partially completed;
+- deployment verification pending;
+- activation pending;
+- operational;
+- upgrade pending;
+- upgrade in progress;
+- upgrade failed or recovery required.
+
+Never display an instance as operational when its mandatory activation requirements have not passed.
+
+---
+
+11. TESTING AND ACCEPTANCE CRITERIA
+
+Add to and extend the existing test suites.
+
+Do not rely solely on mocks or isolated unit tests.
+
+New instance provisioning tests
+
+Verify:
+
+1. Successful composition validation.
+2. Feature Intelligence compatibility evaluation.
+3. IIAPE profile creation and version persistence.
+4. Commercial authorization enforcement.
+5. PIAM approval enforcement.
+6. Durable request and lifecycle creation.
+7. Idempotent provisioning.
+8. Correct tenant and application-instance creation.
+9. SIRAT initialization.
+10. CS-IIME plan generation and authorized execution.
+11. Cloud Build deployment integration and verification handling.
+12. Feature provisioning in dependency order.
+13. Activation blocking when any mandatory gate fails.
+14. Successful activation only after all required evidence is present.
+
+Existing-instance upgrade tests
+
+Verify:
+
+1. Correct loading of current persisted composition.
+2. Correct target composition generation.
+3. Deterministic composition delta.
+4. Adding a feature without creating a new instance.
+5. Removing a feature without deleting unrelated data.
+6. Upgrading a feature while preserving its existing data.
+7. Dependency retention.
+8. Rejection of mandatory foundation removal.
+9. Commercial entitlement changes.
+10. PIAM approval enforcement.
+11. CS-IIME execution governance.
+12. Migration ordering.
+13. Partial execution and recovery.
+14. Rollback or forward-recovery handling.
+15. Preservation of tenant, school and instance identities.
+16. Verification before publishing the new active composition version.
+17. Concurrent upgrade protection.
+18. Retry and idempotency.
+
+Infrastructure limitation tests
+
+Verify that:
+
+- unavailable GCP operations are reported as blocked rather than successful;
+- missing permissions do not trigger unauthorized fallback execution;
+- dry-run results cannot be mistaken for production execution;
+- Cloud Build remains the deployment authority;
+- no GitHub Actions deployment path exists or is introduced;
+- SCME prerequisites are respected;
+- PIAM approvals cannot be bypassed.
+
+Regression
+
+Run all relevant existing tests and the repository's applicable full test, type-check and build commands.
+
+Do not remove existing tests merely because they expose an integration defect.
+
+Fix regressions introduced by the implementation.
+
+---
+
+12. IMPLEMENTATION RULES
+
+Follow these rules throughout:
+
+1. Reuse existing engines and services.
+2. Do not create duplicate orchestration authorities.
+3. Do not create a second composition engine.
+4. Do not make Feature Intelligence responsible for constructing the composition.
+5. Do not make IIAPE profile persistence substitute for infrastructure execution.
+6. Do not make CFIPRE dry-run substitute for provisioning.
+7. Do not make feature lifecycle transitions substitute for whole-composition reconciliation.
+8. Do not make version-manifest updates substitute for actual application upgrades.
+9. Do not create a new school instance when modifying an existing one.
+10. Do not compromise tenant isolation or school data.
+11. Do not bypass PIAM, Central IAM or CS-IIME.
+12. Do not introduce GitHub Actions.
+13. Do not claim production GCP execution where only application code or an execution plan has been completed.
+14. Do not use in-memory persistence as the production lifecycle authority.
+15. Use additive database migrations and preserve migration history.
+16. Keep changes focused, testable and reversible.
+17. Do not delete or replace working repository components simply to simplify the implementation.
+18. Do not stop at documentation, interfaces, stubs or simulated execution.
+
+Where an existing component is incomplete, extend it in place if that is the safest and most coherent option.
+
+---
+
+13. IMPLEMENTATION COMPLETION REPORT
+
+At completion, provide an evidence-based report containing:
+
+A. Architecture
+
+- The authoritative provisioning coordinator.
+- The exact responsibility of each reused engine.
+- The new-instance workflow.
+- The existing-instance upgrade workflow.
+- The canonical composition and delta model.
+
+B. Files changed
+
+For each changed file, explain:
+
+- what was changed;
+- why it was necessary;
+- which existing component it integrates with;
+- whether it adds new functionality or completes previously disconnected functionality.
+
+C. Persistence
+
+Identify the tables and migrations used for:
+
+- provisioning requests;
+- lifecycle runs;
+- composition versions;
+- feature state;
+- execution and verification;
+- approvals and audit history.
+
+D. Production integration
+
+Identify the actual production routes, dependency injection and execution adapters that connect the complete lifecycle.
+
+Distinguish working integration from optional, simulated or uncommissioned adapters.
+
+E. Testing
+
+Report the exact test commands and results.
+
+Identify any remaining failed tests or incomplete acceptance criteria.
+
+F. GCP and Cloud Build limitations
+
+Explicitly list:
+
+- implemented Cloud Build integration;
+- infrastructure operations that remain unavailable;
+- missing IAM or API prerequisites;
+- required human approvals;
+- SCME prerequisites;
+- any external commissioning still required.
+
+G. Final implementation status
+
+Classify each major lifecycle capability as:
+
+- IMPLEMENTED AND TEST-VERIFIED;
+- IMPLEMENTED BUT EXTERNAL COMMISSIONING REQUIRED;
+- PARTIALLY IMPLEMENTED;
+- BLOCKED BY INFRASTRUCTURE OR AUTHORIZATION;
+- NOT IMPLEMENTED.
+
+Do not claim that a school-instance provisioning lifecycle is production-ready unless the relevant application-level, database, orchestration, infrastructure, authorization, deployment and activation evidence supports that conclusion.
+
+---
+
+14. FINAL DIRECTIVE
+
+Implement the complete unified school-instance provisioning and composition lifecycle by integrating the existing Curriculum Server architecture.
+
+The objective is not to produce another collection of provisioning engines.
+
+The objective is to make the existing engines work together as one coherent, durable, governed system for both:
+
+A. Creating a new school application instance from an approved composition.
+
+B. Safely changing the composition of an existing school application instance without replacing the instance or compromising its data.
+
+Inspect first, reuse wherever possible, fill genuine gaps, connect the actual production paths, test the result, and report precisely what has and has not been achieved.
+
+Begin repository discovery and proceed through implementation without stopping after the initial assessment.

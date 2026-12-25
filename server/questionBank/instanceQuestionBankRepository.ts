@@ -36,7 +36,21 @@ import {
 } from './sampleExamDataset';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const VALID_QUESTION_TYPES: readonly QuestionType[] = ['objective', 'theory', 'practical', 'calculation'];
+import { validateExamComposition } from '../assessments/examinationEcosystemContract';
+
+const VALID_QUESTION_TYPES: readonly QuestionType[] = [
+  'objective',
+  'true_false',
+  'fill_in_the_gap',
+  'short_answer',
+  'structured',
+  'theory',
+  'essay',
+  'calculation',
+  'practical',
+  'diagram',
+  'application'
+];
 const VALID_DIFFICULTIES: readonly QuestionDifficulty[] = ['Easy', 'Medium', 'Hard'];
 const VALID_REVIEW_STATUSES: readonly QuestionReviewStatus[] = [
   'draft',
@@ -1467,6 +1481,7 @@ export class InstanceQuestionBankRepository {
       academicSession?: string;
       durationMinutes?: number;
       instructions?: string[];
+      strictComposition?: boolean;
     } = {},
     actorPrincipal?: AuthorizedPrincipal
   ): Promise<{
@@ -1578,6 +1593,62 @@ export class InstanceQuestionBankRepository {
           'UNAPPROVED_QUESTIONS_BLOCKED',
           `No approved, eligible questions in the school question bank match blueprint "${blueprint.title}" (${blueprint.subjectReferenceId} / ${blueprint.classGradeName}). Approve questions before constructing an examination paper.`
         );
+      }
+
+      if (options.strictComposition) {
+        const expectedCount = requestedFormats.reduce((sum, entry) => sum + entry.count, 0);
+        const strictCheck = validateExamComposition({
+          tenantId: tenant.tenantId,
+          applicationInstanceId,
+          subjectReferenceId: blueprint.subjectReferenceId,
+          classGradeName: blueprint.classGradeName,
+          term: blueprint.term,
+          academicSession: options.academicSession || blueprint.academicSession || '2026/2027',
+          title: options.title || blueprint.title,
+          durationMinutes: options.durationMinutes || blueprint.timeAllowanceMinutes || 60,
+          expectedTotalMarks: blueprint.totalMarks,
+          expectedQuestionCount: expectedCount > 0 ? expectedCount : undefined,
+          requiredTopicIds: blueprint.selectedTopicIds,
+          requiredLearningObjectiveIds: blueprint.selectedObjectiveIds,
+          requiredQuestionTypeCounts: blueprint.questionFormatsCount,
+          allowAiPracticeQuestions: blueprint.allowAiPracticeQuestions,
+          allowVerifiedPastQuestions: blueprint.allowVerifiedPastQuestions,
+          selectedQuestionIds: selected.map(q => q.id),
+          loadedQuestions: selected.map(item => ({
+            id: item.id,
+            tenantId: item.tenantId,
+            applicationInstanceId: item.applicationInstanceId,
+            subjectReferenceId: item.subjectReferenceId,
+            classGradeName: item.classGradeName,
+            topicReferenceId: item.topicReferenceId,
+            learningObjectiveIds: item.learningObjectiveIds,
+            questionType: item.questionType,
+            stem: item.stem,
+            options: item.options,
+            correctAnswer: item.correctAnswer,
+            marks: item.marks,
+            difficulty: item.difficulty,
+            cognitiveDemand: item.cognitiveDemand,
+            sourceType: item.sourceType,
+            reviewStatus: item.reviewStatus,
+            archivedAt: item.archivedAt,
+            copyrightStatus: item.copyrightStatus
+          }))
+        });
+
+        if (!strictCheck.valid) {
+          throw new InstanceQuestionBankError(
+            'INELIGIBLE_QUESTIONS_BLOCKED',
+            `Blueprint composition validation failed (${strictCheck.deficiencies.length} deficiency/deficiencies): ${strictCheck.deficiencies[0]?.message || 'requirements not satisfied'}`,
+            {
+              statusCode: 422,
+              deficiencies: strictCheck.deficiencies,
+              actualTotalMarks: strictCheck.actualTotalMarks,
+              expectedTotalMarks: strictCheck.expectedTotalMarks,
+              shortfallWarnings
+            }
+          );
+        }
       }
 
       const eligibility = evaluateQuestionsEligibilityForExam(

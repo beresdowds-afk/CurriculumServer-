@@ -27,13 +27,12 @@ spec:
         autoscaling.knative.dev/maxScale: "6"
         run.googleapis.com/cpu-throttling: "false"
         run.googleapis.com/startup-cpu-boost: "true"
-        # AUTHORITATIVE SCME DATABASE ALLOCATION:
-        # Dedicated PostgreSQL 17 database (`curriculum_scme`) hosted on the existing shared-core
-        # Google Cloud SQL instance (outside Supabase — ZERO Supabase fallback).
-        # Live commissioning reconciliation note: confirm exact live Cloud SQL instance identifier
-        # (`curriculum-postgres-prod` vs `curriculum-postgres-primary`) before live commissioning.
-        # Shared-core connection budget: maxScale (6) x PG_POOL_MAX (3) = 18 max connections.
-        run.googleapis.com/cloudsql-instances: "curious-subject-477114-e4:europe-west1:curriculum-postgres-prod"
+        # AUTHORITATIVE DEDICATED SCME DATABASE ALLOCATION:
+        # Independently governed Google Cloud SQL PostgreSQL 17 instance (`curriculum-scme-postgres`)
+        # exclusively dedicated to SCME secrets management (`curriculum_scme` DB, private IP only,
+        # ZERO Supabase fallback, NEVER shared with Curriculum Flow or central platform DB).
+        # Connection budget: maxScale (6) x PG_POOL_MAX (3) = 18 runtime + 4 migration + 6 admin + 4 monitoring = 32 <= 100.
+        run.googleapis.com/cloudsql-instances: "curious-subject-477114-e4:europe-west1:curriculum-scme-postgres"
     spec:
       containerConcurrency: 40
       timeoutSeconds: 120
@@ -104,8 +103,14 @@ spec:
               value: "direct"
             - name: SCME_DATABASE_NAME
               value: "curriculum_scme"
+            - name: SCME_CLOUD_SQL_INSTANCE
+              value: "curriculum-scme-postgres"
+            - name: SCME_CLOUD_SQL_NETWORK_MODE
+              value: "private_ip_only"
+            - name: SCME_MIGRATION_LEDGER_TABLE
+              value: "control_plane.scme_schema_migrations"
             - name: CLOUD_SQL_CONNECTION_NAME
-              value: "curious-subject-477114-e4:europe-west1:curriculum-postgres-prod"
+              value: "curious-subject-477114-e4:europe-west1:curriculum-scme-postgres"
             - name: PGSSLMODE
               value: "verify-full"
             - name: PG_POOL_MAX

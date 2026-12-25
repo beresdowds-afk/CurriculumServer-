@@ -1702,8 +1702,22 @@ export class CentralTextbookGenerationService {
           { versionId: finalBook.curriculumVersionId, classGrade: finalBook.classGradeName }
         );
         allGradeTopics = curriculumData.topicsForGrade || [];
-      } catch {
-        allGradeTopics = [];
+      } catch (err) {
+        const safeMsg = err instanceof Error ? err.message : String(err);
+        this.observability.record(
+          {
+            eventCategory: 'qa',
+            eventName: 'whole_textbook_qa_curriculum_retrieval_failed',
+            status: 'failed',
+            textbookId: finalBook.id,
+            metadata: { errorMessage: safeMsg }
+          },
+          actor
+        );
+        throw new CentralTextbookError(
+          'GENERATION_FAILED',
+          `Whole-textbook QA cannot proceed because authoritative curriculum topics could not be retrieved for textbook ${finalBook.id}: ${safeMsg}`
+        );
       }
 
       const resolvedCtx = await this.governanceRepo.getLatestResolvedContextForTextbook(actor, finalBook.id);
@@ -1945,7 +1959,8 @@ export class CentralTextbookGenerationService {
         progressPercent: 100,
         currentStep: `Recovered and completed (${result.completionReport.completedChapterIds.length}/${result.completionReport.totalChapters} chapters).`,
         checkpointData: { ...result.completionReport },
-        completed: true
+        completed: true,
+        allowAdminRecovery: true
       });
       return { job: updated, result: result.textbook };
     }

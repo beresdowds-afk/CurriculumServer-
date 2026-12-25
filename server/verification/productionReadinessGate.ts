@@ -1046,27 +1046,27 @@ export function evaluateProductionReadinessGate(options?: {
         : null
   });
 
-  // REPO-03: Canonical migration registry (001-094) & manifest integrity
+  // REPO-03: Canonical migration registry (001-096) & manifest integrity
   const migrationsDir = path.join(workspaceRoot, 'src/db/migrations');
   const missingMigrations = CANONICAL_MIGRATION_REGISTRY.filter(
     (entry) => !fs.existsSync(path.join(migrationsDir, entry.filename))
   );
   const repo03Pass =
-    CANONICAL_MIGRATION_REGISTRY_VERSION === '2026.12.24-m094' &&
-    CANONICAL_MIGRATION_REGISTRY.length === 94 &&
+    CANONICAL_MIGRATION_REGISTRY_VERSION === '2026.12.25-m096' &&
+    CANONICAL_MIGRATION_REGISTRY.length === 96 &&
     missingMigrations.length === 0 &&
     !forgedRepoPromotionIds.includes('REPO-03');
   checks.push({
     id: 'REPO-03',
     domain: 'REPOSITORY',
-    title: 'Canonical PostgreSQL migration registry (001–094) structural integrity',
+    title: 'Canonical PostgreSQL migration registry (001–096) structural integrity',
     status: repo03Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
     evidenceClassification: repo03Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
     owner: 'Database Engineering',
     evidence: [
       `Registry version: ${CANONICAL_MIGRATION_REGISTRY_VERSION}`,
-      `Canonical migrations present on disk: ${CANONICAL_MIGRATION_REGISTRY.length - missingMigrations.length}/94 (STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`
+      `Canonical migrations present on disk: ${CANONICAL_MIGRATION_REGISTRY.length - missingMigrations.length}/96 (STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`
     ],
     remediation: repo03Pass
       ? null

@@ -22,6 +22,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import type { ExistingInstanceInspectionContext } from '../../packages/shared-types/src/unifiedSchoolLifecycle';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -220,6 +221,18 @@ export interface FeatureCompatibilityEvaluationRequest {
   /** Optional custom dependency/conflict overrides for testing complex/cyclic/conflicting graphs. */
   customDependencyOverrides?: Record<string, readonly string[]>;
   customConflictOverrides?: Record<string, readonly string[]>;
+  /**
+   * Authoritative persisted state of an existing school application instance (Mode B).
+   * Feature Intelligence NEVER treats provisioningModel='existing_application' alone as
+   * proof that a live instance was inspected.
+   */
+  existingInstanceContext?: ExistingInstanceInspectionContext;
+  /**
+   * When true (mandatory for Mode B upgrades), evaluation FAILS CLOSED unless a valid
+   * persisted `existingInstanceContext` (with applicationInstanceId & source='persisted_database_state')
+   * is provided.
+   */
+  requirePersistedInstanceEvidence?: boolean;
 }
 
 // ============================================================================
@@ -280,12 +293,21 @@ export interface CsIimeInfrastructureRequirementsManifest {
     canonicalHostname?: string;
     mfaPolicy?: SchoolMfaPolicy;
   };
+  existingInstanceInspection?: {
+    verified: boolean;
+    applicationInstanceId: string | null;
+    tenantId: string | null;
+    currentCompositionVersion: number | null;
+    currentCompositionHash: string | null;
+    currentlyInstalledFeatures: string[];
+  };
 }
 
 export interface FeatureCompatibilityEvaluationResult {
   provisioningModel: FeatureIntelligenceProvisioningModel;
   overallStatus: FeatureIntelligenceReadinessStatus;
   provisionable: boolean;
+  existingInstanceInspectionVerified: boolean;
   targetApplications: string[];
   targetApplicationVersion: string;
   deploymentTarget: string;
@@ -532,15 +554,59 @@ export function evaluateFeatureCompatibility(
   // ------------------------------------------------------------------
   const targetAppIds = new Set<string>();
   const rawRequestedFeatures = new Set<string>();
+  let existingInstanceInspectionVerified = false;
 
   switch (request.provisioningModel) {
     case 'existing_application': {
       const appId = (request.applicationId || 'app_curriculum_flow').trim();
       targetAppIds.add(appId);
+      const ctx = request.existingInstanceContext;
+      if (ctx) {
+        const ctxErrors: string[] = [];
+        if (!ctx.applicationInstanceId?.trim()) {
+          ctxErrors.push('existingInstanceContext.applicationInstanceId is required.');
+        }
+        if (!ctx.tenantId?.trim()) {
+          ctxErrors.push('existingInstanceContext.tenantId is required.');
+        }
+        if (!ctx.schoolId?.trim()) {
+          ctxErrors.push('existingInstanceContext.schoolId is required.');
+        }
+        if (!Number.isInteger(ctx.currentCompositionVersion) || ctx.currentCompositionVersion < 1) {
+          ctxErrors.push('existingInstanceContext.currentCompositionVersion must be an integer >= 1.');
+        }
+        if (ctx.source !== 'persisted_database_state') {
+          ctxErrors.push(
+            `existingInstanceContext.source must be 'persisted_database_state' (received '${String(ctx.source)}').`
+          );
+        }
+        if (!Array.isArray(ctx.installedFeatures) || ctx.installedFeatures.length === 0) {
+          ctxErrors.push('existingInstanceContext.installedFeatures must contain the persisted installed features.');
+        }
+        if (ctxErrors.length > 0) {
+          configValidationErrors.push(...ctxErrors);
+          blockingReasons.push(
+            `EXISTING_INSTANCE_INSPECTION_INVALID: ${ctxErrors.join(' ')}`
+          );
+        } else {
+          existingInstanceInspectionVerified = true;
+        }
+      } else if (request.requirePersistedInstanceEvidence) {
+        const msg =
+          "EXISTING_INSTANCE_INSPECTION_REQUIRED: provisioningModel 'existing_application' cannot certify an existing-instance upgrade without an explicit applicationInstanceId and persisted database state snapshot.";
+        configValidationErrors.push(msg);
+        blockingReasons.push(msg);
+      } else {
+        warnings.push(
+          "Evaluating 'existing_application' without persisted existingInstanceContext; existingInstanceInspectionVerified=false (not valid for Mode B live upgrades)."
+        );
+      }
       const app = getExtendedApplication(appId);
       if (app) {
         if (request.selectedFeatures && request.selectedFeatures.length > 0) {
           request.selectedFeatures.forEach(f => rawRequestedFeatures.add(f));
+        } else if (ctx?.installedFeatures && ctx.installedFeatures.length > 0) {
+          ctx.installedFeatures.forEach(f => rawRequestedFeatures.add(f));
         } else {
           app.defaultFeatureIds.forEach(f => rawRequestedFeatures.add(f));
         }
@@ -1196,6 +1262,22 @@ export function evaluateFeatureCompatibility(
               : {})
           }
         }
+      : {}),
+    ...(request.provisioningModel === 'existing_application'
+      ? {
+          existingInstanceInspection: {
+            verified: existingInstanceInspectionVerified,
+            applicationInstanceId: request.existingInstanceContext?.applicationInstanceId ?? null,
+            tenantId: request.existingInstanceContext?.tenantId ?? null,
+            currentCompositionVersion:
+              request.existingInstanceContext?.currentCompositionVersion ?? null,
+            currentCompositionHash:
+              request.existingInstanceContext?.currentCompositionHash ?? null,
+            currentlyInstalledFeatures: [
+              ...(request.existingInstanceContext?.installedFeatures ?? [])
+            ]
+          }
+        }
       : {})
   };
 
@@ -1208,6 +1290,7 @@ export function evaluateFeatureCompatibility(
     provisioningModel: request.provisioningModel,
     overallStatus,
     provisionable,
+    existingInstanceInspectionVerified,
     targetApplications: targetAppsList,
     targetApplicationVersion,
     deploymentTarget,

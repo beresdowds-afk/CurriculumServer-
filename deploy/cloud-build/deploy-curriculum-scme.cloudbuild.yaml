@@ -44,6 +44,7 @@ substitutions:
   _APPROVAL_REF: CLOUD_BUILD_NATIVE_APPROVAL
   _SCME_COMMISSIONING_APPROVED: 'false'
   _SCME_COMMISSIONING_APPROVAL_REF: UNSET
+  _SCME_CLOUD_SQL_INSTANCE: curriculum-scme-postgres
   _COMMIT_SHA_OVERRIDE: ''
 
 options:
@@ -162,11 +163,12 @@ steps:
       npm run typecheck
       npm run lint:eslint
       npm run test:migrations:static
+      npx tsx scripts/scme/run-scme-migrations.ts --verify-static
       bash scripts/governance/shell-script-governance.sh check \
         --repo-root /workspace \
         --baseline scripts/governance/reviewed-script-baseline.json
 
-      echo "==> 2.3 Verify curriculum-scme Cloud Run manifest security invariants (Dedicated Cloud SQL PG17, Zero Supabase Fallback)"
+      echo "==> 2.3 Verify curriculum-scme Cloud Run manifest security invariants (Dedicated SCME Cloud SQL PG17, Zero Supabase & Zero Shared Curriculum Flow Fallback)"
       MANIFEST="deploy/cloud-run/curriculum-scme-service.yaml"
       grep -q 'run.googleapis.com/ingress: internal' "${MANIFEST}"
       grep -q "serviceAccountName: ${CB_RUNTIME_SA}" "${MANIFEST}"
@@ -174,6 +176,9 @@ steps:
       grep -q 'cloud_sql_postgres' "${MANIFEST}"
       grep -q 'SCME_DATABASE_NAME' "${MANIFEST}"
       grep -q 'curriculum_scme' "${MANIFEST}"
+      grep -q 'curriculum-scme-postgres' "${MANIFEST}"
+      grep -q 'SCME_CLOUD_SQL_NETWORK_MODE' "${MANIFEST}"
+      grep -q 'control_plane.scme_schema_migrations' "${MANIFEST}"
       grep -q 'run.googleapis.com/cloudsql-instances' "${MANIFEST}"
       grep -q 'curriculum-scme-postgres-runtime-url' "${MANIFEST}"
       grep -q 'verify-full' "${MANIFEST}"
@@ -181,6 +186,8 @@ steps:
       ! grep -q 'supabase_postgres' "${MANIFEST}"
       ! grep -q 'supavisor_transaction' "${MANIFEST}"
       ! grep -q 'curriculum-postgres-runtime-url' "${MANIFEST}"
+      ! grep -q 'curriculum-postgres-prod' "${MANIFEST}"
+      ! grep -q 'curriculum-postgres-primary' "${MANIFEST}"
       ! grep -q 'MIGRATION_DATABASE_URL' "${MANIFEST}"
       ! grep -q 'AUDIT_SIGNING_KMS_KEY_VERSION' "${MANIFEST}"
 
@@ -404,6 +411,7 @@ steps:
       - 'CB_REGION=$_REGION'
       - 'CB_SERVICE_NAME=$_SERVICE_NAME'
       - 'CB_RUNTIME_SA=$_RUNTIME_SA'
+      - 'CB_SCME_CLOUD_SQL_INSTANCE=$_SCME_CLOUD_SQL_INSTANCE'
       - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
     script: |
       #!/usr/bin/env bash
@@ -422,9 +430,14 @@ steps:
         exit 1
       fi
 
+      if [[ "${CB_SCME_CLOUD_SQL_INSTANCE}" != "curriculum-scme-postgres" ]]; then
+        echo "ERROR: Refusing deployment without canonical dedicated SCME Cloud SQL instance 'curriculum-scme-postgres' (got '${CB_SCME_CLOUD_SQL_INSTANCE}')."
+        exit 1
+      fi
+
       # Preserves existing environment variables and Secret Manager bindings (omitting
-      # --set-env-vars / --set-secrets), while explicitly enforcing internal-only ingress
-      # and unauthenticated access denial.
+      # --set-env-vars / --set-secrets), while explicitly enforcing internal-only ingress,
+      # dedicated SCME Cloud SQL attachment, and unauthenticated access denial.
       gcloud run deploy "${CB_SERVICE_NAME}" \
         --project="${CB_PROJECT_ID}" \
         --region="${CB_REGION}" \
@@ -432,6 +445,7 @@ steps:
         --ingress=internal \
         --no-allow-unauthenticated \
         --service-account="${CB_RUNTIME_SA}" \
+        --add-cloudsql-instances="${CB_PROJECT_ID}:${CB_REGION}:${CB_SCME_CLOUD_SQL_INSTANCE}" \
         --cpu=1 \
         --memory=1024Mi \
         --concurrency=40 \

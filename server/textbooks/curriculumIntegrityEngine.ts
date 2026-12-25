@@ -20,7 +20,10 @@ export interface CurriculumRelationshipIndex {
   validObjectiveIds: Set<string>;
   topicById: Map<string, CurriculumTopicRecord>;
   objectiveById: Map<string, AuthoritativeObjectiveRef>;
+  objectiveRefsById: Map<string, AuthoritativeObjectiveRef[]>;
+  topicsByObjectiveId: Map<string, Set<string>>;
   objectivesByTopicId: Map<string, AuthoritativeObjectiveRef[]>;
+  unresolvedRepositoryRelationships: Array<{ objectiveId: string; reason: string }>;
 }
 
 const STOP_WORDS = new Set([
@@ -54,10 +57,23 @@ export function buildCurriculumRelationshipIndex(
   const validObjectiveIds = new Set<string>();
   const topicById = new Map<string, CurriculumTopicRecord>();
   const objectiveById = new Map<string, AuthoritativeObjectiveRef>();
+  const objectiveRefsById = new Map<string, AuthoritativeObjectiveRef[]>();
+  const topicsByObjectiveId = new Map<string, Set<string>>();
   const objectivesByTopicId = new Map<string, AuthoritativeObjectiveRef[]>();
+  const unresolvedRepositoryRelationships: Array<{ objectiveId: string; reason: string }> = [];
 
   for (const topic of topics) {
-    if (!topic?.id) continue;
+    if (!topic?.id || !topic.id.trim()) {
+      for (const obj of topic?.objectives || []) {
+        if (obj?.id) {
+          unresolvedRepositoryRelationships.push({
+            objectiveId: obj.id,
+            reason: 'Objective lacks a valid parent topicId in the curriculum repository.'
+          });
+        }
+      }
+      continue;
+    }
     validTopicIds.add(topic.id);
     topicById.set(topic.id, topic);
     const topicObjs: AuthoritativeObjectiveRef[] = [];
@@ -72,7 +88,17 @@ export function buildCurriculumRelationshipIndex(
         description: obj.description || '',
         keywords: extractSignificantTerms(`${topic.title} ${obj.description || ''}`)
       };
-      objectiveById.set(obj.id, ref);
+      if (!objectiveById.has(obj.id)) {
+        objectiveById.set(obj.id, ref);
+      }
+      const existingRefs = objectiveRefsById.get(obj.id) || [];
+      if (!existingRefs.some(r => r.topicId === topic.id)) {
+        existingRefs.push(ref);
+        objectiveRefsById.set(obj.id, existingRefs);
+      }
+      const topicSet = topicsByObjectiveId.get(obj.id) || new Set<string>();
+      topicSet.add(topic.id);
+      topicsByObjectiveId.set(obj.id, topicSet);
       topicObjs.push(ref);
     }
 
@@ -84,8 +110,31 @@ export function buildCurriculumRelationshipIndex(
     validObjectiveIds,
     topicById,
     objectiveById,
-    objectivesByTopicId
+    objectiveRefsById,
+    topicsByObjectiveId,
+    objectivesByTopicId,
+    unresolvedRepositoryRelationships
   };
+}
+
+/**
+ * Resolves the authoritative objective reference matching a chapter's assigned topics.
+ * Correctly handles objectives shared across multiple topics without overwriting earlier topic links.
+ */
+function resolveObjectiveRefForChapter(
+  index: CurriculumRelationshipIndex,
+  objectiveId: string,
+  chapterTopicSet: Set<string>,
+  preferredTopicId?: string | null
+): AuthoritativeObjectiveRef | null {
+  const refs = index.objectiveRefsById.get(objectiveId);
+  if (!refs || refs.length === 0) return null;
+  if (preferredTopicId && chapterTopicSet.has(preferredTopicId)) {
+    const exact = refs.find(r => r.topicId === preferredTopicId);
+    if (exact) return exact;
+  }
+  const inChapter = refs.find(r => chapterTopicSet.has(r.topicId));
+  return inChapter || null;
 }
 
 export interface OutlineValidationChapterInput {
@@ -115,7 +164,7 @@ export interface OutlineIntegrityValidationResult {
 /**
  * Validates AI-generated outline chapters strictly against the authoritative curriculum graph.
  * - Rejects/flags fabricated topic IDs and objective IDs.
- * - Ensures every chapter's learningObjectiveIds belong exclusively to that chapter's authoritative topicIds.
+ * - Supports objectives legitimately shared across multiple topics while rejecting cross-topic mismatches.
  * - Never invents IDs or assigns cross-topic objectives silently.
  */
 export function validateAndGroundOutlineChapters(
@@ -154,16 +203,17 @@ export function validateAndGroundOutlineChapters(
     const verifiedObjIds: string[] = [];
 
     for (const oid of rawObjIds) {
-      const ref = index.objectiveById.get(oid);
-      if (!ref) {
+      const refs = index.objectiveRefsById.get(oid);
+      if (!refs || refs.length === 0) {
         fabricatedObjectiveIds.add(oid);
         continue;
       }
-      if (!chapterTopicSet.has(ref.topicId)) {
+      const matchedRef = resolveObjectiveRefForChapter(index, oid, chapterTopicSet);
+      if (!matchedRef) {
         wrongChapterObjectiveIds.push({
           chapterNumber,
           objectiveId: oid,
-          expectedTopicId: ref.topicId,
+          expectedTopicId: refs.map(r => r.topicId).join(', '),
           chapterTopicIds: validChapterTopicIds
         });
         continue;
@@ -185,7 +235,7 @@ export function validateAndGroundOutlineChapters(
     }
 
     const authoritativeDescriptions = verifiedObjIds
-      .map(oid => index.objectiveById.get(oid)?.description)
+      .map(oid => resolveObjectiveRefForChapter(index, oid, chapterTopicSet)?.description || index.objectiveById.get(oid)?.description)
       .filter((d): d is string => Boolean(d));
 
     normalizedChapters.push({
@@ -271,7 +321,8 @@ function computeKeywordMatchRatio(corpusLower: string, keywords: string[]): numb
 /**
  * Resolves authoritative (sectionId, topicId, learningObjectiveId) mappings for a chapter's sections.
  * Eliminates the broken `topicId: chapter.topicIds[0] || null` pattern by looking up each objective's
- * true authoritative topicId in the curriculum graph and matching sections substantively.
+ * true authoritative topicId(s) in the curriculum graph (including shared multi-topic objectives)
+ * and matching sections substantively.
  */
 export function resolveVerifiedSectionObjectiveMappings(
   chapter: Pick<CentralTextbookChapterRecord, 'id' | 'topicIds' | 'learningObjectiveIds'>,
@@ -280,19 +331,23 @@ export function resolveVerifiedSectionObjectiveMappings(
 ): SectionMappingResolutionResult {
   const chapterTopicSet = new Set((chapter.topicIds || []).filter(tid => index.validTopicIds.has(tid)));
   const chapterObjectiveRefs: AuthoritativeObjectiveRef[] = [];
-  const seenObj = new Set<string>();
+  const seenObjTopic = new Set<string>();
 
   for (const oid of chapter.learningObjectiveIds || []) {
-    const ref = index.objectiveById.get(oid);
-    if (ref && chapterTopicSet.has(ref.topicId) && !seenObj.has(oid)) {
-      seenObj.add(oid);
-      chapterObjectiveRefs.push(ref);
+    const refs = (index.objectiveRefsById.get(oid) || []).filter(r => chapterTopicSet.has(r.topicId));
+    for (const ref of refs) {
+      const key = `${ref.topicId}::${ref.objectiveId}`;
+      if (!seenObjTopic.has(key)) {
+        seenObjTopic.add(key);
+        chapterObjectiveRefs.push(ref);
+      }
     }
   }
   for (const tid of chapterTopicSet) {
     for (const ref of index.objectivesByTopicId.get(tid) || []) {
-      if (!seenObj.has(ref.objectiveId)) {
-        seenObj.add(ref.objectiveId);
+      const key = `${ref.topicId}::${ref.objectiveId}`;
+      if (!seenObjTopic.has(key)) {
+        seenObjTopic.add(key);
         chapterObjectiveRefs.push(ref);
       }
     }
@@ -303,13 +358,15 @@ export function resolveVerifiedSectionObjectiveMappings(
   const fabricatedObjectiveIds = new Set<string>();
   const fabricatedTopicIds = new Set<string>();
   const wrongChapterObjectiveIds = new Set<string>();
+  const attributedObjectiveTopics = new Set<string>();
   const attributedObjectiveIds = new Set<string>();
 
   const addMapping = (m: ResolvedSectionMapping) => {
-    const key = `${m.sectionId}::${m.learningObjectiveId}`;
+    const key = `${m.sectionId}::${m.topicId}::${m.learningObjectiveId}`;
     if (mappingDedup.has(key)) return;
     mappingDedup.add(key);
     mappings.push(m);
+    attributedObjectiveTopics.add(`${m.topicId}::${m.learningObjectiveId}`);
     attributedObjectiveIds.add(m.learningObjectiveId);
   };
 
@@ -321,26 +378,31 @@ export function resolveVerifiedSectionObjectiveMappings(
 
   // 1. Validate explicit section-level topic/objective attributions from the AI output
   for (const { section, wordCount } of sectionCorpora) {
+    const sectionValidTopics = new Set<string>();
     for (const tid of section.topicIds || []) {
       if (!index.validTopicIds.has(tid)) {
         fabricatedTopicIds.add(tid);
+      } else if (chapterTopicSet.has(tid)) {
+        sectionValidTopics.add(tid);
       }
     }
     for (const oid of section.learningObjectiveIds || []) {
-      const ref = index.objectiveById.get(oid);
-      if (!ref) {
+      const refs = index.objectiveRefsById.get(oid);
+      if (!refs || refs.length === 0) {
         fabricatedObjectiveIds.add(oid);
         continue;
       }
-      if (!chapterTopicSet.has(ref.topicId)) {
+      const preferredTopicId = refs.find(r => sectionValidTopics.has(r.topicId))?.topicId ?? null;
+      const matchedRef = resolveObjectiveRefForChapter(index, oid, chapterTopicSet, preferredTopicId);
+      if (!matchedRef) {
         wrongChapterObjectiveIds.add(oid);
         continue;
       }
       if (wordCount >= 15) {
         addMapping({
           sectionId: section.id,
-          topicId: ref.topicId,
-          learningObjectiveId: ref.objectiveId,
+          topicId: matchedRef.topicId,
+          learningObjectiveId: matchedRef.objectiveId,
           mappingStrength: wordCount >= 40 ? 'primary' : 'supporting',
           attributionSource: 'explicit_model'
         });
@@ -348,9 +410,10 @@ export function resolveVerifiedSectionObjectiveMappings(
     }
   }
 
-  // 2. For any chapter objective not yet explicitly attributed, match strictly to sections with real textual evidence
+  // 2. For any chapter objective-topic pair not yet explicitly attributed, match strictly to sections with real textual evidence
   for (const ref of chapterObjectiveRefs) {
-    if (attributedObjectiveIds.has(ref.objectiveId)) continue;
+    const pairKey = `${ref.topicId}::${ref.objectiveId}`;
+    if (attributedObjectiveTopics.has(pairKey)) continue;
 
     let bestMatch: { sectionId: string; ratio: number; wordCount: number } | null = null;
     for (const { section, corpus, wordCount } of sectionCorpora) {
@@ -381,9 +444,13 @@ export function resolveVerifiedSectionObjectiveMappings(
     }
   }
 
-  const unattributedChapterObjectiveIds = chapterObjectiveRefs
-    .map(r => r.objectiveId)
-    .filter(oid => !attributedObjectiveIds.has(oid));
+  const unattributedChapterObjectiveIds = Array.from(
+    new Set(
+      chapterObjectiveRefs
+        .map(r => r.objectiveId)
+        .filter(oid => !attributedObjectiveIds.has(oid))
+    )
+  );
 
   return {
     mappings,
@@ -444,16 +511,16 @@ export function evaluateSubstantiveCurriculumCoverage(
       }
     }
     for (const oid of ch.learningObjectiveIds || []) {
-      const ref = index.objectiveById.get(oid);
-      if (!ref) {
+      const refs = index.objectiveRefsById.get(oid);
+      if (!refs || refs.length === 0) {
         fabricatedObjectiveIds.add(oid);
       } else {
         assignedObjectiveIds.add(oid);
-        if (chTopicSet.size > 0 && !chTopicSet.has(ref.topicId)) {
+        if (chTopicSet.size > 0 && !resolveObjectiveRefForChapter(index, oid, chTopicSet)) {
           wrongChapterObjectiveMappings.push({
             chapterId: ch.id,
             objectiveId: oid,
-            expectedTopicId: ref.topicId,
+            expectedTopicId: refs.map(r => r.topicId).join(', '),
             chapterTopicIds: Array.from(chTopicSet)
           });
         }
@@ -479,18 +546,21 @@ export function evaluateSubstantiveCurriculumCoverage(
   const contentCoveredTopicIds = new Set<string>();
 
   for (const mapping of scopedMappings) {
-    const ref = index.objectiveById.get(mapping.learningObjectiveId);
-    if (!ref) {
+    const refs = index.objectiveRefsById.get(mapping.learningObjectiveId);
+    if (!refs || refs.length === 0) {
       fabricatedObjectiveIds.add(mapping.learningObjectiveId);
       continue;
     }
 
     const chapter = chapterById.get(mapping.chapterId);
-    if (chapter && chapter.topicIds.length > 0 && !chapter.topicIds.includes(ref.topicId)) {
+    const chTopicSet = new Set(chapter?.topicIds || []);
+    const validTopicIdsForObj = index.topicsByObjectiveId.get(mapping.learningObjectiveId) || new Set<string>();
+
+    if (chapter && chTopicSet.size > 0 && !resolveObjectiveRefForChapter(index, mapping.learningObjectiveId, chTopicSet, mapping.topicId)) {
       wrongChapterObjectiveMappings.push({
         chapterId: mapping.chapterId,
         objectiveId: mapping.learningObjectiveId,
-        expectedTopicId: ref.topicId,
+        expectedTopicId: refs.map(r => r.topicId).join(', '),
         chapterTopicIds: chapter.topicIds
       });
       continue;
@@ -502,16 +572,23 @@ export function evaluateSubstantiveCurriculumCoverage(
       continue;
     }
 
-    sectionAddressedObjectiveIds.add(ref.objectiveId);
-    const ratio = computeKeywordMatchRatio(secEntry.corpus, ref.keywords);
-    const hasSubstantiveBody = secEntry.wordCount >= 40;
-    const topicIdMatches = !mapping.topicId || mapping.topicId === ref.topicId;
+    const resolvedRef =
+      (chapter && chTopicSet.size > 0
+        ? resolveObjectiveRefForChapter(index, mapping.learningObjectiveId, chTopicSet, mapping.topicId)
+        : null) ||
+      (mapping.topicId ? refs.find(r => r.topicId === mapping.topicId) : null) ||
+      refs[0];
 
-    if (hasSubstantiveBody && topicIdMatches && (ratio >= 0.25 || ref.keywords.length === 0)) {
-      verifiedObjectiveIds.add(ref.objectiveId);
-      contentCoveredTopicIds.add(ref.topicId);
+    sectionAddressedObjectiveIds.add(resolvedRef.objectiveId);
+    const ratio = computeKeywordMatchRatio(secEntry.corpus, resolvedRef.keywords);
+    const hasSubstantiveBody = secEntry.wordCount >= 40;
+    const topicIdMatches = !mapping.topicId || validTopicIdsForObj.has(mapping.topicId);
+
+    if (hasSubstantiveBody && topicIdMatches && (ratio >= 0.25 || resolvedRef.keywords.length === 0)) {
+      verifiedObjectiveIds.add(resolvedRef.objectiveId);
+      contentCoveredTopicIds.add(resolvedRef.topicId);
     } else {
-      partiallyAddressedObjectiveIds.add(ref.objectiveId);
+      partiallyAddressedObjectiveIds.add(resolvedRef.objectiveId);
     }
   }
 
@@ -521,10 +598,13 @@ export function evaluateSubstantiveCurriculumCoverage(
     const substantiveSections = ch.sections.filter(s => countWords(s.contentMarkdown) >= 40);
     if (substantiveSections.length === 0) continue;
     const chapterCorpus = substantiveSections.map(s => buildSectionCorpus(s)).join(' ');
+    const chTopicSet = new Set(ch.topicIds || []);
     for (const oid of ch.learningObjectiveIds || []) {
-      const ref = index.objectiveById.get(oid);
+      const ref =
+        chTopicSet.size > 0
+          ? resolveObjectiveRefForChapter(index, oid, chTopicSet)
+          : index.objectiveById.get(oid) || null;
       if (!ref) continue;
-      if (ch.topicIds.length > 0 && !ch.topicIds.includes(ref.topicId)) continue;
       if (verifiedObjectiveIds.has(oid) || sectionAddressedObjectiveIds.has(oid)) continue;
       const ratio = computeKeywordMatchRatio(chapterCorpus, ref.keywords);
       if (ratio >= 0.4) {
@@ -547,6 +627,9 @@ export function evaluateSubstantiveCurriculumCoverage(
   );
 
   const missingRequirements: string[] = [];
+  for (const unresolved of index.unresolvedRepositoryRelationships) {
+    missingRequirements.push(`Unresolved curriculum repository relationship (${unresolved.objectiveId}): ${unresolved.reason}`);
+  }
   for (const tid of missingTopicIds) {
     const t = index.topicById.get(tid);
     missingRequirements.push(`Uncovered curriculum topic: ${t?.title || tid} (${tid})`);

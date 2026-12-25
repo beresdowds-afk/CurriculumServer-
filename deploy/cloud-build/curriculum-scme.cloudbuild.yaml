@@ -64,6 +64,7 @@ steps:
         npm run typecheck
         npx eslint apps/scme server/scme
         npm run test:migrations:static
+        npx tsx scripts/scme/run-scme-migrations.ts --verify-static
 
         npx tsx --test \
           server/scme/*.test.ts \
@@ -88,6 +89,9 @@ steps:
         grep -Fq 'cloud_sql_postgres' "$$MANIFEST"
         grep -Fq 'SCME_DATABASE_NAME' "$$MANIFEST"
         grep -Fq 'curriculum_scme' "$$MANIFEST"
+        grep -Fq 'curriculum-scme-postgres' "$$MANIFEST"
+        grep -Fq 'SCME_CLOUD_SQL_NETWORK_MODE' "$$MANIFEST"
+        grep -Fq 'control_plane.scme_schema_migrations' "$$MANIFEST"
         grep -Fq 'run.googleapis.com/cloudsql-instances' "$$MANIFEST"
         grep -Fq 'curriculum-scme-postgres-runtime-url' "$$MANIFEST"
         grep -Fq 'verify-full' "$$MANIFEST"
@@ -96,6 +100,8 @@ steps:
         ! grep -Fq 'supabase_postgres' "$$MANIFEST"
         ! grep -Fq 'supavisor_transaction' "$$MANIFEST"
         ! grep -Fq 'curriculum-postgres-runtime-url' "$$MANIFEST"
+        ! grep -Fq 'curriculum-postgres-prod' "$$MANIFEST"
+        ! grep -Fq 'curriculum-postgres-primary' "$$MANIFEST"
         ! grep -Fq 'MIGRATION_DATABASE_URL' "$$MANIFEST"
         ! grep -Fq 'AUDIT_SIGNING_KMS_KEY_VERSION' "$$MANIFEST"
 

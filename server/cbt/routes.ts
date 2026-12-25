@@ -4,6 +4,7 @@ import { PERMISSIONS } from '../authorization/permissions';
 import type { DatabasePool } from '../db/postgres';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import { resolveApplicationInstanceIdFromRequest } from '../features/featureLifecycleService';
+import { checkNoExaminationTenantTampering } from '../assessments/examinationEcosystemContract';
 import { CbtLockdownError, SecureCbtLockdownService } from './cbtLockdownService';
 
 function sendCbtError(req: Request, res: Response, err: unknown): void {
@@ -42,6 +43,35 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     }
     return new SecureCbtLockdownService(pool);
   };
+
+  router.use('/cbt', (req: Request, res: Response, next) => {
+    const principal = req.trustedTenantContext as VerifiedTenantPrincipal | undefined;
+    if (principal) {
+      let instanceId = '';
+      try {
+        instanceId = resolveApplicationInstanceIdFromRequest(req);
+      } catch {
+        // Defer missing instanceId handling to route handler
+      }
+      if (instanceId) {
+        const check = checkNoExaminationTenantTampering(req, {
+          tenantId: principal.tenantId,
+          applicationInstanceId: instanceId
+        });
+        if (!check.valid) {
+          res.status(403).json({
+            success: false,
+            code: 'FORBIDDEN',
+            error: check.message || 'Cross-tenant or cross-instance tampering rejected.',
+            correlationId: req.correlationId,
+            timestamp: new Date().toISOString()
+          });
+          return;
+        }
+      }
+    }
+    next();
+  });
 
   router.get(
     '/cbt/exams',
@@ -296,6 +326,181 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
           publish: body.publish !== false
         });
         res.json({ success: true, ...result });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  // --- Staged Marking, Moderation, Separation-of-Duties Approval, Publication, Student Results & Appeals ---
+  router.get(
+    '/cbt/exams/:examId/results',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtResultsPublish),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const results = await getService().listExamResultsForStaff(
+          principal,
+          resolveApplicationInstanceIdFromRequest(req),
+          req.params.examId
+        );
+        res.json({ success: true, total: results.length, results });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/cbt/exams/:examId/my-result',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtExamsRead),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const result = await getService().getStudentPublishedResult(principal, {
+          applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
+          examId: req.params.examId,
+          studentId: typeof req.query.studentId === 'string' ? req.query.studentId : undefined
+        });
+        res.json({ success: true, result });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/cbt/exams/:examId/submissions/:submissionId/mark',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtResultsPublish),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const body = (req.body || {}) as Record<string, unknown>;
+        const result = await getService().markSubmission(principal, {
+          applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
+          examId: req.params.examId,
+          submissionId: req.params.submissionId,
+          rubricBreakdown: Array.isArray(body.rubricBreakdown) ? body.rubricBreakdown : undefined,
+          subjectiveScore: typeof body.subjectiveScore === 'number' ? body.subjectiveScore : undefined,
+          examinerNotes: typeof body.examinerNotes === 'string' ? body.examinerNotes : undefined,
+          studentName: typeof body.studentName === 'string' ? body.studentName : undefined,
+          studentEmail: typeof body.studentEmail === 'string' ? body.studentEmail : undefined
+        });
+        res.status(201).json({ success: true, result });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/cbt/results/:resultId/moderate',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtResultsPublish),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const body = (req.body || {}) as Record<string, unknown>;
+        const result = await getService().moderateSubmission(principal, {
+          applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
+          resultRecordId: req.params.resultId,
+          moderationAdjustment: Number(body.moderationAdjustment || 0),
+          moderatorNotes: String(body.moderatorNotes || '')
+        });
+        res.json({ success: true, result });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/cbt/exams/:examId/results/approve',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtExamsApprove),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const body = (req.body || {}) as Record<string, unknown>;
+        const outcome = await getService().approveExamResults(principal, {
+          applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
+          examId: req.params.examId,
+          approvalNotes: typeof body.approvalNotes === 'string' ? body.approvalNotes : undefined
+        });
+        res.json({ success: true, ...outcome });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/cbt/exams/:examId/results/publish-approved',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtResultsPublish),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const outcome = await getService().publishApprovedResults(principal, {
+          applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
+          examId: req.params.examId
+        });
+        res.json({ success: true, ...outcome });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/cbt/results/:resultId/appeals',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtExamsRead),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const body = (req.body || {}) as Record<string, unknown>;
+        const appeal = await getService().submitResultAppeal(principal, {
+          applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
+          resultRecordId: req.params.resultId,
+          reason: String(body.reason || '')
+        });
+        res.status(201).json({ success: true, appeal });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/cbt/appeals/:appealId/resolve',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtResultsPublish),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const body = (req.body || {}) as Record<string, unknown>;
+        const outcome = await getService().resolveResultAppeal(principal, {
+          applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
+          appealId: req.params.appealId,
+          decision: body.decision === 'upheld_score_changed' ? 'upheld_score_changed' : 'dismissed',
+          revisedScore: typeof body.revisedScore === 'number' ? body.revisedScore : undefined,
+          resolutionNotes: String(body.resolutionNotes || '')
+        });
+        res.json({ success: true, ...outcome });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/cbt/exams/:examId/results/audit',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtResultsPublish),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const auditLogs = await getService().listExamResultAuditLogs(
+          principal,
+          resolveApplicationInstanceIdFromRequest(req),
+          req.params.examId
+        );
+        res.json({ success: true, total: auditLogs.length, auditLogs });
       } catch (err) {
         sendCbtError(req, res, err);
       }

@@ -78,7 +78,7 @@ async function main() {
   const migrations = await discoverMigrations(migrationsDir);
   const requiredVersions = [
     1, 25, 34, 51, 52, 53, 56, 57, 58, 60, 61, 62, 63, 64, 67, 72,
-    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94
+    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 96
   ];
   const versionSet = new Set(migrations.map(m => m.version));
   const missing = requiredVersions.filter(v => !versionSet.has(v));
@@ -517,6 +517,62 @@ async function main() {
     }
   }
 
+  // Explicitly audit Migration 095 (Unified School Provisioning & Composition Lifecycle Persistence)
+  const migration095 = migrations.find(m => m.version === 95);
+  const m095Tables = [
+    'instance_composition_versions',
+    'unified_provisioning_lifecycle_runs',
+    'unified_provisioning_lifecycle_events'
+  ];
+  if (!migration095) {
+    errors.push('Migration 095 (Unified School Provisioning & Composition Lifecycle) is missing.');
+  } else {
+    const sql095 = stripSqlComments(migration095.sql);
+    for (const tbl of m095Tables) {
+      if (!sql095.includes(tbl)) {
+        errors.push(`Migration 095 missing required table '${tbl}'`);
+      }
+    }
+    if (!/production_instance_composition_versions_one_active_uq/i.test(sql095)) {
+      errors.push('Migration 095 missing partial unique index enforcing single active composition per instance');
+    }
+    if (!/production_unified_lifecycle_runs_one_active_upgrade_uq/i.test(sql095)) {
+      errors.push('Migration 095 missing partial unique index preventing concurrent Mode B upgrades per instance');
+    }
+    if (!/FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql095)) {
+      errors.push('Migration 095 missing FORCE ROW LEVEL SECURITY');
+    }
+    if (!/verified_authorization_context_kind\s*\(\s*\)\s*=\s*''?tenant''?/i.test(sql095)) {
+      errors.push("Migration 095 missing verified_authorization_context_kind() = 'tenant' RLS check");
+    }
+    if (!/prevent_tenant_column_change/i.test(sql095)) {
+      errors.push('Migration 095 missing prevent_tenant_column_change() immutability trigger');
+    }
+  }
+
+  // Explicitly audit Migration 096 (Textbook Generator Integrity & Governance Hardening)
+  const migration096 = migrations.find(m => m.version === 96);
+  if (!migration096) {
+    errors.push('Migration 096 (Textbook Generator Integrity & Governance Hardening) is missing.');
+  } else {
+    const sql096 = stripSqlComments(migration096.sql);
+    if (!/prevent_immutable_media_asset_mutation/i.test(sql096)) {
+      errors.push('Migration 096 missing prevent_immutable_media_asset_mutation() trigger');
+    }
+    if (!/prevent_terminal_job_regression/i.test(sql096)) {
+      errors.push('Migration 096 missing prevent_terminal_job_regression() trigger');
+    }
+    if (!/central_tb_test_generation_never_published_chk/i.test(sql096)) {
+      errors.push('Migration 096 missing test-generation publication guard CHECK constraint');
+    }
+    if (!/central_tb_media_checksum_sha256_chk/i.test(sql096)) {
+      errors.push('Migration 096 missing SHA-256 checksum CHECK constraint on media assets');
+    }
+    if (!/verified_authorization_context_kind\s*\(\s*\)\s*=\s*''?tenant''?/i.test(sql096)) {
+      errors.push("Migration 096 missing verified_authorization_context_kind() = 'tenant' RLS guard");
+    }
+  }
+
   if (errors.length > 0) {
     for (const error of errors) {
       console.error(`Static migration validation failed: ${error}`);
@@ -593,6 +649,23 @@ async function main() {
             'expires_at'
           ],
           strategyProviderBindingEnforced: true
+        },
+        migration095Verified: {
+          name: migration095!.name,
+          checksum: migration095!.checksum,
+          tables: m095Tables,
+          singleActiveCompositionIndex: true,
+          concurrentUpgradeLockIndex: true,
+          forcedRls: true,
+          immutableTenantTriggers: true
+        },
+        migration096Verified: {
+          name: migration096!.name,
+          checksum: migration096!.checksum,
+          immutableMediaAssetTrigger: true,
+          terminalJobRegressionTrigger: true,
+          testGenerationPublicationConstraint: true,
+          tenantRlsTestGenerationGuard: true
         },
         workspaceSyncAndFrozenWarnings,
         requiredVersionsVerified: requiredVersions,

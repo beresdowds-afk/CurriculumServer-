@@ -5,12 +5,22 @@ import { FeatureLifecycleError, FeatureLifecycleService } from '../features/feat
 import type { SecureCbtLockdownConfigSettings } from '../../packages/shared-types/src/reusableFeatures';
 import type {
   ConfidentialAnswerKeyDto,
+  ExamResultAppealDto,
+  ExamResultRecordDto,
+  ExamResultScoreAuditDto,
+  ExamResultWorkflowStatus,
   StudentSafeSnapshotQuestionDto
 } from '../../packages/shared-types/src/assessmentGeneration';
 import {
   evaluateQuestionsEligibilityForExam,
   type QuestionEligibilityCandidate
 } from '../questionBank/questionEligibility';
+import {
+  assertSeparationOfDuties,
+  computeDeterministicGrade,
+  isAutoGradableQuestionType,
+  normalizeAnswerForAutoGrading
+} from '../assessments/examinationEcosystemContract';
 
 export class CbtLockdownError extends Error {
   constructor(
@@ -24,7 +34,8 @@ export class CbtLockdownError extends Error {
       | 'DEADLINE_EXPIRED'
       | 'SECRET_UNAVAILABLE'
       | 'UNAPPROVED_QUESTIONS_BLOCKED'
-      | 'INELIGIBLE_QUESTIONS_BLOCKED',
+      | 'INELIGIBLE_QUESTIONS_BLOCKED'
+      | 'SEPARATION_OF_DUTIES_VIOLATION',
     message: string,
     public readonly httpStatus = 400,
     public readonly details?: Record<string, unknown>
@@ -37,7 +48,8 @@ export class CbtLockdownError extends Error {
 export interface CbtQuestionSpec {
   id: string;
   prompt: string;
-  questionType: 'objective' | 'subjective';
+  questionType: 'objective' | 'subjective' | 'true_false' | 'fill_in_the_gap';
+  canonicalQuestionType?: string;
   options?: string[];
   correctOption?: string;
   marks: number;
@@ -578,15 +590,34 @@ export class SecureCbtLockdownService {
         throw new CbtLockdownError('FORBIDDEN', 'Candidate is not eligible for this examination.', 403);
       }
 
-      const existingRes = await client.query<Record<string, unknown>>(
+      // Check ALL sessions for this candidate + exam so already submitted/auto-submitted/terminated
+      // candidates cannot spawn duplicate re-attempts!
+      const priorSessionsRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_candidate_sessions
-         WHERE tenant_id = $1 AND exam_id = $2 AND student_id = $3 AND status IN ('active', 'paused')
+         WHERE tenant_id = $1 AND exam_id = $2 AND student_id = $3
+         ORDER BY started_at DESC
          FOR UPDATE`,
         [principal.tenantId, input.examId, input.studentId]
       );
 
-      if (existingRes.rows.length > 0) {
-        const existing = existingRes.rows[0];
+      const finalizedSession = priorSessionsRes.rows.find(s =>
+        ['submitted', 'auto_submitted', 'terminated'].includes(String(s.status))
+      );
+      if (finalizedSession) {
+        throw new CbtLockdownError(
+          'CONFLICT',
+          `Candidate attempt is already finalized (status: '${String(finalizedSession.status)}'). Duplicate re-attempts are not permitted.`,
+          409,
+          { sessionId: String(finalizedSession.id), status: String(finalizedSession.status) }
+        );
+      }
+
+      const activeExisting = priorSessionsRes.rows.find(s =>
+        ['active', 'paused'].includes(String(s.status))
+      );
+
+      if (activeExisting) {
+        const existing = activeExisting;
         if (existing.device_fingerprint_hash !== fingerprintHash) {
           return {
             __conflict: true as const,
@@ -929,6 +960,7 @@ export class SecureCbtLockdownService {
       reason: string;
     }
   ) {
+    this.assertStaffRole(principal, 'perform invigilator actions on CBT candidate sessions');
     if (!input.reason || input.reason.trim().length < 3) {
       throw new CbtLockdownError('VALIDATION_ERROR', 'Invigilator reason is required.', 400);
     }
@@ -940,6 +972,9 @@ export class SecureCbtLockdownService {
       );
       if (sessRes.rows.length === 0) throw new CbtLockdownError('NOT_FOUND', 'CBT session not found.', 404);
       const sess = sessRes.rows[0];
+      if (sess.application_instance_id && String(sess.application_instance_id) !== input.applicationInstanceId) {
+        throw new CbtLockdownError('FORBIDDEN', 'CBT session belongs to a different school application instance.', 403);
+      }
 
       await client.query(
         `INSERT INTO production.cbt_invigilator_actions (
@@ -1074,10 +1109,19 @@ export class SecureCbtLockdownService {
         const questions = varRes.rows[0]?.question_payload || [];
         const answerMap = new Map(answersRes.rows.map(r => [String(r.question_id), r]));
         for (const q of questions) {
-          if (q.questionType === 'objective' && q.correctOption) {
+          const effectiveType = q.canonicalQuestionType || q.questionType;
+          if ((q.questionType === 'objective' || isAutoGradableQuestionType(effectiveType)) && q.correctOption) {
             const ans = answerMap.get(q.id);
-            if (ans?.selected_option && ans.selected_option === q.correctOption) {
-              objectiveScore += Number(q.marks || 0);
+            const rawCandidate =
+              effectiveType === 'fill_in_the_gap'
+                ? String(ans?.written_response || ans?.selected_option || '')
+                : String(ans?.selected_option || '');
+            if (rawCandidate) {
+              const normCandidate = normalizeAnswerForAutoGrading(rawCandidate, effectiveType);
+              const normCorrect = normalizeAnswerForAutoGrading(q.correctOption, effectiveType);
+              if (normCandidate && normCandidate === normCorrect) {
+                objectiveScore += Number(q.marks || 0);
+              }
             }
           }
         }
@@ -1215,15 +1259,25 @@ export class SecureCbtLockdownService {
   }
 
   async listExams(principal: VerifiedTenantPrincipal, applicationInstanceId: string) {
+    const role = String(principal.role || '').trim().toLowerCase();
+    const isCandidateRole = role === 'student' || role === 'parent' || role === 'guardian';
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
       const res = await client.query<Record<string, unknown>>(
-        `SELECT id, title, subject_id, subject_name, academic_session, term,
-                duration_minutes, total_marks, pass_mark, scheduled_start_at, scheduled_end_at, status,
-                exam_configuration_id, exam_snapshot_id, snapshot_sha256, source_mode
-         FROM production.cbt_exams
-         WHERE tenant_id = $1 AND application_instance_id = $2
-         ORDER BY scheduled_start_at DESC`,
+        isCandidateRole
+          ? `SELECT id, title, subject_id, subject_name, academic_session, term,
+                    duration_minutes, total_marks, pass_mark, scheduled_start_at, scheduled_end_at, status,
+                    exam_configuration_id, exam_snapshot_id, snapshot_sha256, source_mode
+             FROM production.cbt_exams
+             WHERE tenant_id = $1 AND application_instance_id = $2
+               AND status IN ('published', 'in_progress', 'closed')
+             ORDER BY scheduled_start_at DESC`
+          : `SELECT id, title, subject_id, subject_name, academic_session, term,
+                    duration_minutes, total_marks, pass_mark, scheduled_start_at, scheduled_end_at, status,
+                    exam_configuration_id, exam_snapshot_id, snapshot_sha256, source_mode
+             FROM production.cbt_exams
+             WHERE tenant_id = $1 AND application_instance_id = $2
+             ORDER BY scheduled_start_at DESC`,
         [principal.tenantId, applicationInstanceId]
       );
       return res.rows;
@@ -1235,6 +1289,7 @@ export class SecureCbtLockdownService {
     applicationInstanceId: string,
     examId?: string
   ) {
+    this.assertStaffRole(principal, 'view invigilator CBT candidate sessions');
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
       const res = await client.query<Record<string, unknown>>(
@@ -1247,6 +1302,898 @@ export class SecureCbtLockdownService {
         [principal.tenantId, applicationInstanceId, examId ?? null]
       );
       return res.rows;
+    });
+  }
+
+  private mapResultRow(row: Record<string, unknown>): ExamResultRecordDto {
+    return {
+      id: String(row.id),
+      tenantId: String(row.tenant_id),
+      schoolId: String(row.school_id),
+      applicationInstanceId: String(row.application_instance_id),
+      examId: String(row.exam_id),
+      examConfigurationId: row.exam_configuration_id ? String(row.exam_configuration_id) : null,
+      examSnapshotId: row.exam_snapshot_id ? String(row.exam_snapshot_id) : null,
+      sessionId: String(row.session_id),
+      studentId: String(row.student_id),
+      studentName: row.student_name ? String(row.student_name) : null,
+      studentEmail: row.student_email ? String(row.student_email) : null,
+      objectiveScore: Number(row.objective_score || 0),
+      subjectiveScore: Number(row.subjective_score || 0),
+      moderationAdjustment: Number(row.moderation_adjustment || 0),
+      totalScore: Number(row.total_score || 0),
+      maxScore: Number(row.max_score || 100),
+      percentage: Number(row.percentage || 0),
+      gradeLetter: String(row.grade_letter || 'F9'),
+      gradeRemark: String(row.grade_remark || 'Fail'),
+      passed: Boolean(row.passed),
+      rubricBreakdown: Array.isArray(row.rubric_breakdown)
+        ? (row.rubric_breakdown as ExamResultRecordDto['rubricBreakdown'])
+        : [],
+      examinerNotes: row.examiner_notes ? String(row.examiner_notes) : null,
+      moderatorNotes: row.moderator_notes ? String(row.moderator_notes) : null,
+      workflowStatus: String(row.workflow_status || 'draft') as ExamResultWorkflowStatus,
+      markedBy: row.marked_by ? String(row.marked_by) : null,
+      markedAt: row.marked_at ? new Date(String(row.marked_at)).toISOString() : null,
+      moderatedBy: row.moderated_by ? String(row.moderated_by) : null,
+      moderatedAt: row.moderated_at ? new Date(String(row.moderated_at)).toISOString() : null,
+      approvedBy: row.approved_by ? String(row.approved_by) : null,
+      approvedAt: row.approved_at ? new Date(String(row.approved_at)).toISOString() : null,
+      publishedBy: row.published_by ? String(row.published_by) : null,
+      publishedAt: row.published_at ? new Date(String(row.published_at)).toISOString() : null,
+      resultVersion: Number(row.result_version || 1),
+      publicationChecksum: row.publication_checksum ? String(row.publication_checksum) : null,
+      createdAt: new Date(String(row.created_at)).toISOString(),
+      updatedAt: new Date(String(row.updated_at)).toISOString()
+    };
+  }
+
+  /**
+   * Staged Marking Step 1: Examiner records subjective rubric scores against a submitted CBT session,
+   * computes deterministic total/percentage/grade/pass-fail, and writes an immutable score audit entry.
+   */
+  async markSubmission(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      examId: string;
+      submissionId: string;
+      rubricBreakdown?: Array<{
+        questionId: string;
+        awardedMarks: number;
+        maxMarks: number;
+        examinerComment?: string;
+      }>;
+      subjectiveScore?: number;
+      examinerNotes?: string;
+      studentName?: string;
+      studentEmail?: string;
+    }
+  ): Promise<ExamResultRecordDto> {
+    this.assertStaffRole(principal, 'mark examination submissions');
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+
+      const examRes = await client.query<Record<string, unknown>>(
+        `SELECT id, school_id, total_marks, pass_mark, exam_configuration_id, exam_snapshot_id
+         FROM production.cbt_exams
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3`,
+        [principal.tenantId, input.applicationInstanceId, input.examId]
+      );
+      if (examRes.rows.length === 0) {
+        throw new CbtLockdownError('NOT_FOUND', 'CBT examination not found for this school instance.', 404);
+      }
+      const exam = examRes.rows[0];
+
+      const subRes = await client.query<Record<string, unknown>>(
+        `SELECT id, session_id, student_id, objective_score
+         FROM production.cbt_submissions
+         WHERE tenant_id = $1 AND exam_id = $2 AND id = $3`,
+        [principal.tenantId, input.examId, input.submissionId]
+      );
+      if (subRes.rows.length === 0) {
+        throw new CbtLockdownError('NOT_FOUND', 'Candidate submission not found for this examination.', 404);
+      }
+      const sub = subRes.rows[0];
+      const objectiveScore = Number(sub.objective_score || 0);
+
+      const breakdown = Array.isArray(input.rubricBreakdown) ? input.rubricBreakdown : [];
+      for (const item of breakdown) {
+        if (item.awardedMarks < 0 || item.awardedMarks > item.maxMarks) {
+          throw new CbtLockdownError(
+            'VALIDATION_ERROR',
+            `Awarded marks (${item.awardedMarks}) for question ${item.questionId} must be between 0 and ${item.maxMarks}.`,
+            400
+          );
+        }
+      }
+
+      const subjectiveScore =
+        breakdown.length > 0
+          ? breakdown.reduce((sum, item) => sum + Number(item.awardedMarks || 0), 0)
+          : Math.max(0, Number(input.subjectiveScore ?? 0));
+      const maxScore = Math.max(1, Number(exam.total_marks || 100));
+      const totalScore = Math.min(maxScore, Number((objectiveScore + subjectiveScore).toFixed(2)));
+      const passMarkPct = Number(exam.pass_mark ?? 50);
+      const graded = computeDeterministicGrade({
+        totalScore,
+        maxScore,
+        passMarkPercentage: passMarkPct
+      });
+
+      const prevRes = await client.query<Record<string, unknown>>(
+        `SELECT id, total_score, grade_letter, workflow_status
+         FROM production.exam_result_records
+         WHERE tenant_id = $1 AND exam_id = $2 AND student_id = $3
+         LIMIT 1`,
+        [principal.tenantId, input.examId, sub.student_id]
+      );
+      const prev = prevRes.rows[0];
+      if (prev && ['published', 'reissued'].includes(String(prev.workflow_status))) {
+        throw new CbtLockdownError(
+          'CONFLICT',
+          'Published result cannot be overwritten directly via marking. Use the formal appeal/re-marking workflow.',
+          409
+        );
+      }
+
+      const actorId = principal.userId || randomUUID();
+      const upsertRes = await client.query<Record<string, unknown>>(
+        `INSERT INTO production.exam_result_records (
+           tenant_id, school_id, application_instance_id, exam_id,
+           exam_configuration_id, exam_snapshot_id, session_id, student_id,
+           student_name, student_email, objective_score, subjective_score,
+           moderation_adjustment, total_score, max_score, percentage,
+           grade_letter, grade_remark, passed, rubric_breakdown,
+           examiner_notes, workflow_status, marked_by, marked_at
+         ) VALUES (
+           $1, $2, $3, $4,
+           $5, $6, $7, $8,
+           $9, $10, $11, $12,
+           0, $13, $14, $15,
+           $16, $17, $18, $19::jsonb,
+           $20, 'marked', $21, now()
+         )
+         ON CONFLICT (tenant_id, exam_id, student_id) DO UPDATE SET
+           subjective_score = EXCLUDED.subjective_score,
+           total_score = EXCLUDED.total_score,
+           percentage = EXCLUDED.percentage,
+           grade_letter = EXCLUDED.grade_letter,
+           grade_remark = EXCLUDED.grade_remark,
+           passed = EXCLUDED.passed,
+           rubric_breakdown = EXCLUDED.rubric_breakdown,
+           examiner_notes = EXCLUDED.examiner_notes,
+           workflow_status = 'marked',
+           marked_by = EXCLUDED.marked_by,
+           marked_at = now(),
+           updated_at = now()
+         RETURNING *`,
+        [
+          principal.tenantId,
+          String(exam.school_id),
+          input.applicationInstanceId,
+          input.examId,
+          exam.exam_configuration_id || null,
+          exam.exam_snapshot_id || null,
+          sub.session_id,
+          sub.student_id,
+          input.studentName || null,
+          input.studentEmail || null,
+          objectiveScore,
+          subjectiveScore,
+          totalScore,
+          maxScore,
+          graded.percentage,
+          graded.gradeLetter,
+          graded.remark,
+          graded.passed,
+          JSON.stringify(breakdown),
+          input.examinerNotes || null,
+          actorId
+        ]
+      );
+
+      const saved = this.mapResultRow(upsertRes.rows[0]);
+
+      await client.query(
+        `UPDATE production.cbt_submissions
+         SET subjective_score = $1, total_score = $2
+         WHERE tenant_id = $3 AND id = $4`,
+        [subjectiveScore, totalScore, principal.tenantId, input.submissionId]
+      );
+
+      await client.query(
+        `INSERT INTO production.exam_result_score_audit_logs (
+           tenant_id, application_instance_id, result_record_id, exam_id, student_id,
+           action, previous_total_score, new_total_score, previous_grade, new_grade,
+           reason, actor_user_id, actor_role
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          saved.id,
+          input.examId,
+          saved.studentId,
+          prev ? 'manual_score_update' : 'initial_mark',
+          prev ? Number(prev.total_score) : null,
+          saved.totalScore,
+          prev ? String(prev.grade_letter) : null,
+          saved.gradeLetter,
+          input.examinerNotes || 'Examiner rubric marking recorded',
+          actorId,
+          principal.role
+        ]
+      );
+
+      return saved;
+    });
+  }
+
+  /**
+   * Staged Marking Step 2: Moderator adjusts score with written justification and immutable audit log.
+   */
+  async moderateSubmission(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      resultRecordId: string;
+      moderationAdjustment: number;
+      moderatorNotes: string;
+    }
+  ): Promise<ExamResultRecordDto> {
+    this.assertStaffRole(principal, 'moderate examination results');
+    if (!input.moderatorNotes || input.moderatorNotes.trim().length < 4) {
+      throw new CbtLockdownError('VALIDATION_ERROR', 'Written moderation justification is required.', 400);
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_records
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+         FOR UPDATE`,
+        [principal.tenantId, input.applicationInstanceId, input.resultRecordId]
+      );
+      if (res.rows.length === 0) {
+        throw new CbtLockdownError('NOT_FOUND', 'Examination result record not found.', 404);
+      }
+      const existing = this.mapResultRow(res.rows[0]);
+      if (['published', 'reissued'].includes(existing.workflowStatus)) {
+        throw new CbtLockdownError(
+          'CONFLICT',
+          'Published results cannot be moderated directly. Resolve via formal appeal.',
+          409
+        );
+      }
+
+      const rawNewTotal = existing.objectiveScore + existing.subjectiveScore + Number(input.moderationAdjustment || 0);
+      const clampedTotal = Math.max(0, Math.min(existing.maxScore, Number(rawNewTotal.toFixed(2))));
+      const graded = computeDeterministicGrade({
+        totalScore: clampedTotal,
+        maxScore: existing.maxScore
+      });
+      const actorId = principal.userId || randomUUID();
+
+      const upd = await client.query<Record<string, unknown>>(
+        `UPDATE production.exam_result_records
+         SET moderation_adjustment = $4,
+             total_score = $5,
+             percentage = $6,
+             grade_letter = $7,
+             grade_remark = $8,
+             passed = $9,
+             moderator_notes = $10,
+             workflow_status = 'moderated',
+             moderated_by = $11,
+             moderated_at = now(),
+             updated_at = now()
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+         RETURNING *`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          existing.id,
+          Number(input.moderationAdjustment || 0),
+          clampedTotal,
+          graded.percentage,
+          graded.gradeLetter,
+          graded.remark,
+          graded.passed,
+          input.moderatorNotes.trim(),
+          actorId
+        ]
+      );
+      const updated = this.mapResultRow(upd.rows[0]);
+
+      await client.query(
+        `INSERT INTO production.exam_result_score_audit_logs (
+           tenant_id, application_instance_id, result_record_id, exam_id, student_id,
+           action, previous_total_score, new_total_score, previous_grade, new_grade,
+           reason, actor_user_id, actor_role
+         ) VALUES ($1, $2, $3, $4, $5, 'moderation_adjustment', $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          updated.id,
+          updated.examId,
+          updated.studentId,
+          existing.totalScore,
+          updated.totalScore,
+          existing.gradeLetter,
+          updated.gradeLetter,
+          input.moderatorNotes.trim(),
+          actorId,
+          principal.role
+        ]
+      );
+
+      return updated;
+    });
+  }
+
+  /**
+   * Staged Marking Step 3: Results Approval with strict separation of duties (approver !== marker).
+   */
+  async approveExamResults(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      examId: string;
+      approvalNotes?: string;
+    }
+  ): Promise<{ examId: string; approvedCount: number; results: ExamResultRecordDto[] }> {
+    this.assertStaffRole(principal, 'approve examination results');
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+      const rowsRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_records
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3
+           AND workflow_status IN ('marked', 'moderated')
+         FOR UPDATE`,
+        [principal.tenantId, input.applicationInstanceId, input.examId]
+      );
+      if (rowsRes.rows.length === 0) {
+        throw new CbtLockdownError(
+          'CONFLICT',
+          'No marked or moderated examination results are awaiting approval for this examination.',
+          409
+        );
+      }
+
+      const approverId = principal.userId || randomUUID();
+      for (const row of rowsRes.rows) {
+        const sod = assertSeparationOfDuties({
+          creatorUserId: row.marked_by ? String(row.marked_by) : null,
+          approverUserId: approverId,
+          enforce: true,
+          actionDescription: `examination results for student ${String(row.student_id)}`
+        });
+        if (!sod.allowed) {
+          throw new CbtLockdownError(
+            'SEPARATION_OF_DUTIES_VIOLATION',
+            sod.reason || 'Examiner who marked a script cannot approve the same result for publication.',
+            403
+          );
+        }
+      }
+
+      const approved: ExamResultRecordDto[] = [];
+      for (const row of rowsRes.rows) {
+        const upd = await client.query<Record<string, unknown>>(
+          `UPDATE production.exam_result_records
+           SET workflow_status = 'approved',
+               approved_by = $4,
+               approved_at = now(),
+               updated_at = now()
+           WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+           RETURNING *`,
+          [principal.tenantId, input.applicationInstanceId, row.id, approverId]
+        );
+        const mapped = this.mapResultRow(upd.rows[0]);
+        approved.push(mapped);
+
+        await client.query(
+          `INSERT INTO production.exam_result_score_audit_logs (
+             tenant_id, application_instance_id, result_record_id, exam_id, student_id,
+             action, previous_total_score, new_total_score, previous_grade, new_grade,
+             reason, actor_user_id, actor_role
+           ) VALUES ($1, $2, $3, $4, $5, 'approval', $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            principal.tenantId,
+            input.applicationInstanceId,
+            mapped.id,
+            mapped.examId,
+            mapped.studentId,
+            mapped.totalScore,
+            mapped.totalScore,
+            mapped.gradeLetter,
+            mapped.gradeLetter,
+            input.approvalNotes || 'Examination results approved for controlled publication',
+            approverId,
+            principal.role
+          ]
+        );
+      }
+
+      return { examId: input.examId, approvedCount: approved.length, results: approved };
+    });
+  }
+
+  /**
+   * Staged Marking Step 4: Controlled Publication of ONLY approved results with SHA-256 publication checksum.
+   */
+  async publishApprovedResults(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      examId: string;
+    }
+  ): Promise<{
+    published: true;
+    examId: string;
+    candidateCount: number;
+    publicationChecksum: string;
+    results: ExamResultRecordDto[];
+  }> {
+    this.assertStaffRole(principal, 'publish approved examination results');
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+
+      const unapprovedRes = await client.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt
+         FROM production.exam_result_records
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3
+           AND workflow_status IN ('draft', 'marked', 'moderated')`,
+        [principal.tenantId, input.applicationInstanceId, input.examId]
+      );
+      if (Number(unapprovedRes.rows[0]?.cnt || 0) > 0) {
+        throw new CbtLockdownError(
+          'CONFLICT',
+          'Cannot publish results while unapproved marked/moderated records remain. Complete results approval first.',
+          409
+        );
+      }
+
+      const approvedRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_records
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3
+           AND workflow_status = 'approved'
+         FOR UPDATE`,
+        [principal.tenantId, input.applicationInstanceId, input.examId]
+      );
+      if (approvedRes.rows.length === 0) {
+        throw new CbtLockdownError(
+          'CONFLICT',
+          'No approved results are ready for publication for this examination.',
+          409
+        );
+      }
+
+      const publisherId = principal.userId || randomUUID();
+      const checksum = hashSha256(
+        `${principal.tenantId}:${input.examId}:${approvedRes.rows
+          .map(r => `${r.student_id}:${r.total_score}:${r.grade_letter}`)
+          .sort()
+          .join('|')}`
+      );
+
+      const publishedResults: ExamResultRecordDto[] = [];
+      for (const row of approvedRes.rows) {
+        const upd = await client.query<Record<string, unknown>>(
+          `UPDATE production.exam_result_records
+           SET workflow_status = 'published',
+               published_by = $4,
+               published_at = now(),
+               publication_checksum = $5,
+               updated_at = now()
+           WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+           RETURNING *`,
+          [principal.tenantId, input.applicationInstanceId, row.id, publisherId, checksum]
+        );
+        const mapped = this.mapResultRow(upd.rows[0]);
+        publishedResults.push(mapped);
+
+        await client.query(
+          `INSERT INTO production.exam_result_score_audit_logs (
+             tenant_id, application_instance_id, result_record_id, exam_id, student_id,
+             action, previous_total_score, new_total_score, previous_grade, new_grade,
+             reason, actor_user_id, actor_role
+           ) VALUES ($1, $2, $3, $4, $5, 'publication', $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            principal.tenantId,
+            input.applicationInstanceId,
+            mapped.id,
+            mapped.examId,
+            mapped.studentId,
+            mapped.totalScore,
+            mapped.totalScore,
+            mapped.gradeLetter,
+            mapped.gradeLetter,
+            'Controlled official result publication',
+            publisherId,
+            principal.role
+          ]
+        );
+      }
+
+      await client.query(
+        `INSERT INTO production.cbt_result_publications (
+           tenant_id, exam_id, published_by, candidate_count, publication_checksum, linked_to_academic_records
+         ) VALUES ($1, $2, $3, $4, $5, true)
+         ON CONFLICT (tenant_id, exam_id) DO UPDATE SET
+           candidate_count = EXCLUDED.candidate_count,
+           publication_checksum = EXCLUDED.publication_checksum,
+           published_at = now()`,
+        [principal.tenantId, input.examId, publisherId, publishedResults.length, checksum]
+      );
+
+      await client.query(
+        `UPDATE production.cbt_exams SET status = 'closed', updated_at = now()
+         WHERE tenant_id = $1 AND id = $2`,
+        [principal.tenantId, input.examId]
+      );
+
+      return {
+        published: true,
+        examId: input.examId,
+        candidateCount: publishedResults.length,
+        publicationChecksum: checksum,
+        results: publishedResults
+      };
+    });
+  }
+
+  /**
+   * Student-Only Authorized Result Retrieval: returns ONLY the authenticated student's own
+   * published or reissued result. NEVER returns unpublished results, other students' results,
+   * or confidential answer keys / marking schemes.
+   */
+  async getStudentPublishedResult(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      examId: string;
+      studentId?: string;
+    }
+  ): Promise<ExamResultRecordDto> {
+    const requestedStudentId = input.studentId || principal.userId;
+    if (!requestedStudentId) {
+      throw new CbtLockdownError('VALIDATION_ERROR', 'Verified student identity is required.', 400);
+    }
+    const role = String(principal.role || '').trim().toLowerCase();
+    if (
+      (role === 'student' || role === 'parent' || role === 'guardian') &&
+      principal.userId &&
+      requestedStudentId !== principal.userId
+    ) {
+      throw new CbtLockdownError(
+        'FORBIDDEN',
+        'Students may only retrieve their own published examination results.',
+        403
+      );
+    }
+
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_records
+         WHERE tenant_id = $1
+           AND application_instance_id = $2
+           AND exam_id = $3
+           AND student_id = $4
+           AND workflow_status IN ('published', 'reissued')
+         LIMIT 1`,
+        [principal.tenantId, input.applicationInstanceId, input.examId, requestedStudentId]
+      );
+      if (res.rows.length === 0) {
+        throw new CbtLockdownError(
+          'NOT_FOUND',
+          'Published examination result is not available for this candidate.',
+          404
+        );
+      }
+      const result = this.mapResultRow(res.rows[0]);
+      // Strip internal moderator notes from student view
+      return {
+        ...result,
+        moderatorNotes: null
+      };
+    });
+  }
+
+  async listExamResultsForStaff(
+    principal: VerifiedTenantPrincipal,
+    applicationInstanceId: string,
+    examId: string
+  ): Promise<ExamResultRecordDto[]> {
+    this.assertStaffRole(principal, 'list school examination results');
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, applicationInstanceId);
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_records
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3
+         ORDER BY total_score DESC, created_at ASC`,
+        [principal.tenantId, applicationInstanceId, examId]
+      );
+      return res.rows.map(r => this.mapResultRow(r));
+    });
+  }
+
+  /**
+   * Formal Result Appeal / Re-marking Submission.
+   */
+  async submitResultAppeal(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      resultRecordId: string;
+      reason: string;
+    }
+  ): Promise<ExamResultAppealDto> {
+    if (!input.reason || input.reason.trim().length < 8) {
+      throw new CbtLockdownError(
+        'VALIDATION_ERROR',
+        'A detailed written reason (at least 8 characters) is required to submit a result appeal.',
+        400
+      );
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_records
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+         FOR UPDATE`,
+        [principal.tenantId, input.applicationInstanceId, input.resultRecordId]
+      );
+      if (res.rows.length === 0) {
+        throw new CbtLockdownError('NOT_FOUND', 'Examination result record not found.', 404);
+      }
+      const record = this.mapResultRow(res.rows[0]);
+      const role = String(principal.role || '').trim().toLowerCase();
+      if (role === 'student' && principal.userId && record.studentId !== principal.userId) {
+        throw new CbtLockdownError('FORBIDDEN', 'Students may only appeal their own published results.', 403);
+      }
+      if (!['published', 'reissued'].includes(record.workflowStatus)) {
+        throw new CbtLockdownError('CONFLICT', 'Only published examination results can be appealed.', 409);
+      }
+
+      const appealRes = await client.query<Record<string, unknown>>(
+        `INSERT INTO production.exam_result_appeals (
+           tenant_id, application_instance_id, result_record_id, exam_id,
+           student_id, reason, status, original_score
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'submitted', $7)
+         RETURNING *`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          record.id,
+          record.examId,
+          record.studentId,
+          input.reason.trim(),
+          record.totalScore
+        ]
+      );
+
+      await client.query(
+        `UPDATE production.exam_result_records
+         SET workflow_status = 'under_appeal', updated_at = now()
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3`,
+        [principal.tenantId, input.applicationInstanceId, record.id]
+      );
+
+      const a = appealRes.rows[0];
+      return {
+        id: String(a.id),
+        tenantId: String(a.tenant_id),
+        applicationInstanceId: String(a.application_instance_id),
+        resultRecordId: String(a.result_record_id),
+        examId: String(a.exam_id),
+        studentId: String(a.student_id),
+        reason: String(a.reason),
+        status: String(a.status) as ExamResultAppealDto['status'],
+        originalScore: Number(a.original_score),
+        revisedScore: a.revised_score !== null && a.revised_score !== undefined ? Number(a.revised_score) : null,
+        reviewerUserId: a.reviewer_user_id ? String(a.reviewer_user_id) : null,
+        resolutionNotes: a.resolution_notes ? String(a.resolution_notes) : null,
+        submittedAt: new Date(String(a.submitted_at)).toISOString(),
+        resolvedAt: a.resolved_at ? new Date(String(a.resolved_at)).toISOString() : null
+      };
+    });
+  }
+
+  /**
+   * Formal Result Appeal Resolution: recalculates deterministic grade, bumps result_version,
+   * sets status to 'reissued' (or restores 'published' if dismissed), and appends immutable audit log.
+   */
+  async resolveResultAppeal(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      appealId: string;
+      decision: 'upheld_score_changed' | 'dismissed';
+      revisedScore?: number;
+      resolutionNotes: string;
+    }
+  ): Promise<{ appeal: ExamResultAppealDto; result: ExamResultRecordDto }> {
+    this.assertStaffRole(principal, 'resolve examination result appeals');
+    if (!input.resolutionNotes || input.resolutionNotes.trim().length < 4) {
+      throw new CbtLockdownError('VALIDATION_ERROR', 'Written appeal resolution notes are required.', 400);
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+      const appealRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_appeals
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+         FOR UPDATE`,
+        [principal.tenantId, input.applicationInstanceId, input.appealId]
+      );
+      if (appealRes.rows.length === 0) {
+        throw new CbtLockdownError('NOT_FOUND', 'Result appeal not found.', 404);
+      }
+      const appealRow = appealRes.rows[0];
+      if (!['submitted', 'under_review'].includes(String(appealRow.status))) {
+        throw new CbtLockdownError('CONFLICT', 'This appeal has already been resolved.', 409);
+      }
+
+      const recRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_records
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+         FOR UPDATE`,
+        [principal.tenantId, input.applicationInstanceId, appealRow.result_record_id]
+      );
+      if (recRes.rows.length === 0) {
+        throw new CbtLockdownError('NOT_FOUND', 'Associated examination result record not found.', 404);
+      }
+      const existing = this.mapResultRow(recRes.rows[0]);
+      const reviewerId = principal.userId || randomUUID();
+
+      let finalScore = existing.totalScore;
+      let nextStatus: ExamResultWorkflowStatus = 'published';
+      let nextVersion = existing.resultVersion;
+      if (input.decision === 'upheld_score_changed') {
+        if (typeof input.revisedScore !== 'number' || !Number.isFinite(input.revisedScore)) {
+          throw new CbtLockdownError('VALIDATION_ERROR', 'revisedScore is required when upholding a score change.', 400);
+        }
+        finalScore = Math.max(0, Math.min(existing.maxScore, Number(input.revisedScore.toFixed(2))));
+        nextStatus = 'reissued';
+        nextVersion = existing.resultVersion + 1;
+      }
+
+      const graded = computeDeterministicGrade({
+        totalScore: finalScore,
+        maxScore: existing.maxScore
+      });
+      const newChecksum = hashSha256(
+        `${principal.tenantId}:${existing.examId}:${existing.studentId}:${finalScore}:v${nextVersion}`
+      );
+
+      const updRec = await client.query<Record<string, unknown>>(
+        `UPDATE production.exam_result_records
+         SET total_score = $4,
+             percentage = $5,
+             grade_letter = $6,
+             grade_remark = $7,
+             passed = $8,
+             workflow_status = $9,
+             result_version = $10,
+             publication_checksum = $11,
+             updated_at = now()
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+         RETURNING *`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          existing.id,
+          finalScore,
+          graded.percentage,
+          graded.gradeLetter,
+          graded.remark,
+          graded.passed,
+          nextStatus,
+          nextVersion,
+          newChecksum
+        ]
+      );
+      const updatedResult = this.mapResultRow(updRec.rows[0]);
+
+      const updAppeal = await client.query<Record<string, unknown>>(
+        `UPDATE production.exam_result_appeals
+         SET status = $4,
+             revised_score = $5,
+             reviewer_user_id = $6,
+             resolution_notes = $7,
+             resolved_at = now()
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+         RETURNING *`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          appealRow.id,
+          input.decision,
+          finalScore,
+          reviewerId,
+          input.resolutionNotes.trim()
+        ]
+      );
+
+      await client.query(
+        `INSERT INTO production.exam_result_score_audit_logs (
+           tenant_id, application_instance_id, result_record_id, exam_id, student_id,
+           action, previous_total_score, new_total_score, previous_grade, new_grade,
+           reason, actor_user_id, actor_role
+         ) VALUES ($1, $2, $3, $4, $5, 'appeal_resolution', $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          principal.tenantId,
+          input.applicationInstanceId,
+          updatedResult.id,
+          updatedResult.examId,
+          updatedResult.studentId,
+          existing.totalScore,
+          updatedResult.totalScore,
+          existing.gradeLetter,
+          updatedResult.gradeLetter,
+          `${input.decision}: ${input.resolutionNotes.trim()}`,
+          reviewerId,
+          principal.role
+        ]
+      );
+
+      const a = updAppeal.rows[0];
+      return {
+        appeal: {
+          id: String(a.id),
+          tenantId: String(a.tenant_id),
+          applicationInstanceId: String(a.application_instance_id),
+          resultRecordId: String(a.result_record_id),
+          examId: String(a.exam_id),
+          studentId: String(a.student_id),
+          reason: String(a.reason),
+          status: String(a.status) as ExamResultAppealDto['status'],
+          originalScore: Number(a.original_score),
+          revisedScore: a.revised_score !== null && a.revised_score !== undefined ? Number(a.revised_score) : null,
+          reviewerUserId: a.reviewer_user_id ? String(a.reviewer_user_id) : null,
+          resolutionNotes: a.resolution_notes ? String(a.resolution_notes) : null,
+          submittedAt: new Date(String(a.submitted_at)).toISOString(),
+          resolvedAt: a.resolved_at ? new Date(String(a.resolved_at)).toISOString() : null
+        },
+        result: updatedResult
+      };
+    });
+  }
+
+  async listExamResultAuditLogs(
+    principal: VerifiedTenantPrincipal,
+    applicationInstanceId: string,
+    examId: string
+  ): Promise<ExamResultScoreAuditDto[]> {
+    this.assertStaffRole(principal, 'inspect immutable examination score audit logs');
+    return withTenantTransaction(this.pool, principal, async client => {
+      await this.ensureActive(client, principal.tenantId, applicationInstanceId);
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.exam_result_score_audit_logs
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_id = $3
+         ORDER BY created_at ASC`,
+        [principal.tenantId, applicationInstanceId, examId]
+      );
+      return res.rows.map(r => ({
+        id: String(r.id),
+        tenantId: String(r.tenant_id),
+        applicationInstanceId: String(r.application_instance_id),
+        resultRecordId: String(r.result_record_id),
+        examId: String(r.exam_id),
+        studentId: String(r.student_id),
+        action: String(r.action) as ExamResultScoreAuditDto['action'],
+        previousTotalScore:
+          r.previous_total_score !== null && r.previous_total_score !== undefined
+            ? Number(r.previous_total_score)
+            : null,
+        newTotalScore: Number(r.new_total_score),
+        previousGrade: r.previous_grade ? String(r.previous_grade) : null,
+        newGrade: String(r.new_grade),
+        reason: String(r.reason),
+        actorUserId: String(r.actor_user_id),
+        actorRole: String(r.actor_role),
+        createdAt: new Date(String(r.created_at)).toISOString()
+      }));
     });
   }
 }

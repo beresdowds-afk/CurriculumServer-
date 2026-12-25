@@ -591,10 +591,14 @@ export class InstanceLifecycleManager {
   }
 
   /**
-   * Version Management: Upgrade application, deployment, database, or architecture version
+   * Version Manifest Metadata Update ONLY.
+   * NOTE: Updating version manifest metadata NEVER substitutes for an actual
+   * Mode B existing-instance composition upgrade (which must execute through
+   * FeatureProvisioningOrchestrator with persisted inspection, delta calculation,
+   * migrations, CS-IIME, Cloud Build, and post-upgrade verification).
    */
   public upgradeVersion(
-    instanceId: string, 
+    instanceId: string,
     updates: {
       applicationVersion?: string;
       databaseSchemaVersion?: string;
@@ -635,11 +639,11 @@ export class InstanceLifecycleManager {
       actor,
       actorRole: 'super_admin',
       tenantId: record.tenantId,
-      action: 'version_upgrade_deployed',
+      action: 'version_manifest_metadata_recorded',
       target: record.instanceId,
       result: 'SUCCESS',
       outcome: 'SUCCESS',
-      details: `Upgraded version to App: ${record.versionManifest.applicationVersion}, DB: ${record.versionManifest.databaseSchemaVersion}. Rollback snapshot saved: ${rollbackSnapshotId}`,
+      details: `Recorded version manifest metadata (compositionUpgradeExecuted=false; use /api/v1/school-lifecycle Mode B for real composition upgrades). App: ${record.versionManifest.applicationVersion}, DB: ${record.versionManifest.databaseSchemaVersion}. Snapshot: ${rollbackSnapshotId}`,
       ipAddress: '127.0.0.1'
     });
 

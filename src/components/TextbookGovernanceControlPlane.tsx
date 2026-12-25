@@ -159,14 +159,17 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
     [k: string]: unknown;
   }
   interface TextbookQaOutputDto {
+    textbookId?: string;
     weightedScore?: number;
     readinessScore?: number;
     dimensionScores?: Array<{ dimension: string; label: string; weightPercent: number; scorePercent: number }>;
-    criticalFailures?: Array<{ code: string; message: string }>;
+    criticalFailures?: Array<{ code: string; message: string; chapterId?: string }>;
     [k: string]: unknown;
   }
+  type TextbookOpsSummaryDto = Awaited<ReturnType<typeof textbookGovernanceApiClient.getObservabilitySummary>>;
 
   const [metrics, setMetrics] = useState<TextbookGovernanceDashboardMetrics | null>(null);
+  const [opsSummary, setOpsSummary] = useState<TextbookOpsSummaryDto | null>(null);
   const [matrixRows, setMatrixRows] = useState<TextbookGovernanceMatrixRow[]>([]);
   const [policies, setPolicies] = useState<TextbookGenerationPolicyRecord[]>([]);
   const [textbooks, setTextbooks] = useState<GovernedTextbookDto[]>([]);
@@ -210,15 +213,17 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [dash, mat, pols, books, jobList, logs] = await Promise.all([
+      const [dash, mat, pols, books, jobList, logs, ops] = await Promise.all([
         textbookGovernanceApiClient.getDashboard(),
         textbookGovernanceApiClient.getMatrix(),
         textbookGovernanceApiClient.listPolicies(),
         textbookGovernanceApiClient.listTextbooks({ limit: 50 }),
         textbookGovernanceApiClient.listJobs(),
-        textbookGovernanceApiClient.listAuditLogs(80)
+        textbookGovernanceApiClient.listAuditLogs(80),
+        textbookGovernanceApiClient.getObservabilitySummary().catch(() => null)
       ]);
       setMetrics(dash);
+      setOpsSummary(ops);
       setMatrixRows(mat);
       setPolicies(pols);
       setTextbooks((books.items || []) as GovernedTextbookDto[]);
@@ -619,6 +624,53 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Approval blocked.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRejectTextbook = async (textbookId: string, requestChangesOnly = true) => {
+    setBusyAction(`reject_${textbookId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      await textbookGovernanceApiClient.rejectTextbook(
+        textbookId,
+        approvalNotes || 'Editorial changes requested following QA review.',
+        requestChangesOnly
+      );
+      setNotice(
+        requestChangesOnly
+          ? `Requested editorial revisions for textbook ${textbookId}.`
+          : `Rejected textbook ${textbookId}.`
+      );
+      setApprovalNotes('');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to record editorial rejection.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRemediateChapter = async (
+    textbookId: string,
+    chapterId: string,
+    guidance: string
+  ) => {
+    setBusyAction(`remediate_${chapterId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      await textbookGovernanceApiClient.remediateChapter(
+        textbookId,
+        chapterId,
+        guidance || 'Address QA findings and complete all assigned curriculum objectives.'
+      );
+      setNotice(`Targeted chapter remediation completed for chapter ${chapterId}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Targeted chapter remediation failed.');
     } finally {
       setBusyAction(null);
     }
@@ -1475,6 +1527,16 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
                             Approve
                           </button>
                         )}
+                        {!tb.isTestGeneration && tb.publicationStatus !== 'published' && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleRejectTextbook(tb.id, true)}
+                            className="rounded-md border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/25"
+                          >
+                            Request Changes
+                          </button>
+                        )}
                         {!tb.isTestGeneration &&
                           tb.editorialApprovalStatus === 'approved' &&
                           tb.publicationStatus !== 'published' && (
@@ -1534,7 +1596,25 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
                       Critical Failure Overrides (Forced Reject)
                     </div>
                     {(latestQaOutput.criticalFailures || []).map((cf, idx) => (
-                      <div key={idx}>• [{cf.code}] {cf.message}</div>
+                      <div key={idx} className="flex flex-wrap items-center justify-between gap-2">
+                        <span>• [{cf.code}] {cf.message}</span>
+                        {cf.chapterId && (selectedTextbookId || latestQaOutput.textbookId) && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              void handleRemediateChapter(
+                                String(selectedTextbookId || latestQaOutput.textbookId),
+                                cf.chapterId!,
+                                `Resolve QA critical failure [${cf.code}]: ${cf.message}`
+                              )
+                            }
+                            className="rounded border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-medium text-rose-100 hover:bg-rose-500/35"
+                          >
+                            Remediate Chapter
+                          </button>
+                        )}
+                      </div>
                     ))}
                   </div>
                 )}
@@ -1610,6 +1690,34 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
               Recover Interrupted Jobs
             </button>
           </div>
+          {opsSummary && (
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 px-4 py-3 border-b border-slate-800 bg-slate-950/50 text-xs">
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">Queued</div>
+                <div className="font-mono text-white tabular-nums">{opsSummary.queue.queued}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">Running</div>
+                <div className="font-mono text-indigo-300 tabular-nums">{opsSummary.queue.running}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">Paused</div>
+                <div className="font-mono text-amber-300 tabular-nums">{opsSummary.queue.pausedForRecovery}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">Dead-Lettered</div>
+                <div className="font-mono text-rose-300 tabular-nums">{opsSummary.queue.deadLettered}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">Expired Leases</div>
+                <div className="font-mono text-amber-200 tabular-nums">{opsSummary.queue.expiredRunningLeases}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">Storage</div>
+                <div className="font-mono text-slate-300 truncate">{opsSummary.storageProvider}</div>
+              </div>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-950/70 text-[11px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
@@ -1651,6 +1759,27 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
                           <div className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
                             Chapters: {completedCount}/{totalCh} completed
                             {failedChapters.length > 0 ? ` · ${failedChapters.length} failed` : ''}
+                          </div>
+                        )}
+                        {j.textbookId && failedChapters.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {failedChapters.map(fc => (
+                              <button
+                                key={fc.chapterId}
+                                type="button"
+                                disabled={busyAction !== null}
+                                onClick={() =>
+                                  void handleRemediateChapter(
+                                    j.textbookId!,
+                                    fc.chapterId,
+                                    `Recover failed Chapter ${fc.chapterNumber} (${fc.title}): ${fc.error}`
+                                  )
+                                }
+                                className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25"
+                              >
+                                Remediate Ch. {fc.chapterNumber}
+                              </button>
+                            ))}
                           </div>
                         )}
                       </td>

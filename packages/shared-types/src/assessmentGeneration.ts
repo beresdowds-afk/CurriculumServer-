@@ -2,7 +2,10 @@
 
 export type SchoolAssessmentQuestionType =
   | 'objective'
+  | 'true_false'
+  | 'fill_in_the_gap'
   | 'short_answer'
+  | 'structured'
   | 'theory'
   | 'essay'
   | 'calculation'
@@ -27,6 +30,8 @@ export type AssessmentGenerationJobStatus =
   | 'running'
   | 'validating'
   | 'deduplicating'
+  | 'interrupted'
+  | 'recoverable'
   | 'awaiting_review'
   | 'completed'
   | 'failed'
@@ -103,10 +108,12 @@ export interface GeneratedAssessmentQuestionDto {
   geminiModel: string | null;
   generationJobId: string | null;
   version: number;
-  reviewStatus: 'draft' | 'pending_review' | 'approved' | 'rejected' | 'withdrawn';
+  reviewStatus: 'draft' | 'pending_review' | 'changes_requested' | 'approved' | 'rejected' | 'withdrawn';
   reviewerId: string | null;
   approvalTimestamp: string | null;
   exposureCount: number;
+  requiresHumanAcademicReview?: boolean;
+  academicValidationWarnings?: string[];
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -176,6 +183,13 @@ export interface SchoolExamConfigurationDto {
   revisionNumber: number;
   parentExamId: string | null;
   textbookReferences: TextbookGroundingReference[];
+  passMark?: number | null;
+  examDate?: string | null;
+  scheduledStartAt?: string | null;
+  scheduledEndAt?: string | null;
+  deliveryMode?: 'printable' | 'cbt' | 'hybrid';
+  venue?: string | null;
+  requiresSeparationOfDuties?: boolean;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -303,6 +317,10 @@ export interface AssessmentGenerationJobDto {
   requestedByRole: string;
   startedAt: string | null;
   completedAt: string | null;
+  lastCheckpointAt?: string | null;
+  preservedQuestionIds?: string[];
+  resumedCount?: number;
+  checkpointState?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }
@@ -339,7 +357,10 @@ export interface GenerateSchoolAssessmentRequest {
   taughtOnly?: boolean;
   scopeAuthorizationId?: string;
   objectiveCount?: number;
+  trueFalseCount?: number;
+  fillInTheGapCount?: number;
   shortAnswerCount?: number;
+  structuredCount?: number;
   theoryCount?: number;
   essayCount?: number;
   calculationCount?: number;
@@ -348,6 +369,8 @@ export interface GenerateSchoolAssessmentRequest {
   applicationCount?: number;
   durationMinutes?: number;
   totalMarks?: number;
+  passMark?: number;
+  deliveryMode?: 'printable' | 'cbt' | 'hybrid';
   difficultyMix?: { easy?: number; medium?: number; hard?: number };
   authorizedReuseQuestionIds?: string[];
   authorizedReuseReason?: string;
@@ -385,3 +408,128 @@ export interface SchoolAiUsageSummaryDto {
     requestCount: number;
   }>;
 }
+
+export interface ExamCompositionDeficiency {
+  code: string;
+  field: string;
+  message: string;
+  expected?: unknown;
+  actual?: unknown;
+}
+
+export interface ExamCompositionValidationResult {
+  valid: boolean;
+  totalQuestions: number;
+  actualTotalMarks: number;
+  expectedTotalMarks: number;
+  deficiencies: ExamCompositionDeficiency[];
+}
+
+export interface GradingBandDto {
+  grade: string;
+  minPercentage: number;
+  maxPercentage: number;
+  remark: string;
+  passed: boolean;
+}
+
+export interface SchoolAiQuotaDto {
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string;
+  dailyTokenLimit: number;
+  monthlyTokenLimit: number;
+  monthlyCostCapUsd: number;
+  maxConcurrentJobs: number;
+  isSuspended: boolean;
+  suspensionReason: string | null;
+}
+
+export type ExamResultWorkflowStatus =
+  | 'draft'
+  | 'marked'
+  | 'moderated'
+  | 'approved'
+  | 'published'
+  | 'under_appeal'
+  | 'reissued';
+
+export interface ExamResultRecordDto {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string;
+  examId: string;
+  examConfigurationId: string | null;
+  examSnapshotId: string | null;
+  sessionId: string;
+  studentId: string;
+  studentName: string | null;
+  studentEmail: string | null;
+  objectiveScore: number;
+  subjectiveScore: number;
+  moderationAdjustment: number;
+  totalScore: number;
+  maxScore: number;
+  percentage: number;
+  gradeLetter: string;
+  gradeRemark: string;
+  passed: boolean;
+  rubricBreakdown: Array<{
+    questionId: string;
+    awardedMarks: number;
+    maxMarks: number;
+    examinerComment?: string;
+  }>;
+  examinerNotes: string | null;
+  moderatorNotes: string | null;
+  workflowStatus: ExamResultWorkflowStatus;
+  markedBy: string | null;
+  markedAt: string | null;
+  moderatedBy: string | null;
+  moderatedAt: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  publishedBy: string | null;
+  publishedAt: string | null;
+  resultVersion: number;
+  publicationChecksum: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExamResultScoreAuditDto {
+  id: string;
+  tenantId: string;
+  applicationInstanceId: string;
+  resultRecordId: string;
+  examId: string;
+  studentId: string;
+  action: 'initial_mark' | 'manual_score_update' | 'moderation_adjustment' | 'approval' | 'publication' | 'appeal_resolution';
+  previousTotalScore: number | null;
+  newTotalScore: number;
+  previousGrade: string | null;
+  newGrade: string;
+  reason: string;
+  actorUserId: string;
+  actorRole: string;
+  createdAt: string;
+}
+
+export interface ExamResultAppealDto {
+  id: string;
+  tenantId: string;
+  applicationInstanceId: string;
+  resultRecordId: string;
+  examId: string;
+  studentId: string;
+  reason: string;
+  status: 'submitted' | 'under_review' | 'upheld_score_changed' | 'dismissed' | 'withdrawn';
+  originalScore: number;
+  revisedScore: number | null;
+  reviewerUserId: string | null;
+  resolutionNotes: string | null;
+  submittedAt: string;
+  resolvedAt: string | null;
+}
+

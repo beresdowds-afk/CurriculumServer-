@@ -142,8 +142,9 @@ const QUESTION_RESPONSE_SCHEMA: Record<string, unknown> = {
   required: ['questions']
 };
 
-function isGemini4Model(modelId: string): boolean {
-  return /^gemini-4/i.test(modelId.trim());
+function shouldOmitSamplingTemperature(modelId: string): boolean {
+  const normalized = modelId.trim().toLowerCase();
+  return /^gemini-4/.test(normalized) || normalized.startsWith('gemini-helium');
 }
 
 export function createDefaultGeminiAssessmentTransport(
@@ -187,8 +188,8 @@ export function createDefaultGeminiAssessmentTransport(
             contents: userPrompt,
             config: {
               systemInstruction,
-              // Per Gemini 4 SDK contract: omit temperature/topP/topK on gemini-4-* models
-              ...(isGemini4Model(modelId) ? {} : { temperature: 0.7 }),
+              // Per Gemini SDK contract: omit temperature/topP/topK on gemini-4-* and gemini-helium models
+              ...(shouldOmitSamplingTemperature(modelId) ? {} : { temperature: 0.7 }),
               responseMimeType: 'application/json',
               responseSchema,
               abortSignal: controller.signal
@@ -396,10 +397,11 @@ export class GeminiAssessmentClient {
       '1. Ground EVERY question exclusively in the APPROVED TEXTBOOK CONTENT provided below. Do not introduce concepts outside the provided chapters/sections.',
       '2. Every question MUST cite exact valid topicId, chapterId, sectionId, and learningObjectiveIds from the provided textbook package. NEVER invent IDs.',
       '3. Generate genuinely ORIGINAL problem scenarios, fresh numerical parameters, distinct contexts (Nigerian commerce, agriculture, science labs, civic life, engineering), and varied cognitive framing so this school receives an independent assessment distinct from every other school.',
-      '4. For objective questions: supply exactly 4 options with keys A, B, C, D, ensure distractors reflect real student misconceptions, and set correctAnswer to the single matching key ("A", "B", "C", or "D").',
-      '5. For non-objective questions (theory, essay, short_answer, calculation, practical, diagram, application): supply a step-by-step markingRubric whose marksAwarded sum EXACTLY equals marks.',
-      '6. For numerical calculation questions: also populate verificationExpression (pure arithmetic expression like "(45 - 15) / 5") and expectedNumericAnswer so deterministic validation can confirm accuracy.',
-      '7. NEVER claim an AI-generated question is a verified historical past question.',
+      '4. For objective questions: supply exactly 4 options with keys A, B, C, D, ensure distractors reflect real student misconceptions (never placeholders), and set correctAnswer to the single matching key ("A", "B", "C", or "D").',
+      '5. For true_false questions: set correctAnswer strictly to "True" or "False". For fill_in_the_gap questions: include "____" in the stem and set correctAnswer to the exact expected textbook term.',
+      '6. For structured, theory, essay, short_answer, calculation, practical, diagram, and application questions: supply a step-by-step markingRubric whose marksAwarded sum EXACTLY equals marks.',
+      '7. For numerical calculation questions: also populate verificationExpression (pure arithmetic expression like "(45 - 15) / 5") and expectedNumericAnswer so deterministic validation can confirm accuracy.',
+      '8. Use standard Bloom cognitiveDemand levels (Remembering, Understanding, Applying, Analyzing, Evaluating, Creating) and NEVER claim an AI-generated question is a verified historical past question.',
       examStandardNote,
       'Return strictly valid JSON matching the requested schema.'
     ].join('\n');

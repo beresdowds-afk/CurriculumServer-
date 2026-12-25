@@ -177,7 +177,7 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     ownedWorkload: 'Cloud Run service: curriculum-scme (Central Secrets and Credentials Management Engine)',
     canonicalManifestPath: 'deploy/cloud-run/curriculum-scme-service.yaml',
     canonicalWorkflowPath: 'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml',
-    leastPrivilegeBoundary: 'Scoped Cloud SQL client for dedicated SCME PostgreSQL 17 DB (curriculum_scme) on existing shared-core instance, scoped Secret Manager lifecycle management for registered platform/tenant secrets, scoped Cloud KMS cryptoKeyEncrypterDecrypter on SCME key ring, logging/monitoring writers; zero IAM admin, zero frontend exposure, zero static keys.',
+    leastPrivilegeBoundary: 'Scoped Cloud SQL client for dedicated SCME Cloud SQL PostgreSQL 17 instance (curriculum-scme-postgres / curriculum_scme), scoped Secret Manager lifecycle management for registered platform/tenant secrets, scoped Cloud KMS cryptoKeyEncrypterDecrypter on SCME key ring, logging/monitoring writers; zero IAM admin, zero frontend exposure, zero static keys.',
     deletionPolicy: 'PROTECTED — canonical CS-SCME runtime identity (provisioned separately via approved GCP governance).'
   },
   {
