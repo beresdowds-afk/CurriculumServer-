@@ -240,6 +240,7 @@ export interface ActivationGateChecklist {
   migrationsVerified: ActivationGateStatus;
   storageVerified: ActivationGateStatus;
   siratAndCentralIamVerified: ActivationGateStatus;
+  f0ScmeSecurityBoundaryVerified?: ActivationGateStatus;
   cloudBuildDeploymentVerified: ActivationGateStatus;
   postExecutionHealthVerified: ActivationGateStatus;
   administratorOwnershipVerified: ActivationGateStatus;
@@ -399,7 +400,7 @@ export interface UnifiedDryRunEvaluationResult {
 export function areAllMandatoryActivationGatesPassed(
   gates: ActivationGateChecklist
 ): boolean {
-  const entries = Object.values(gates) as ActivationGateStatus[];
+  const entries = Object.values(gates).filter((gate): gate is ActivationGateStatus => Boolean(gate));
   return entries.every(gate => !gate.required || gate.passed);
 }
 

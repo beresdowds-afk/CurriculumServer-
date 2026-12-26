@@ -221,6 +221,53 @@ export function validateAiResponse(taskType: AiTaskType, rawText: string): unkno
       };
     }
 
+    case 'f16_lecture_notes': {
+      const obj = assertObject(parsed, taskType);
+      assertNonEmptyString(obj.overview, 'overview', taskType);
+      assertNonEmptyArray(obj.learningObjectives, 'learningObjectives', taskType);
+      assertNonEmptyArray(obj.keyConceptsAndExplanations, 'keyConceptsAndExplanations', taskType);
+      assertNonEmptyArray(obj.assessmentQuestions, 'assessmentQuestions', taskType);
+      return obj;
+    }
+
+    case 'f17_teaching_guide': {
+      const obj = assertObject(parsed, taskType);
+      assertNonEmptyString(obj.lessonIntroduction, 'lessonIntroduction', taskType);
+      assertNonEmptyArray(obj.learningObjectives, 'learningObjectives', taskType);
+      assertNonEmptyArray(obj.teachingSequence, 'teachingSequence', taskType);
+      assertNonEmptyArray(obj.commonMisconceptionsAndCorrections, 'commonMisconceptionsAndCorrections', taskType);
+      assertNonEmptyString(obj.lessonConclusion, 'lessonConclusion', taskType);
+      return obj;
+    }
+
+    case 'f19_assignment_generation': {
+      const obj = assertObject(parsed, taskType);
+      assertNonEmptyString(obj.title, 'title', taskType);
+      assertNonEmptyString(obj.instructions, 'instructions', taskType);
+      assertNonEmptyArray(obj.learningObjectives, 'learningObjectives', taskType);
+      const questions = assertNonEmptyArray(obj.questions, 'questions', taskType);
+      for (const q of questions) {
+        const item = assertObject(q, taskType);
+        assertNonEmptyString(item.prompt, 'questions[].prompt', taskType);
+        assertNonEmptyString(item.suggestedAnswer, 'questions[].suggestedAnswer', taskType);
+      }
+      assertObject(obj.markingScheme, taskType);
+      return obj;
+    }
+
+    case 'f19_subjective_grading_assist': {
+      const obj = assertObject(parsed, taskType);
+      if (typeof obj.suggestedScore !== 'number' || !Number.isFinite(obj.suggestedScore) || obj.suggestedScore < 0) {
+        throw new AiGatewayError('INVALID_AI_RESPONSE', 'AI marking draft missing numeric suggestedScore.', 502);
+      }
+      assertNonEmptyString(obj.feedback, 'feedback', taskType);
+      // Force non-negotiable invariant: AI subjective marks NEVER bypass teacher approval
+      return {
+        ...obj,
+        requiresTeacherApproval: true as const
+      };
+    }
+
     default:
       return parsed;
   }

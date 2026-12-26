@@ -1,892 +1,1035 @@
 import crypto from 'node:crypto';
 import type {
   AiApplicationId,
+  AiCapabilityId,
   AiGatewayCapabilityDescriptor,
   AiGatewayHealthStatus,
   AiGatewayRequestEnvelope,
   AiGatewayResponseEnvelope,
-  AiTaskType,
-  AiTokenUsageSummary
+  AiTaskType
 } from '../../packages/shared-types/src/aiGatewayContracts';
 import type { DatabasePool } from '../db/postgres';
-import { withTenantTransaction } from '../db/tenantContext';
-import { PLATFORM_ADMIN_ROLE } from '../authorization/permissions';
-import { CentralCurriculumRepository } from '../curriculum/centralCurriculumRepository';
-import { normalizeClassGrade } from '../curriculum/acquisition/curriculumAcquisitionTypes';
-import { InstanceQuestionBankRepository } from '../questionBank/instanceQuestionBankRepository';
-import { enforceAiAuthorizationAndEntitlement, resolveAiEntitlementMode } from './authAndEntitlement';
+import {
+  createVerifiedTenantPrincipal,
+  withControlPlaneTransaction,
+  withTenantTransaction,
+  type VerifiedTenantPrincipal
+} from '../db/tenantContext';
+import type { CsTameGovernanceManager } from '../cstame/trafficGovernanceManager';
+import { authorizeAndEnforceEntitlement } from './authAndEntitlement';
 import {
   listCapabilitiesForApplication,
   REGISTERED_AI_APPLICATIONS,
   resolveCapabilityPolicy,
   resolveSupportedInstanceApplicationIds
 } from './capabilityRegistry';
-import { GoogleGeminiProviderAdapter } from './geminiProvider';
-import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './modelConfig';
+import { GeminiProviderAdapter, type GeminiProviderProbeResult } from './geminiProvider';
+import {
+  listGeminiModels,
+  MODEL_PRICING_VERSION,
+  resolveGeminiRuntimeConfig,
+  type GeminiModelDescriptor
+} from './modelConfig';
 import { buildOrchestratedPrompt } from './promptOrchestrator';
-import type { CsTameGovernanceManager } from '../cstame/trafficGovernanceManager';
-import { AiGatewayTrafficController, defaultAiTrafficController } from './rateLimiter';
+import { AiGatewayTrafficController } from './rateLimiter';
 import { validateAiResponse } from './responseValidator';
-import { defaultAiRequestRouter, IntelligentAiRequestRouter } from './router';
+import {
+  defaultAiRequestRouter,
+  type IntelligentAiRequestRouter,
+  type PlatformRoutingGovernanceConfig
+} from './router';
 import {
   AiGatewayError,
-  type AiGatewayErrorCode,
+  type AiCapabilityPolicy,
+  type AiGatewayStore,
   type AiProviderAdapter,
-  type AiProviderGenerateResult,
-  type AiUsageAggregateRecord,
-  type AuthenticatedAiCaller
+  type VerifiedAiCaller
 } from './types';
-import { InMemoryAiGatewayStore, PostgresAiGatewayStore, type AiGatewayPersistenceStore } from './usageMetering';
-import { TeachingEvidenceService } from '../teachingEvidence/teachingEvidenceService';
-import { TeachingEvidenceError } from '../teachingEvidence/teachingEvidenceTypes';
+import { getUtcBillingPeriod, PostgresAiGatewayStore } from './usageMetering';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export interface GroundedSchoolContext {
+  tenantId: string | null;
+  schoolName?: string;
+  curriculumTopicsSummary?: string;
+  questionBankSummary?: string;
+}
 
-const ZERO_USAGE: AiTokenUsageSummary = {
-  promptTokens: null,
-  candidatesTokens: null,
-  totalTokens: null,
-  costMetadataAvailable: false,
-  estimatedCostUsd: null
-};
+type StoreResolution =
+  | AiGatewayStore
+  | null
+  | { store: AiGatewayStore | null; databaseConfigured: boolean };
 
 export interface CentralAiGatewayDependencies {
-  provider?: AiProviderAdapter;
+  provider?: GeminiProviderAdapter | AiProviderAdapter;
   router?: IntelligentAiRequestRouter;
   trafficController?: AiGatewayTrafficController;
   csTameManager?: CsTameGovernanceManager;
-  getStore?: () => { store: AiGatewayPersistenceStore; databaseConfigured: boolean; pool?: DatabasePool };
+  getStore?: (caller: VerifiedAiCaller) => StoreResolution;
   getEntitlementMode?: () => 'strict' | 'decoupled';
   getEnv?: () => NodeJS.ProcessEnv;
+  resolveSchoolContext?: (
+    caller: VerifiedAiCaller,
+    tenantId: string | null,
+    applicationInstanceId: string | null
+  ) => Promise<GroundedSchoolContext>;
+  verifyCallerAndInstance?: (params: {
+    caller: VerifiedAiCaller;
+    policy: AiCapabilityPolicy;
+    applicationId: AiApplicationId;
+    tenantId: string | null;
+    applicationInstanceId: string | null;
+  }) => Promise<void>;
+  env?: NodeJS.ProcessEnv;
+  platformConfigCacheTtlMs?: number;
 }
 
-export interface ExecuteAiRequestInput {
-  caller: AuthenticatedAiCaller;
-  envelope: AiGatewayRequestEnvelope;
+export interface ExecuteGatewayRequestInput<TPayload extends Record<string, unknown> = Record<string, unknown>> {
+  caller: VerifiedAiCaller;
+  envelope: AiGatewayRequestEnvelope<TPayload>;
   headerTenantId?: string;
   headerCorrelationId?: string;
 }
 
-function generateExamCode(classGrade: string, subjectName: string, term: string): string {
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  const cleanGrade = (classGrade || 'SS2').replace(/\s+/g, '').slice(0, 8);
-  const cleanSubj = (subjectName || 'GEN').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'GEN';
-  const cleanTerm = (term || 'T1').replace(/\s+/g, '').slice(0, 6).toUpperCase();
-  return `CF-EXAM-${cleanGrade}-${cleanSubj}-${cleanTerm}-${rand}`;
+function toVerifiedPrincipalFromCaller(
+  caller: VerifiedAiCaller,
+  overrideTenantId?: string,
+  overrideRole?: string
+): VerifiedTenantPrincipal {
+  const targetTenantId = overrideTenantId || caller.tenantId || 'platform-control-plane';
+  const targetRole = overrideRole || caller.role;
+  if (
+    caller.verifiedPrincipal &&
+    caller.verifiedPrincipal.tenantId === targetTenantId &&
+    caller.verifiedPrincipal.role === targetRole
+  ) {
+    return caller.verifiedPrincipal;
+  }
+  return createVerifiedTenantPrincipal({
+    valid: true,
+    context: {
+      tenantId: targetTenantId,
+      role: targetRole,
+      email: caller.email,
+      userId: caller.userId,
+      sessionId: caller.sessionId,
+      applicationInstanceId: caller.applicationInstanceId || undefined
+    } as never
+  });
 }
 
+type PostgresPoolProvider =
+  | DatabasePool
+  | null
+  | (() => { configured: boolean; getPool: () => DatabasePool });
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function estimatePromptReserveTokens(systemInstruction: string, contents: string): number {
+  const approxPrompt = Math.ceil((systemInstruction.length + contents.length) / 4);
+  return Math.max(50, approxPrompt);
+}
+
+function resolvePoolFromProvider(provider: PostgresPoolProvider): DatabasePool | null {
+  if (!provider) return null;
+  if (typeof provider === 'function') {
+    const state = provider();
+    return state.configured ? state.getPool() : null;
+  }
+  return provider;
+}
+
+/**
+ * Central AI Gateway & Intelligent Request Router.
+ * Every AI workflow across Curriculum Server, Curriculum Flow, provisioned school instances,
+ * and the read-only Provisioning Agent executes through this single authoritative orchestration service.
+ */
 export class CentralAiGatewayService {
-  private readonly provider: AiProviderAdapter;
+  private readonly provider: GeminiProviderAdapter | AiProviderAdapter;
   private readonly router: IntelligentAiRequestRouter;
-  private readonly traffic: AiGatewayTrafficController;
-  private readonly fallbackStore = new InMemoryAiGatewayStore();
-  private readonly getStoreFn: () => { store: AiGatewayPersistenceStore; databaseConfigured: boolean; pool?: DatabasePool };
-  private readonly getEntitlementModeFn: () => 'strict' | 'decoupled';
+  private readonly trafficController: AiGatewayTrafficController;
+  private readonly getStoreFn?: (caller: VerifiedAiCaller) => StoreResolution;
+  private readonly getEntitlementModeFn?: () => 'strict' | 'decoupled';
   private readonly getEnvFn: () => NodeJS.ProcessEnv;
+  private readonly resolveSchoolContextFn?: CentralAiGatewayDependencies['resolveSchoolContext'];
+  private readonly verifyCallerAndInstanceFn?: CentralAiGatewayDependencies['verifyCallerAndInstance'];
+  private readonly platformConfigCacheTtlMs: number;
+  private cachedPlatformConfig: { value: PlatformRoutingGovernanceConfig | null; fetchedAt: number } | null = null;
 
   constructor(deps: CentralAiGatewayDependencies = {}) {
-    this.getEnvFn = deps.getEnv ?? (() => process.env);
-    this.provider = deps.provider ?? new GoogleGeminiProviderAdapter(undefined, this.getEnvFn);
-    this.router = deps.router ?? defaultAiRequestRouter;
-    this.traffic =
-      deps.trafficController ??
-      (deps.csTameManager ? new AiGatewayTrafficController(deps.csTameManager) : defaultAiTrafficController);
-    this.getStoreFn =
-      deps.getStore ??
-      (() => ({
-        store: this.fallbackStore,
-        databaseConfigured: false
-      }));
-    this.getEntitlementModeFn = deps.getEntitlementMode ?? resolveAiEntitlementMode;
+    this.getEnvFn = deps.getEnv || (() => deps.env || process.env);
+    this.provider = deps.provider || new GeminiProviderAdapter({ getEnv: this.getEnvFn });
+    this.router = deps.router || defaultAiRequestRouter;
+    this.trafficController =
+      deps.trafficController || new AiGatewayTrafficController(deps.csTameManager);
+    this.getStoreFn = deps.getStore;
+    this.getEntitlementModeFn = deps.getEntitlementMode;
+    this.resolveSchoolContextFn = deps.resolveSchoolContext;
+    this.verifyCallerAndInstanceFn = deps.verifyCallerAndInstance;
+    this.platformConfigCacheTtlMs = Math.max(0, deps.platformConfigCacheTtlMs ?? 5000);
+  }
+
+  invalidatePlatformConfigCache(): void {
+    this.cachedPlatformConfig = null;
+  }
+
+  private resolveStoreForCaller(caller: VerifiedAiCaller): { store: AiGatewayStore | null; databaseConfigured: boolean } {
+    if (!this.getStoreFn) return { store: null, databaseConfigured: false };
+    const resolved = this.getStoreFn(caller);
+    if (!resolved) return { store: null, databaseConfigured: false };
+    if ('store' in resolved && 'databaseConfigured' in resolved) {
+      return resolved;
+    }
+    return { store: resolved as AiGatewayStore, databaseConfigured: true };
+  }
+
+  private async resolveLivePlatformConfig(
+    store: AiGatewayStore | null
+  ): Promise<PlatformRoutingGovernanceConfig | null> {
+    if (!store?.getPlatformProviderConfig) return null;
+    const now = Date.now();
+    if (
+      this.platformConfigCacheTtlMs > 0 &&
+      this.cachedPlatformConfig &&
+      now - this.cachedPlatformConfig.fetchedAt < this.platformConfigCacheTtlMs
+    ) {
+      return this.cachedPlatformConfig.value;
+    }
+    const cfg = await store.getPlatformProviderConfig();
+    if (this.platformConfigCacheTtlMs > 0) {
+      this.cachedPlatformConfig = { value: cfg, fetchedAt: now };
+    }
+    return cfg;
   }
 
   static withPostgresPool(
-    getPoolState: () => { configured: boolean; getPool: () => DatabasePool },
+    poolOrGetter: PostgresPoolProvider,
     deps: Omit<CentralAiGatewayDependencies, 'getStore'> = {}
   ): CentralAiGatewayService {
-    const inMemoryFallback = new InMemoryAiGatewayStore();
     return new CentralAiGatewayService({
       ...deps,
-      getStore: () => {
-        const state = getPoolState();
-        if (state.configured) {
-          const pool = state.getPool();
-          return {
-            store: new PostgresAiGatewayStore(pool),
-            databaseConfigured: true,
-            pool
-          };
+      getStore: caller => {
+        const pool = resolvePoolFromProvider(poolOrGetter);
+        if (!pool) return { store: null, databaseConfigured: false };
+        const principal = toVerifiedPrincipalFromCaller(caller);
+        return { store: new PostgresAiGatewayStore(pool, principal), databaseConfigured: true };
+      },
+      verifyCallerAndInstance: async ({ caller, policy, tenantId, applicationInstanceId }) => {
+        const pool = resolvePoolFromProvider(poolOrGetter);
+        const isPlatformAdmin =
+          caller.authSource === 'control_plane_token' ||
+          caller.callerType === 'platform_admin' ||
+          caller.role === 'super_admin';
+        if (!pool) {
+          if (policy.requiresTenantContext || !isPlatformAdmin) {
+            throw new AiGatewayError(
+              'PROVIDER_UNAVAILABLE',
+              'Central PostgreSQL authorization store is unavailable; AI Gateway fails closed.',
+              503
+            );
+          }
+          return;
         }
-        return {
-          store: inMemoryFallback,
-          databaseConfigured: false
-        };
+        if (isPlatformAdmin) {
+          if (applicationInstanceId && tenantId && UUID_REGEX.test(applicationInstanceId) && UUID_REGEX.test(tenantId)) {
+            const principal = toVerifiedPrincipalFromCaller(caller, 'platform-control-plane', 'super_admin');
+            await withControlPlaneTransaction(pool, principal, async client => {
+              const instRes = await client.query<{ status: string }>(
+                `SELECT status FROM production.application_instances WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+                [tenantId, applicationInstanceId]
+              );
+              if (instRes.rows.length === 0) {
+                throw new AiGatewayError(
+                  'ENTITLEMENT_DENIED',
+                  'Requested school application instance does not exist for this tenant.',
+                  403
+                );
+              }
+              if (!['active', 'ready', 'operational'].includes(instRes.rows[0].status)) {
+                throw new AiGatewayError(
+                  'ENTITLEMENT_DENIED',
+                  `School application instance is '${instRes.rows[0].status}' and cannot invoke AI.`,
+                  403
+                );
+              }
+            });
+          }
+          return;
+        }
+
+        if (!tenantId || !UUID_REGEX.test(tenantId)) {
+          throw new AiGatewayError('TENANT_ISOLATION_VIOLATION', 'Valid verified tenant context is required.', 403);
+        }
+
+        const principal = toVerifiedPrincipalFromCaller(caller, tenantId);
+
+        await withTenantTransaction(pool, principal, async client => {
+          const userRes = await client.query<{ status: string }>(
+            `SELECT u.status FROM production.users u WHERE u.tenant_id = $1 AND u.id = $2 LIMIT 1`,
+            [tenantId, caller.userId]
+          );
+          if (userRes.rows.length === 0 || userRes.rows[0].status !== 'active') {
+            throw new AiGatewayError('FORBIDDEN', 'Caller account is inactive or no longer active in this school tenant.', 403);
+          }
+
+          if (caller.sessionId && UUID_REGEX.test(caller.sessionId)) {
+            const sessRes = await client.query<{ revoked_at: string | null; expires_at: string }>(
+              `SELECT revoked_at, expires_at FROM production.user_sessions
+               WHERE tenant_id = $1 AND id = $2 AND user_id = $3 LIMIT 1`,
+              [tenantId, caller.sessionId, caller.userId]
+            );
+            if (
+              sessRes.rows.length === 0 ||
+              sessRes.rows[0].revoked_at !== null ||
+              new Date(sessRes.rows[0].expires_at).getTime() <= Date.now()
+            ) {
+              throw new AiGatewayError('UNAUTHENTICATED', 'Caller session has been revoked or expired.', 401);
+            }
+          }
+
+          const supportedInstanceApps = resolveSupportedInstanceApplicationIds(policy);
+          if (supportedInstanceApps.length > 0 && applicationInstanceId) {
+            if (!UUID_REGEX.test(applicationInstanceId)) {
+              throw new AiGatewayError('VALIDATION_ERROR', 'applicationInstanceId must be a valid UUID.', 400);
+            }
+            const instRes = await client.query<{ application_id: string; status: string }>(
+              `SELECT application_id, status FROM production.application_instances
+               WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+              [tenantId, applicationInstanceId]
+            );
+            if (instRes.rows.length === 0) {
+              throw new AiGatewayError(
+                'ENTITLEMENT_DENIED',
+                'School application instance was not found for authenticated tenant.',
+                403
+              );
+            }
+            if (!['active', 'ready', 'operational'].includes(instRes.rows[0].status)) {
+              throw new AiGatewayError(
+                'ENTITLEMENT_DENIED',
+                `School application instance is '${instRes.rows[0].status}' and cannot invoke AI.`,
+                403
+              );
+            }
+            if (!supportedInstanceApps.includes(instRes.rows[0].application_id)) {
+              throw new AiGatewayError(
+                'ENTITLEMENT_DENIED',
+                `Instance application '${instRes.rows[0].application_id}' is not permitted to invoke capability '${policy.capability}'.`,
+                403
+              );
+            }
+          }
+        });
+      },
+      resolveSchoolContext: async (caller, tenantId, _applicationInstanceId) => {
+        const pool = resolvePoolFromProvider(poolOrGetter);
+        if (!pool || !tenantId || !UUID_REGEX.test(tenantId)) {
+          return { tenantId };
+        }
+        try {
+          const principal = toVerifiedPrincipalFromCaller(caller, tenantId);
+          return await withTenantTransaction(pool, principal, async client => {
+            const schoolRes = await client.query<{ name: string }>(
+              `SELECT name FROM production.schools WHERE tenant_id = $1 ORDER BY created_at ASC LIMIT 1`,
+              [tenantId]
+            );
+            return {
+              tenantId,
+              schoolName: schoolRes.rows[0]?.name
+            };
+          });
+        } catch {
+          return { tenantId };
+        }
       }
     });
   }
 
-  getInMemoryStore(): InMemoryAiGatewayStore {
-    return this.getStoreFn().store as InMemoryAiGatewayStore;
+  getCapabilities(applicationId?: AiApplicationId): AiGatewayCapabilityDescriptor[] {
+    return listCapabilitiesForApplication(applicationId).map(p => ({
+      capability: p.capability,
+      applicationId: p.applicationId,
+      description: p.description,
+      supportedTasks: [...p.supportedTasks],
+      defaultModelTier: p.defaultModelTier,
+      defaultModelId: p.defaultModelId,
+      requiresTenantContext: p.requiresTenantContext,
+      requiresTeacherReview: p.requiresTeacherReview,
+      readOnlyAdvisory: p.readOnlyAdvisory,
+      requiredPermissions: [...p.requiredPermissions],
+      rateLimitPerMinute: p.rateLimitPerMinute,
+      maxConcurrency: p.maxConcurrency,
+      enabled: p.enabled
+    }));
   }
 
-  getHealth(): AiGatewayHealthStatus & {
-    circuitBreaker?: { state: 'closed' | 'open' | 'half_open'; consecutiveFailures: number; nextProbeAt: string | null };
-  } {
-    const env = this.getEnvFn();
-    const cfg = resolveGeminiRuntimeConfig(env);
-    const { databaseConfigured } = this.getStoreFn();
-    const authMode = this.provider.getAuthMode();
-    const circuit =
-      typeof (this.provider as unknown as { getCircuitBreakerState?: () => { state: 'closed' | 'open' | 'half_open'; consecutiveFailures: number; nextProbeAt: string | null } }).getCircuitBreakerState === 'function'
-        ? (this.provider as unknown as { getCircuitBreakerState: () => { state: 'closed' | 'open' | 'half_open'; consecutiveFailures: number; nextProbeAt: string | null } }).getCircuitBreakerState()
-        : undefined;
-    const circuitHealthy = !circuit || circuit.state !== 'open';
-    const persistenceReady = databaseConfigured || env.NODE_ENV !== 'production';
-    const gatewayReady = authMode !== 'unconfigured' && persistenceReady && circuitHealthy;
+  async listCapabilities(
+    _caller: VerifiedAiCaller,
+    applicationId?: AiApplicationId
+  ): Promise<AiGatewayCapabilityDescriptor[]> {
+    return this.getCapabilities(applicationId);
+  }
+
+  async getUsageStats(
+    caller: VerifiedAiCaller,
+    requestedTenantId?: string,
+    limit = 25
+  ): Promise<{
+    tenantId: string | null;
+    billingPeriodUtc: string;
+    totalRequestsToday: number;
+    totalRequestsThisMonth: number;
+    monthlyTokensUsed: number;
+    limit: number;
+  }> {
+    const isPlatformAdmin =
+      caller.role === 'super_admin' ||
+      caller.authSource === 'control_plane_token' ||
+      caller.callerType === 'platform_admin';
+
+    if (!isPlatformAdmin && requestedTenantId && caller.tenantId && requestedTenantId !== caller.tenantId) {
+      throw new AiGatewayError(
+        'TENANT_ISOLATION_VIOLATION',
+        'Cross-tenant AI usage inspection is prohibited.',
+        403,
+        { callerTenantId: caller.tenantId, requestedTenantId }
+      );
+    }
+
+    const effectiveTenantId = isPlatformAdmin
+      ? requestedTenantId || caller.tenantId || null
+      : caller.tenantId;
+
+    const { store } = this.resolveStoreForCaller(caller);
+    const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.floor(limit))) : 25;
+    const billingPeriodUtc = getUtcBillingPeriod();
+
+    if (!store || !effectiveTenantId) {
+      return {
+        tenantId: effectiveTenantId,
+        billingPeriodUtc,
+        totalRequestsToday: 0,
+        totalRequestsThisMonth: 0,
+        monthlyTokensUsed: 0,
+        limit: safeLimit
+      };
+    }
+
+    const [totalRequestsToday, totalRequestsThisMonth] = await Promise.all([
+      store.countTenantRequestsToday(effectiveTenantId),
+      store.countTenantRequestsThisMonth(effectiveTenantId)
+    ]);
+
+    return {
+      tenantId: effectiveTenantId,
+      billingPeriodUtc,
+      totalRequestsToday,
+      totalRequestsThisMonth,
+      monthlyTokensUsed: 0,
+      limit: safeLimit
+    };
+  }
+
+  getModelRegistry(): GeminiModelDescriptor[] {
+    return listGeminiModels();
+  }
+
+  async probeProviderHealth(options?: {
+    liveInferenceProbe?: boolean;
+    modelId?: string;
+    disabledModels?: readonly string[];
+  }): Promise<GeminiProviderProbeResult> {
+    if ('probeHealth' in this.provider && typeof this.provider.probeHealth === 'function') {
+      return this.provider.probeHealth(options);
+    }
+    throw new AiGatewayError(
+      'PROVIDER_UNAVAILABLE',
+      'Active AI provider adapter does not support authenticated Vertex AI health probing.',
+      503
+    );
+  }
+
+  getHealth(databasePersistenceConfigured = Boolean(this.getStoreFn)): AiGatewayHealthStatus {
+    const cfg = resolveGeminiRuntimeConfig(this.getEnvFn());
+    const circuit = this.provider.getCircuitStatus
+      ? this.provider.getCircuitStatus()
+      : { open: false, consecutiveFailures: 0, resetMs: 0 };
+    const circuitBreaker = this.provider.getCircuitBreakerState
+      ? this.provider.getCircuitBreakerState()
+      : {
+          state: circuit.open ? ('open' as const) : ('closed' as const),
+          consecutiveFailures: circuit.consecutiveFailures,
+          resetMs: circuit.resetMs
+        };
+    const platformDisabled =
+      this.cachedPlatformConfig?.value?.enabled === false ||
+      this.cachedPlatformConfig?.value?.emergencyShutdown === true;
+    const gatewayReady = cfg.authMode !== 'unconfigured' && !circuit.open && !platformDisabled;
+
     return {
       status: gatewayReady ? 'healthy' : 'degraded',
       gatewayReady,
       providerId: 'GOOGLE_GEMINI',
-      authMode,
+      authMode: cfg.authMode,
       gcpProjectId: cfg.gcpProjectId,
-      gcpRegion: cfg.gcpLocation || PLATFORM_GCP_ENVIRONMENT.region,
+      gcpRegion: cfg.gcpRegion,
       runtimeServiceAccount: cfg.runtimeServiceAccount,
       impersonatedServiceAccount: cfg.impersonatedServiceAccount ?? null,
-      defaultModels: { ...cfg.defaultModels },
+      defaultModels: {
+        fast: this.cachedPlatformConfig?.value?.defaultFastModel || cfg.defaultModels.fast,
+        standard: this.cachedPlatformConfig?.value?.defaultStandardModel || cfg.defaultModels.standard,
+        reasoning: this.cachedPlatformConfig?.value?.defaultReasoningModel || cfg.defaultModels.reasoning
+      },
       registeredApplications: [...REGISTERED_AI_APPLICATIONS],
-      registeredCapabilitiesCount: listCapabilitiesForApplication().length,
-      databasePersistenceConfigured: databaseConfigured,
-      ...(circuit ? { circuitBreaker: { state: circuit.state, consecutiveFailures: circuit.consecutiveFailures, nextProbeAt: circuit.nextProbeAt } } : {}),
+      registeredCapabilitiesCount: this.getCapabilities().length,
+      databasePersistenceConfigured,
+      circuitBreaker,
       timestamp: new Date().toISOString()
     };
   }
 
-  async listCapabilities(
-    caller: AuthenticatedAiCaller,
-    applicationId?: AiApplicationId
-  ): Promise<AiGatewayCapabilityDescriptor[]> {
-    const { store, databaseConfigured } = this.getStoreFn();
-    const env = this.getEnvFn();
-    const providerReady = this.provider.getAuthMode() !== 'unconfigured';
-    const registryReady = databaseConfigured || env.NODE_ENV !== 'production';
-    const policies = listCapabilitiesForApplication(applicationId);
-    const enabled = await Promise.all(policies.map(async policy => {
-      if (!policy.enabled || !providerReady || !registryReady) return false;
-      try {
-        return await store.isCapabilityEnabled(caller.verifiedPrincipal, policy.capability);
-      } catch {
-        return !databaseConfigured && policy.enabled;
-      }
-    }));
-    return policies.map((policy, index) => ({
-      capability: policy.capability,
-      applicationId: policy.applicationId,
-      description: policy.description,
-      supportedTasks: [...policy.supportedTasks],
-      defaultModelTier: policy.defaultModelTier,
-      defaultModelId: policy.defaultModelId,
-      requiresTenantContext: policy.requiresTenantContext,
-      requiresTeacherReview: policy.requiresTeacherReview,
-      readOnlyAdvisory: policy.readOnlyAdvisory,
-      requiredPermissions: [...policy.requiredPermissions],
-      rateLimitPerMinute: policy.rateLimitPerMinute,
-      maxConcurrency: policy.maxConcurrency,
-      enabled: enabled[index]
-    }));
-  }
+  async execute<TData = unknown, TPayload extends Record<string, unknown> = Record<string, unknown>>(
+    input: ExecuteGatewayRequestInput<TPayload>
+  ): Promise<AiGatewayResponseEnvelope<TData>> {
+    const { caller } = input;
+    const envelope: AiGatewayRequestEnvelope<TPayload> = {
+      ...input.envelope,
+      tenantId: input.envelope.tenantId ?? input.headerTenantId,
+      correlationId: input.envelope.correlationId || input.headerCorrelationId
+    };
+    const correlationId = (envelope.correlationId || '').trim() || crypto.randomUUID();
+    const idempotencyKey = (envelope.idempotencyKey || '').trim() || undefined;
+    const { store } = this.resolveStoreForCaller(caller);
 
-  async getUsageStats(
-    caller: AuthenticatedAiCaller,
-    requestedTenantId?: string,
-    limit = 25
-  ): Promise<AiUsageAggregateRecord> {
-    const isPlatformAdmin = caller.role === PLATFORM_ADMIN_ROLE;
-    if (requestedTenantId && requestedTenantId.trim()) {
-      const target = requestedTenantId.trim();
-      if (!isPlatformAdmin && (!caller.tenantId || caller.tenantId.toLowerCase() !== target.toLowerCase())) {
-        throw new AiGatewayError(
-          'TENANT_ISOLATION_VIOLATION',
-          `Cross-tenant AI usage lookup denied for tenant '${target}'.`,
-          403
-        );
-      }
-    }
-
-    const effectiveTenantId = isPlatformAdmin
-      ? (requestedTenantId?.trim() || null)
-      : caller.tenantId;
-
-    const { store } = this.getStoreFn();
-    return store.getUsageAggregate(caller.verifiedPrincipal, {
-      tenantId: effectiveTenantId,
-      limit
-    });
-  }
-
-  private async loadSchoolScopedContext(
-    pool: DatabasePool | undefined,
-    caller: AuthenticatedAiCaller,
-    effectiveTenantId: string | null,
-    applicationInstanceId: string | null,
-    payload: Record<string, unknown>,
-    taskType: AiTaskType
-  ): Promise<{
-    tenantId?: string | null;
-    schoolName?: string;
-    curriculumTopicsSummary?: string;
-    questionBankSummary?: string;
-  } | undefined> {
-    if (!pool || !effectiveTenantId || !UUID.test(effectiveTenantId)) {
-      return undefined;
-    }
-
-    // Never attempt context enrichment for textbook tasks (they carry explicit grounded curriculum payload)
-    if (taskType === 'textbook_outline' || taskType === 'textbook_chapter' || taskType === 'provisioning_recommend') {
-      return undefined;
-    }
-
-    const context: {
-      tenantId: string;
-      schoolName?: string;
-      curriculumTopicsSummary?: string;
-      questionBankSummary?: string;
-    } = { tenantId: effectiveTenantId };
-
+    let policy: AiCapabilityPolicy;
     try {
-      await withTenantTransaction(pool, caller.verifiedPrincipal, async client => {
-        const res = await client.query<{ name: string }>(
-          `SELECT name FROM production.schools WHERE tenant_id = $1 LIMIT 1`,
-          [effectiveTenantId]
-        );
-        if (res.rows[0]?.name) {
-          context.schoolName = res.rows[0].name;
-        }
-      });
-    } catch {
-      // School row might not be populated yet in partial DB state; continue safely without failing open on tenant check
-    }
-
-    const subjectName = typeof payload.subjectName === 'string' ? payload.subjectName.trim() : '';
-    const rawClassGrade = typeof payload.classGrade === 'string' ? payload.classGrade.trim() : '';
-    const normalizedClassGrade = normalizeClassGrade(rawClassGrade) ?? rawClassGrade;
-
-    if (subjectName) {
-      try {
-        const curriculumRepo = new CentralCurriculumRepository(pool);
-        const subjects = await curriculumRepo.listSubjects(caller.verifiedPrincipal, {
-          search: subjectName,
-          ...(normalizedClassGrade ? { gradeName: normalizedClassGrade } : {}),
-          page: 1,
-          limit: 3
-        });
-        if (subjects.items.length > 0) {
-          const detail = await curriculumRepo.getSubjectDetail(caller.verifiedPrincipal, subjects.items[0].id, {
-            ...(normalizedClassGrade ? { classGrade: normalizedClassGrade } : {})
-          });
-          if (detail && detail.version.status === 'published' && detail.version.editorialApprovalStatus === 'approved') {
-            const matchingThemes = detail.themes
-              .slice(0, 3)
-              .map(th => `${th.title}: ${th.topics.slice(0, 4).map(tp => tp.title).join(', ')}`)
-              .join(' | ');
-            if (matchingThemes) {
-              context.curriculumTopicsSummary = `${detail.name} [Version ${detail.version.id} / ${detail.version.versionTag}${normalizedClassGrade ? ` | ${normalizedClassGrade}` : ''}]: ${matchingThemes}`;
-            }
-          }
-        }
-      } catch {
-        // Approved central curriculum summary enrichment is advisory; strict curriculum validation runs when requested
-      }
-    }
-
-    if (
-      applicationInstanceId &&
-      UUID.test(applicationInstanceId) &&
-      (taskType === 'secure_exam' || taskType === 'cbt_paper' || taskType === 'taught_assessment')
-    ) {
-      try {
-        const qbRepo = new InstanceQuestionBankRepository(pool);
-        const items = await qbRepo.listQuestions(caller.verifiedPrincipal, applicationInstanceId, {
-          ...(subjectName ? { subjectReferenceId: subjectName } : {}),
-          ...(normalizedClassGrade ? { classGradeName: normalizedClassGrade } : {}),
-          reviewStatus: 'approved'
-        });
-        if (items.length > 0) {
-          context.questionBankSummary = `School Question Bank contains ${items.length} teacher-approved items for ${subjectName || 'selected subject'}. Align terminology without duplicating exact stems.`;
-        }
-      } catch {
-        // Optional QB alignment summary
-      }
-    }
-
-    return context;
-  }
-
-  private async prepareTaughtAssessmentPayload(
-    pool: DatabasePool | undefined,
-    caller: AuthenticatedAiCaller,
-    effectiveInstanceId: string | null,
-    payload: Record<string, unknown>
-  ): Promise<Record<string, unknown>> {
-    const scopeAuthorizationId =
-      typeof payload.scopeAuthorizationId === 'string' ? payload.scopeAuthorizationId.trim() : '';
-    const strictVerifiedEvidence = payload.strictVerifiedEvidence === true;
-
-    // Allow legacy in-memory AI gateway harness tests (no Postgres pool and no strict flag/scopeId)
-    // while strictly enforcing persisted teaching evidence in every backed environment or strict request.
-    if (!pool && !strictVerifiedEvidence && !scopeAuthorizationId) {
-      return payload;
-    }
-
-    if (!scopeAuthorizationId) {
-      throw new AiGatewayError(
-        'VALIDATION_ERROR',
-        'A persisted teacher-authorized scopeAuthorizationId grounded in verified PostgreSQL teaching evidence is required for taught-only assessment generation. Client completedTopics are ignored.',
-        403,
-        { code: 'SCOPE_AUTHORIZATION_REQUIRED' }
-      );
-    }
-
-    if (!pool) {
-      throw new AiGatewayError(
-        'AUTHORIZATION_UNAVAILABLE',
-        'Teaching evidence repository is not configured to validate assessment scope authorization.',
-        503
-      );
-    }
-
-    const teachingService = new TeachingEvidenceService(pool);
-    try {
-      const evaluated = await teachingService.resolveAndValidateAuthorizedScopeForGeneration(
-        {
-          tenant: caller.verifiedPrincipal,
-          applicationInstanceId: effectiveInstanceId || caller.applicationInstanceId || '',
-          authorizedPrincipal: caller.authorizedPrincipal,
-          userId: caller.userId,
-          role: caller.role
-        },
-        scopeAuthorizationId,
-        { requireCallerIsAuthorizingTeacher: true }
-      );
-
-      const allowedObjectiveSet = new Set(evaluated.scopedObjectiveIds);
-      const cleanTopics = evaluated.scopedTopics.map(topic => ({
-        topicId: topic.topicId,
-        topicTitle: topic.topicTitle,
-        weekNumber: topic.weekNumber,
-        coverageMode: topic.coverageMode,
-        coveredObjectives: topic.coveredObjectives
-          .filter(obj => allowedObjectiveSet.has(obj.id))
-          .map(obj => ({
-            id: obj.id,
-            description: obj.description,
-            bloomLevel: obj.bloomLevel
-          })),
-        understandingLevel: topic.understandingLevel,
-        remedialNeeded: topic.remedialNeeded,
-        remedialTopic: topic.remedialTopic,
-        adminVerificationStatus: topic.adminVerificationStatus
-      }));
-
-      // Strip any client-supplied completedTopics to guarantee untaught topics never enter prompts.
-      const { completedTopics: _ignoredCompletedTopics, ...restPayload } = payload;
-      return {
-        ...restPayload,
-        scopeAuthorizationId: evaluated.scopeAuthorization.id,
-        subjectName: evaluated.evidenceBundle.subjectName,
-        classGrade: evaluated.evidenceBundle.classGradeName,
-        curriculumVersionId: evaluated.evidenceBundle.curriculumVersionId,
-        verifiedEvidence: {
-          assignmentId: evaluated.evidenceBundle.assignment.id,
-          teacherUserId: evaluated.evidenceBundle.assignment.teacherUserId,
-          subjectId: evaluated.evidenceBundle.subjectId,
-          subjectName: evaluated.evidenceBundle.subjectName,
-          classId: evaluated.evidenceBundle.classId,
-          classGradeName: evaluated.evidenceBundle.classGradeName,
-          section: evaluated.evidenceBundle.section,
-          academicSession: evaluated.evidenceBundle.academicSession,
-          term: evaluated.evidenceBundle.term,
-          curriculumVersionId: evaluated.evidenceBundle.curriculumVersionId,
-          topics: cleanTopics
-        },
-        authorizedScope: {
-          scopeAuthorizationId: evaluated.scopeAuthorization.id,
-          scopeVersion: evaluated.scopeAuthorization.scopeVersion,
-          scopeHash: evaluated.scopeAuthorization.scopeHash,
-          assessmentType: evaluated.scopeAuthorization.assessmentType,
-          title: evaluated.scopeAuthorization.title,
-          selectedTopicIds: evaluated.scopeAuthorization.selectedTopicIds,
-          selectedObjectiveIds: evaluated.scopedObjectiveIds,
-          sourceDeliveryIds: evaluated.scopeAuthorization.sourceDeliveryIds,
-          questionCount: evaluated.scopeAuthorization.questionCount,
-          questionTypesConfig: evaluated.scopeAuthorization.questionTypesConfig,
-          objectiveTheoryBalance: evaluated.scopeAuthorization.objectiveTheoryBalance,
-          totalMarks: evaluated.scopeAuthorization.totalMarks,
-          difficultyMix: evaluated.scopeAuthorization.difficultyMix,
-          durationMinutes: evaluated.scopeAuthorization.durationMinutes,
-          instructions: evaluated.scopeAuthorization.instructions
-        }
-      };
+      policy = resolveCapabilityPolicy(envelope.applicationId, envelope.capability, envelope.taskType);
     } catch (err) {
-      if (err instanceof TeachingEvidenceError) {
-        const mappedCode: AiGatewayErrorCode =
-          err.code === 'FORBIDDEN' || err.code === 'UNAUTHENTICATED'
-            ? 'TENANT_ISOLATION_VIOLATION'
-            : err.httpStatus >= 400 && err.httpStatus < 500
-            ? 'VALIDATION_ERROR'
-            : 'PROVIDER_UNAVAILABLE';
-        throw new AiGatewayError(mappedCode, err.message, err.httpStatus, {
-          teachingErrorCode: err.code,
-          ...(err.details || {})
-        });
+      if (store && caller?.userId) {
+        await store
+          .recordAuditEvent({
+            correlationId,
+            tenantId: caller.tenantId,
+            applicationInstanceId: envelope.applicationInstanceId || caller.applicationInstanceId || null,
+            callingApplication: (envelope.applicationId || 'CURRICULUM_SERVER') as AiApplicationId,
+            capabilityId: (envelope.capability || 'LESSON_GENERATION') as AiCapabilityId,
+            actorUserId: caller.userId,
+            actorRole: caller.role,
+            decision: 'denied',
+            reasonCode: err instanceof AiGatewayError ? err.code : 'UNSUPPORTED_CAPABILITY',
+            details: { message: err instanceof Error ? err.message : String(err) }
+          })
+          .catch(() => undefined);
       }
       throw err;
     }
-  }
 
-  private postProcessOutput(
-    taskType: AiTaskType,
-    validated: unknown,
-    payload: Record<string, unknown>,
-    caller: AuthenticatedAiCaller
-  ): unknown {
-    if (taskType === 'taught_assessment' && validated && typeof validated === 'object' && !Array.isArray(validated)) {
-      const obj = validated as Record<string, unknown>;
-      const authorizedScope =
-        payload.authorizedScope && typeof payload.authorizedScope === 'object'
-          ? (payload.authorizedScope as Record<string, unknown>)
-          : null;
-      const verifiedEvidence =
-        payload.verifiedEvidence && typeof payload.verifiedEvidence === 'object'
-          ? (payload.verifiedEvidence as Record<string, unknown>)
-          : null;
-      return {
-        ...obj,
-        ...(authorizedScope
-          ? {
-              scopeAuthorizationId: authorizedScope.scopeAuthorizationId,
-              scopeVersion: authorizedScope.scopeVersion,
-              scopeHash: authorizedScope.scopeHash
-            }
-          : {}),
-        ...(verifiedEvidence?.curriculumVersionId
-          ? { curriculumVersionId: verifiedEvidence.curriculumVersionId }
-          : {}),
-        reviewStatus: 'pending_review',
-        reviewRequired: true
-      };
-    }
-
-    if (taskType === 'secure_exam' && validated && typeof validated === 'object' && !Array.isArray(validated)) {
-      const obj = validated as Record<string, unknown>;
-      const subjectName = typeof payload.subjectName === 'string' ? payload.subjectName : 'General';
-      const classGrade = typeof payload.classGrade === 'string' ? payload.classGrade : 'SS2';
-      const term = typeof payload.term === 'string' ? payload.term : 'Term 1';
-      const examId = generateExamCode(classGrade, subjectName, term);
-      const hash = crypto.createHash('sha256').update(`${examId}-${Date.now()}-${crypto.randomUUID()}`).digest('hex');
-      return {
-        ...obj,
-        examId,
-        generationHash: `sha256-${hash}`,
-        subjectName,
-        classGrade,
-        term,
-        academicSession: '2026/2027 Session',
-        isLocked: false,
-        releaseDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        isReleasedForPrinting: false,
-        authorizedByPrincipal: false,
-        markingSchemeId: `ms-${examId.toLowerCase()}`,
-        markingSchemeUnlocked: false,
-        reviewStatus: 'pending_review',
-        auditTrail: [
-          {
-            id: `aud-${Date.now()}`,
-            timestamp: new Date().toISOString(),
-            userId: caller.userId,
-            userName: caller.email,
-            userRole: caller.role,
-            action: 'generated',
-            notes: `Generated randomized examination paper under Exam ID ${examId} via Central AI Gateway`
-          }
-        ]
-      };
-    }
-
-    if (taskType === 'marking_scheme' && validated && typeof validated === 'object' && !Array.isArray(validated)) {
-      const obj = validated as Record<string, unknown>;
-      return {
-        ...obj,
-        examId: typeof payload.examId === 'string' && payload.examId.trim() ? payload.examId.trim() : 'CF-EXAM-2026',
-        subjectName: payload.subjectName,
-        classGrade: payload.classGrade,
-        term: typeof payload.term === 'string' ? payload.term : 'Term 1',
-        createdAt: new Date().toISOString(),
-        isReleasedToTeachers: false,
-        reviewStatus: 'pending_review'
-      };
-    }
-
-    if (taskType === 'question_bank_items' && validated && typeof validated === 'object' && !Array.isArray(validated)) {
-      const obj = validated as Record<string, unknown>;
-      const items = Array.isArray(obj.questions) ? obj.questions : [];
-      return {
-        ...obj,
-        questions: items.map(item =>
-          item && typeof item === 'object'
-            ? {
-                ...(item as Record<string, unknown>),
-                creationMethod: 'ai_assisted',
-                reviewStatus: 'pending_review',
-                reviewRequired: true
-              }
-            : item
-        )
-      };
-    }
-
-    if (taskType === 'variable_questions' && Array.isArray(validated)) {
-      return {
-        variants: validated.map(v =>
-          v && typeof v === 'object'
-            ? {
-                ...(v as Record<string, unknown>),
-                creationMethod: 'ai_assisted',
-                reviewStatus: 'pending_review',
-                reviewRequired: true
-              }
-            : v
-        ),
-        subject: payload.subjectName,
-        topic: payload.topicTitle
-      };
-    }
-
-    if (taskType === 'cbt_paper' && validated && typeof validated === 'object' && !Array.isArray(validated)) {
-      const obj = validated as Record<string, unknown>;
-      return {
-        ...obj,
-        reviewStatus: 'pending_review',
-        reviewRequired: true
-      };
-    }
-
-    return validated;
-  }
-
-  async execute<TData = unknown>(input: ExecuteAiRequestInput): Promise<AiGatewayResponseEnvelope<TData>> {
-    const { caller, envelope } = input;
-    if (!envelope || typeof envelope !== 'object' || !envelope.payload ||
-        typeof envelope.payload !== 'object' || Array.isArray(envelope.payload)) {
-      throw new AiGatewayError('VALIDATION_ERROR', 'AI Gateway request requires a structured payload object.', 400);
-    }
-    if (
-      caller.applicationInstanceId &&
-      envelope.applicationInstanceId &&
-      caller.applicationInstanceId !== envelope.applicationInstanceId
-    ) {
-      throw new AiGatewayError('VALIDATION_ERROR', 'Application-instance header and request body must match.', 400);
-    }
-
-    const requestId = crypto.randomUUID();
-    const correlationId =
-      envelope.correlationId ||
-      input.headerCorrelationId ||
-      `ai_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-
-    const policy = resolveCapabilityPolicy(envelope.applicationId, envelope.capability, envelope.taskType);
-    const { store, pool, databaseConfigured } = this.getStoreFn();
-    const env = this.getEnvFn();
-    if (!databaseConfigured && env.NODE_ENV === 'production') {
-      throw new AiGatewayError('AUTHORIZATION_UNAVAILABLE', 'AI capability registry is not available.', 503);
-    }
-    let capabilityEnabled = false;
-    try {
-      capabilityEnabled = await store.isCapabilityEnabled(caller.verifiedPrincipal, policy.capability);
-    } catch {
-      if (databaseConfigured) {
-        throw new AiGatewayError('AUTHORIZATION_UNAVAILABLE', 'AI capability readiness is unavailable.', 503);
+    // Check capability enabled state in durable store
+    if (store?.isCapabilityEnabled) {
+      const enabledInStore = await store.isCapabilityEnabled(policy.capability);
+      if (!enabledInStore) {
+        await store
+          .recordAuditEvent({
+            correlationId,
+            tenantId: caller.tenantId,
+            applicationInstanceId: envelope.applicationInstanceId || caller.applicationInstanceId || null,
+            callingApplication: envelope.applicationId,
+            capabilityId: policy.capability,
+            actorUserId: caller.userId,
+            actorRole: caller.role,
+            decision: 'denied',
+            reasonCode: 'UNSUPPORTED_CAPABILITY',
+            details: { message: `Capability '${policy.capability}' is currently disabled in registry.` }
+          })
+          .catch(() => undefined);
+        throw new AiGatewayError(
+          'UNSUPPORTED_CAPABILITY',
+          `AI capability '${policy.capability}' is currently disabled or not ready.`,
+          403,
+          { capability: policy.capability }
+        );
       }
-      capabilityEnabled = env.NODE_ENV !== 'production' && policy.enabled;
     }
-    if (!policy.enabled || !capabilityEnabled) {
-      throw new AiGatewayError('UNSUPPORTED_CAPABILITY', 'The requested AI capability is disabled or not ready.', 403);
-    }
-    const cfg = resolveGeminiRuntimeConfig(env);
-    const payloadJson = JSON.stringify(envelope.payload);
-    if (Buffer.byteLength(payloadJson, 'utf8') > cfg.maxPromptChars) {
+
+    const platformConfig = await this.resolveLivePlatformConfig(store);
+
+    const isPlatformAdmin =
+      caller.authSource === 'control_plane_token' ||
+      caller.callerType === 'platform_admin' ||
+      caller.role === 'super_admin';
+
+    const preliminaryTenantId = isPlatformAdmin
+      ? envelope.tenantId || caller.tenantId || null
+      : caller.tenantId;
+    const preliminaryInstanceId =
+      envelope.applicationInstanceId || caller.applicationInstanceId || null;
+
+    // Validate model override rejection early so invalid browser model overrides return 400 immediately
+    if (envelope.modelOverride && envelope.modelOverride.trim()) {
       throw new AiGatewayError(
         'VALIDATION_ERROR',
-        `AI request payload exceeds the ${cfg.maxPromptChars}-character input limit.`,
-        413
-      );
-    }
-    if (envelope.idempotencyKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(envelope.idempotencyKey)) {
-      throw new AiGatewayError('VALIDATION_ERROR', 'Idempotency key must be 8-128 safe characters.', 400);
-    }
-
-    if (env.NODE_ENV === 'production' && !databaseConfigured) {
-      throw new AiGatewayError(
-        'AUTHORIZATION_UNAVAILABLE',
-        'Durable AI usage and audit persistence is not configured.',
-        503
+        'Model selection is controlled by backend AI policy.',
+        400
       );
     }
 
-    const isPlatformAdmin = caller.role === PLATFORM_ADMIN_ROLE;
-    const tenantForInstanceResolution = isPlatformAdmin
-      ? envelope.tenantId
-      : caller.tenantId || undefined;
-    let effectiveInstanceId: string | null = null;
-    if (tenantForInstanceResolution) {
-      const requestedInstanceId = envelope.applicationInstanceId || caller.applicationInstanceId || undefined;
-      effectiveInstanceId = await store.resolveApplicationInstance(
-        caller.verifiedPrincipal,
-        tenantForInstanceResolution,
-        resolveSupportedInstanceApplicationIds(policy),
-        requestedInstanceId
-      );
+    // Verify application instance ownership & compatibility when instance ID is supplied
+    if (!isPlatformAdmin && preliminaryTenantId && preliminaryInstanceId && store?.getApplicationInstance) {
+      const inst = await store.getApplicationInstance(preliminaryTenantId, preliminaryInstanceId);
+      if (!inst) {
+        throw new AiGatewayError(
+          'ENTITLEMENT_DENIED',
+          `School application instance '${preliminaryInstanceId}' is not authorized for authenticated tenant.`,
+          403,
+          { tenantId: preliminaryTenantId, applicationInstanceId: preliminaryInstanceId }
+        );
+      }
+      const supportedInstanceApps = resolveSupportedInstanceApplicationIds(policy);
+      if (supportedInstanceApps.length > 0 && !supportedInstanceApps.includes(inst.applicationId)) {
+        throw new AiGatewayError(
+          'ENTITLEMENT_DENIED',
+          `Instance application '${inst.applicationId}' is not authorized to invoke capability '${policy.capability}'.`,
+          403,
+          { instanceApplicationId: inst.applicationId, capability: policy.capability }
+        );
+      }
     }
 
-    const { effectiveTenantId, maxConcurrency } = await enforceAiAuthorizationAndEntitlement({
-      caller,
-      applicationId: envelope.applicationId,
-      policy,
-      requestedTenantId: envelope.tenantId,
-      headerTenantId: input.headerTenantId,
-      requestedApplicationInstanceId: effectiveInstanceId || envelope.applicationInstanceId,
-      store,
-      entitlementMode: this.getEntitlementModeFn(),
-      correlationId
-    });
+    if (this.verifyCallerAndInstanceFn) {
+      try {
+        await this.verifyCallerAndInstanceFn({
+          caller,
+          policy,
+          applicationId: envelope.applicationId,
+          tenantId: preliminaryTenantId,
+          applicationInstanceId: preliminaryInstanceId
+        });
+      } catch (err) {
+        if (store) {
+          await store
+            .recordAuditEvent({
+              correlationId,
+              tenantId: preliminaryTenantId,
+              applicationInstanceId: preliminaryInstanceId,
+              callingApplication: envelope.applicationId,
+              capabilityId: policy.capability,
+              actorUserId: caller.userId,
+              actorRole: caller.role,
+              decision: 'denied',
+              reasonCode: err instanceof AiGatewayError ? err.code : 'FORBIDDEN',
+              details: { message: err instanceof Error ? err.message : String(err) }
+            })
+            .catch(() => undefined);
+        }
+        throw err;
+      }
+    }
 
-    const releaseSlot = await this.traffic.enforceWithCsTame({
-      tenantId: effectiveTenantId,
-      applicationInstanceId: effectiveInstanceId,
-      capability: policy.capability,
-      limitPerMinute: policy.rateLimitPerMinute,
-      maxConcurrency,
-      correlationId,
-      idempotencyKey: envelope.idempotencyKey,
-      actorUserId: caller.userId,
-      actorRole: caller.role
-    });
+    // Reject duplicate Idempotency-Key before reserving quota or calling Gemini
+    if (idempotencyKey && store?.findCompletedIdempotentRequest) {
+      const existing = await store.findCompletedIdempotentRequest(
+        envelope.applicationId,
+        policy.capability,
+        idempotencyKey,
+        preliminaryTenantId
+      );
+      if (existing) {
+        throw new AiGatewayError(
+          'IDEMPOTENCY_CONFLICT',
+          'A completed AI Gateway request with this Idempotency-Key already exists.',
+          409,
+          { idempotencyKey }
+        );
+      }
+    }
+
+    const taskType: AiTaskType = envelope.taskType || policy.defaultTask;
+    const schoolContext = this.resolveSchoolContextFn
+      ? await this.resolveSchoolContextFn(caller, preliminaryTenantId, preliminaryInstanceId)
+      : { tenantId: preliminaryTenantId };
+
+    // Authorize BEFORE prompt validation so missing permissions / tenant isolation return 403 immediately
+    const entitlementMode = this.getEntitlementModeFn ? this.getEntitlementModeFn() : 'strict';
+
+    let orchestrated: ReturnType<typeof buildOrchestratedPrompt> | null = null;
+    // Only pre-build prompt to estimate tokens after basic auth/permission check if needed,
+    // or estimate safely from payload size first so RBAC/entitlement 403 fires before payload 400!
+    const prelimEstimatedTokens = Math.max(
+      50,
+      Math.ceil(JSON.stringify(envelope.payload || {}).length / 4)
+    );
+
+    let authResult;
+    try {
+      authResult = await authorizeAndEnforceEntitlement({
+        caller,
+        applicationId: envelope.applicationId,
+        policy,
+        requestedTenantId: envelope.tenantId,
+        requestedApplicationInstanceId: envelope.applicationInstanceId,
+        store,
+        entitlementMode,
+        platformConfig,
+        estimatedTokenCost: prelimEstimatedTokens,
+        reservationKey: idempotencyKey || correlationId,
+        modelIdForReservation: policy.defaultModelId
+      });
+    } catch (err) {
+      if (store) {
+        const decision =
+          err instanceof AiGatewayError && err.code === 'QUOTA_EXCEEDED' ? 'quota_exceeded' : 'denied';
+        await store
+          .recordAuditEvent({
+            correlationId,
+            tenantId: preliminaryTenantId,
+            applicationInstanceId: preliminaryInstanceId,
+            callingApplication: envelope.applicationId,
+            capabilityId: policy.capability,
+            actorUserId: caller.userId,
+            actorRole: caller.role,
+            decision,
+            reasonCode: err instanceof AiGatewayError ? err.code : 'FORBIDDEN',
+            details: {
+              ...(err instanceof AiGatewayError && err.details ? err.details : {}),
+              message: err instanceof Error ? err.message : String(err)
+            }
+          })
+          .catch(() => undefined);
+      }
+      throw err;
+    }
+
+    const effectiveTenantId = authResult.effectiveTenantId;
+    const effectiveInstanceId = authResult.effectiveApplicationInstanceId;
+    const reservationId = authResult.reservationId;
+
+    const releaseReservationSafely = async (reason: string) => {
+      if (reservationId && effectiveTenantId && store?.releaseQuotaReservation) {
+        await store
+          .releaseQuotaReservation({
+            tenantId: effectiveTenantId,
+            reservationId,
+            reason
+          })
+          .catch(() => undefined);
+      }
+    };
 
     try {
-      const routing = this.router.route({
+      orchestrated = buildOrchestratedPrompt(taskType, envelope.payload || {}, schoolContext);
+    } catch (err) {
+      await releaseReservationSafely('validation_failed');
+      if (store) {
+        await store
+          .recordAuditEvent({
+            correlationId,
+            tenantId: effectiveTenantId,
+            applicationInstanceId: effectiveInstanceId,
+            callingApplication: envelope.applicationId,
+            capabilityId: policy.capability,
+            actorUserId: caller.userId,
+            actorRole: caller.role,
+            decision: 'validation_failed',
+            reasonCode: err instanceof AiGatewayError ? err.code : 'VALIDATION_ERROR',
+            details: { message: err instanceof Error ? err.message : String(err) }
+          })
+          .catch(() => undefined);
+      }
+      throw err;
+    }
+
+    let routing;
+    try {
+      routing = this.router.route({
         policy,
-        requestedTask: envelope.taskType,
+        requestedTask: taskType,
         modelOverride: envelope.modelOverride,
-        env
+        env: this.getEnvFn(),
+        platformConfig,
+        tenantAllowedModels: authResult.effectiveBudget?.allowedModels ?? null
       });
-
-      if (routing.authMode === 'unconfigured') {
-        throw new AiGatewayError(
-          'PROVIDER_UNAVAILABLE',
-          cfg.isProduction
-            ? 'Production Gemini AI credentials require AI_IMPERSONATED_SERVICE_ACCOUNT (Vertex AI service-account impersonation). Direct runtime ADC and API-key fallbacks are disabled.'
-            : 'Gemini AI credentials are not configured on Unified Backend (set AI_IMPERSONATED_SERVICE_ACCOUNT or GEMINI_API_KEY in non-production).',
-          503,
-          { authMode: routing.authMode }
-        );
+    } catch (err) {
+      await releaseReservationSafely('routing_rejected');
+      if (store) {
+        await store
+          .recordAuditEvent({
+            correlationId,
+            tenantId: effectiveTenantId,
+            applicationInstanceId: effectiveInstanceId,
+            callingApplication: envelope.applicationId,
+            capabilityId: policy.capability,
+            actorUserId: caller.userId,
+            actorRole: caller.role,
+            decision: 'denied',
+            reasonCode: err instanceof AiGatewayError ? err.code : 'PROVIDER_UNAVAILABLE',
+            details: { message: err instanceof Error ? err.message : String(err) }
+          })
+          .catch(() => undefined);
       }
+      throw err;
+    }
 
-      const effectivePayload =
-        routing.taskType === 'taught_assessment'
-          ? await this.prepareTaughtAssessmentPayload(pool, caller, effectiveInstanceId, envelope.payload)
-          : envelope.payload;
+    const effectiveRpm = authResult.effectiveBudget?.effectiveRateLimitRpm ?? policy.rateLimitPerMinute;
+    const effectiveConcurrency =
+      authResult.effectiveBudget?.effectiveMaxConcurrency ?? policy.maxConcurrency;
 
-      const schoolContext = await this.loadSchoolScopedContext(
-        pool,
-        caller,
-        effectiveTenantId,
-        effectiveInstanceId,
-        effectivePayload,
-        routing.taskType
-      );
-
-      const orchestrated = buildOrchestratedPrompt(routing.taskType, effectivePayload, schoolContext);
-      if (orchestrated.contents.length > cfg.maxPromptChars) {
-        throw new AiGatewayError(
-          'VALIDATION_ERROR',
-          `AI request exceeds the ${cfg.maxPromptChars}-character input limit.`,
-          413
-        );
+    let releaseTrafficLease: (() => Promise<void>) | null = null;
+    try {
+      releaseTrafficLease = await this.trafficController.enforceWithCsTame({
+        tenantId: effectiveTenantId,
+        applicationInstanceId: effectiveInstanceId,
+        capability: policy.capability,
+        limitPerMinute: effectiveRpm,
+        maxConcurrency: effectiveConcurrency,
+        correlationId,
+        idempotencyKey,
+        actorUserId: caller.userId,
+        actorRole: caller.role
+      });
+    } catch (err) {
+      await releaseReservationSafely('rate_or_concurrency_limited');
+      if (store) {
+        await store
+          .recordAuditEvent({
+            correlationId,
+            tenantId: effectiveTenantId,
+            applicationInstanceId: effectiveInstanceId,
+            callingApplication: envelope.applicationId,
+            capabilityId: policy.capability,
+            actorUserId: caller.userId,
+            actorRole: caller.role,
+            decision: 'rate_limited',
+            reasonCode: err instanceof AiGatewayError ? err.code : 'RATE_LIMIT_EXCEEDED',
+            details: { message: err instanceof Error ? err.message : String(err) }
+          })
+          .catch(() => undefined);
       }
+      throw err;
+    }
 
-      try {
-        await store.recordRequestStart(caller.verifiedPrincipal, {
-          id: requestId,
+    let requestId: string = crypto.randomUUID();
+    const startedAt = Date.now();
+
+    try {
+      if (store) {
+        requestId = await store.createRequest({
           correlationId,
-          idempotencyKey: envelope.idempotencyKey,
+          idempotencyKey,
           tenantId: effectiveTenantId,
           applicationInstanceId: effectiveInstanceId,
-          applicationId: envelope.applicationId,
-          capability: policy.capability,
+          callingApplication: envelope.applicationId,
+          capabilityId: policy.capability,
           taskType: routing.taskType,
           actorUserId: caller.userId,
           actorRole: caller.role,
           providerId: routing.providerId,
           modelId: routing.modelId,
           routingStrategy: routing.strategy,
+          status: 'executing',
+          attemptCount: 0,
+          latencyMs: null,
           requestMetadata: {
-            subjectName: effectivePayload.subjectName ?? null,
-            classGrade: effectivePayload.classGrade ?? null,
-            scopeAuthorizationId: effectivePayload.scopeAuthorizationId ?? null
+            softCapWarning: authResult.softCapWarning,
+            bindingTokenCapSource: authResult.effectiveBudget?.bindingTokenCapSource ?? null,
+            reservationId,
+            estimatedPromptTokens: estimatePromptReserveTokens(
+              orchestrated.systemInstruction,
+              orchestrated.contents
+            )
           }
         });
-      } catch (err) {
-        if ((err as { code?: string })?.code === '23505' && envelope.idempotencyKey) {
-          throw new AiGatewayError(
-            'IDEMPOTENCY_CONFLICT',
-            'A request with this idempotency key has already been accepted.',
-            409
-          );
-        }
-        throw err;
       }
 
-      let providerResult: AiProviderGenerateResult | undefined;
-      try {
-        providerResult = await this.provider.generate({
-          modelId: routing.modelId,
-          contents: orchestrated.contents,
-          systemInstruction: orchestrated.systemInstruction,
-          responseMimeType: routing.responseMimeType,
-          responseSchema: orchestrated.responseSchema,
-          temperature: routing.temperature,
-          timeoutMs: routing.timeoutMs,
-          maxRetries: routing.maxRetries,
-          correlationId,
-          label: `${envelope.applicationId}:${policy.capability}:${routing.taskType}`
-        });
-        if (providerResult.rawText.length > cfg.maxResponseChars) {
-          throw new AiGatewayError(
-            'INVALID_AI_RESPONSE',
-            `AI provider response exceeds the ${cfg.maxResponseChars}-character output limit.`,
-            502
-          );
-        }
+      const providerResult = await this.provider.generate({
+        modelId: routing.modelId,
+        fallbackModelId: routing.fallbackModelId ?? null,
+        disabledModels: routing.disabledModels,
+        overrideCostRates: routing.overrideCostRates,
+        systemInstruction: orchestrated.systemInstruction,
+        contents: orchestrated.contents,
+        temperature: routing.temperature,
+        responseMimeType: routing.responseMimeType,
+        responseSchema: orchestrated.responseSchema,
+        timeoutMs: routing.timeoutMs,
+        maxRetries: routing.maxRetries
+      });
 
-        const validated = validateAiResponse(routing.taskType, providerResult.rawText);
-        const processed = this.postProcessOutput(routing.taskType, validated, effectivePayload, caller);
-        if (Buffer.byteLength(JSON.stringify(processed), 'utf8') > cfg.maxResponseChars) {
-          throw new AiGatewayError(
-            'INVALID_AI_RESPONSE',
-            `AI response exceeds the ${cfg.maxResponseChars}-character output limit.`,
-            502
-          );
+      const effectiveModelId = providerResult.effectiveModelId || routing.modelId;
+      const rawValidated = validateAiResponse(routing.taskType, providerResult.rawText);
+      let validatedData = rawValidated as TData;
+      if (rawValidated && typeof rawValidated === 'object' && !Array.isArray(rawValidated)) {
+        const obj = rawValidated as Record<string, unknown>;
+        if (routing.taskType === 'secure_exam') {
+          const hash = crypto
+            .createHash('sha256')
+            .update(`${requestId}:${providerResult.rawText}`)
+            .digest('hex');
+          validatedData = {
+            ...obj,
+            examId: typeof obj.examId === 'string' && obj.examId ? obj.examId : `exam_${requestId.slice(0, 12)}`,
+            generationHash:
+              typeof obj.generationHash === 'string' && obj.generationHash.startsWith('sha256-')
+                ? obj.generationHash
+                : `sha256-${hash}`
+          } as TData;
+        } else if (routing.taskType === 'cbt_paper') {
+          validatedData = {
+            ...obj,
+            reviewStatus: 'pending_review'
+          } as TData;
+        } else if (routing.taskType === 'question_bank_items' && Array.isArray(obj.questions)) {
+          validatedData = {
+            ...obj,
+            questions: obj.questions.map(q =>
+              q && typeof q === 'object' && !Array.isArray(q)
+                ? { ...(q as Record<string, unknown>), creationMethod: 'ai_assisted', reviewStatus: 'pending_review' }
+                : q
+            )
+          } as TData;
         }
+      }
 
-        await store.recordRequestFinish({
-          requestId,
-          tenantId: effectiveTenantId,
-          applicationInstanceId: effectiveInstanceId,
-          applicationId: envelope.applicationId,
-          capability: policy.capability,
-          actorUserId: caller.userId,
+      const responseEnvelope: AiGatewayResponseEnvelope<TData> = {
+        success: true,
+        requestId,
+        correlationId,
+        applicationId: envelope.applicationId,
+        capability: policy.capability,
+        taskType: routing.taskType,
+        tenantId: effectiveTenantId,
+        reviewRequired: routing.requiresTeacherReview,
+        readOnlyAdvisory: routing.readOnlyAdvisory,
+        routing: {
           providerId: routing.providerId,
-          modelId: providerResult.modelId,
+          modelId: effectiveModelId,
+          modelTier: routing.modelTier,
+          authMode: routing.authMode,
+          strategy: providerResult.fallbackUsed ? `fallback:${routing.strategy}` : routing.strategy,
+          attemptCount: providerResult.attemptCount,
+          latencyMs: providerResult.latencyMs
+        },
+        usage: providerResult.usage,
+        data: validatedData,
+        timestamp: new Date().toISOString()
+      };
+
+      if (store) {
+        const actualTotalTokens = providerResult.usage.totalTokens ?? 0;
+        if (reservationId && effectiveTenantId && store.settleQuotaReservation) {
+          await store.settleQuotaReservation({
+            tenantId: effectiveTenantId,
+            reservationId,
+            requestId,
+            actualTotalTokens
+          });
+        }
+
+        await store.completeRequest(requestId, {
           status: 'completed',
           attemptCount: providerResult.attemptCount,
           latencyMs: providerResult.latencyMs,
-          httpStatus: 200,
-          usage: providerResult.usage,
-          principal: caller.verifiedPrincipal
+          modelId: effectiveModelId,
+          responseEnvelope
         });
 
-        await store.recordAudit({
+        const usageExt = providerResult.usage as typeof providerResult.usage & {
+          estimatedModelCostUsd?: number | null;
+          costBasis?: 'estimated_from_model_pricing' | 'unavailable';
+          pricingVersion?: string | null;
+        };
+        const persistedEstimatedCost =
+          typeof usageExt.estimatedModelCostUsd === 'number'
+            ? usageExt.estimatedModelCostUsd
+            : providerResult.usage.estimatedCostUsd;
+        const hasEstimatedCost = persistedEstimatedCost !== null && persistedEstimatedCost !== undefined;
+
+        await store.recordUsage({
+          requestId,
+          tenantId: effectiveTenantId,
+          applicationInstanceId: effectiveInstanceId,
+          callingApplication: envelope.applicationId,
+          capabilityId: policy.capability,
+          actorUserId: caller.userId,
+          providerId: routing.providerId,
+          modelId: effectiveModelId,
+          usage: {
+            ...providerResult.usage,
+            estimatedCostUsd: hasEstimatedCost ? persistedEstimatedCost : null
+          },
+          httpStatus: 200,
+          costBasis: hasEstimatedCost ? 'estimated_from_model_pricing' : 'unavailable',
+          pricingVersion: hasEstimatedCost ? usageExt.pricingVersion || MODEL_PRICING_VERSION : null,
+          verifiedProviderCostUsd: null,
+          reservationId
+        });
+
+        await store.recordAuditEvent({
           correlationId,
           requestId,
           tenantId: effectiveTenantId,
           applicationInstanceId: effectiveInstanceId,
-          applicationId: envelope.applicationId,
-          capability: policy.capability,
+          callingApplication: envelope.applicationId,
+          capabilityId: policy.capability,
           actorUserId: caller.userId,
           actorRole: caller.role,
           decision: 'allowed',
+          reasonCode: 'COMPLETED',
           details: {
-            modelId: providerResult.modelId,
-            strategy: routing.strategy,
-            attemptCount: providerResult.attemptCount,
-            latencyMs: providerResult.latencyMs
-          },
-          principal: caller.verifiedPrincipal
+            modelId: effectiveModelId,
+            fallbackUsed: Boolean(providerResult.fallbackUsed),
+            totalTokens: providerResult.usage.totalTokens,
+            estimatedCostUsd: providerResult.usage.estimatedCostUsd,
+            softCapWarning: authResult.softCapWarning
+          }
         });
-
-        return {
-          success: true,
-          requestId,
-          correlationId,
-          applicationId: envelope.applicationId,
-          capability: policy.capability,
-          taskType: routing.taskType,
-          tenantId: effectiveTenantId,
-          reviewRequired: routing.requiresTeacherReview,
-          readOnlyAdvisory: routing.readOnlyAdvisory,
-          routing: {
-            providerId: routing.providerId,
-            modelId: providerResult.modelId,
-            modelTier: routing.modelTier,
-            authMode: providerResult.authMode,
-            strategy: routing.strategy,
-            attemptCount: providerResult.attemptCount,
-            latencyMs: providerResult.latencyMs
-          },
-          usage: providerResult.usage,
-          data: processed as TData,
-          timestamp: new Date().toISOString()
-        };
-      } catch (err) {
-        const gwErr =
-          err instanceof AiGatewayError
-            ? err
-            : new AiGatewayError('PROVIDER_UNAVAILABLE', err instanceof Error ? err.message : 'AI generation failed', 502);
-
-        const finishStatus: 'timed_out' | 'rejected' | 'failed' =
-          gwErr.code === 'PROVIDER_TIMEOUT'
-            ? 'timed_out'
-            : gwErr.code === 'VALIDATION_ERROR' || gwErr.code === 'INVALID_AI_RESPONSE'
-            ? 'rejected'
-            : 'failed';
-
-        await store.recordRequestFinish({
-          requestId,
-          tenantId: effectiveTenantId,
-          applicationInstanceId: effectiveInstanceId,
-          applicationId: envelope.applicationId,
-          capability: policy.capability,
-          actorUserId: caller.userId,
-          providerId: routing.providerId,
-          modelId: routing.modelId,
-          status: finishStatus,
-          attemptCount: providerResult?.attemptCount ?? Number(gwErr.details?.attemptCount ?? 1),
-          latencyMs: providerResult?.latencyMs ?? 0,
-          httpStatus: gwErr.httpStatus,
-          usage: providerResult?.usage ?? ZERO_USAGE,
-          errorCode: gwErr.code,
-          errorMessage: gwErr.message,
-          principal: caller.verifiedPrincipal
-        });
-
-        await store.recordAudit({
-          correlationId,
-          requestId,
-          tenantId: effectiveTenantId,
-          applicationInstanceId: effectiveInstanceId,
-          applicationId: envelope.applicationId,
-          capability: policy.capability,
-          actorUserId: caller.userId,
-          actorRole: caller.role,
-          decision: gwErr.code === 'INVALID_AI_RESPONSE' ? 'validation_failed' : 'provider_error',
-          reasonCode: gwErr.code,
-          details: { error: gwErr.message },
-          principal: caller.verifiedPrincipal
-        });
-
-        throw gwErr;
       }
+
+      return responseEnvelope;
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const isGatewayErr = err instanceof AiGatewayError;
+      const errorCode = isGatewayErr ? err.code : 'PROVIDER_ERROR';
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      const attemptCount =
+        isGatewayErr && typeof err.details?.attemptCount === 'number'
+          ? err.details.attemptCount
+          : 1;
+      const status = errorCode === 'PROVIDER_TIMEOUT' ? 'timed_out' : 'failed';
+
+      await releaseReservationSafely(errorCode);
+
+      if (store) {
+        await store
+          .completeRequest(requestId, {
+            status,
+            attemptCount,
+            latencyMs,
+            errorCode,
+            errorMessage
+          })
+          .catch(() => undefined);
+
+        await store
+          .recordAuditEvent({
+            correlationId,
+            requestId,
+            tenantId: effectiveTenantId,
+            applicationInstanceId: effectiveInstanceId,
+            callingApplication: envelope.applicationId,
+            capabilityId: policy.capability,
+            actorUserId: caller.userId,
+            actorRole: caller.role,
+            decision: errorCode === 'INVALID_AI_RESPONSE' ? 'validation_failed' : 'provider_error',
+            reasonCode: errorCode,
+            details: { latencyMs, attemptCount }
+          })
+          .catch(() => undefined);
+      }
+
+      throw err;
     } finally {
-      await releaseSlot();
+      if (releaseTrafficLease) {
+        await releaseTrafficLease().catch(() => undefined);
+      }
     }
   }
 }

@@ -1,0 +1,1502 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  ClipboardList,
+  Download,
+  FileText,
+  GraduationCap,
+  KeyRound,
+  Layers,
+  LogOut,
+  Plus,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  UserCheck,
+  XCircle
+} from 'lucide-react';
+import type {
+  CurriculumGroundedContext,
+  F16LectureNoteRecord,
+  F17TeachingGuideRecord,
+  F18StudentPublicationRecord,
+  TeacherPersonalLessonNoteRecord,
+  TeacherSuiteBillingCycle,
+  TeacherSuiteDocumentRecord,
+  TeacherSuitePriceBookPlan,
+  TeacherSuiteSessionRecord
+} from '../../packages/shared-types/src/teachersSuite';
+import {
+  getStoredSessionToken,
+  teachersSuiteClient,
+  type TeachersSuiteWorkspaceBootstrap
+} from '../services/teachersSuiteClient';
+import { OfflineIndicator } from './OfflineIndicator';
+import { PWAInstallButton } from './PWAInstallButton';
+
+type WorkspaceSection = 'overview' | 'lesson_notes' | 'f16' | 'f17' | 'library_f18' | 'account';
+
+interface TeachersSuiteWorkspaceProps {
+  onExitToPlatform?: () => void;
+}
+
+export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ onExitToPlatform }) => {
+  const [plans, setPlans] = useState<TeacherSuitePriceBookPlan[]>([]);
+  const [bootstrap, setBootstrap] = useState<TeachersSuiteWorkspaceBootstrap | null>(null);
+  const [unsubscribedAuth, setUnsubscribedAuth] = useState<{
+    email: string;
+    fullName: string;
+    csuid: string;
+  } | null>(null);
+
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [selectedCycle, setSelectedCycle] = useState<TeacherSuiteBillingCycle>('term_4_months');
+  const [paymentRef, setPaymentRef] = useState('PAY-TS-VERIFIED-2026');
+
+  const [section, setSection] = useState<WorkspaceSection>('overview');
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  // Owner workspace data
+  const [lessonNotes, setLessonNotes] = useState<TeacherPersonalLessonNoteRecord[]>([]);
+  const [f16Notes, setF16Notes] = useState<F16LectureNoteRecord[]>([]);
+  const [f17Guides, setF17Guides] = useState<F17TeachingGuideRecord[]>([]);
+  const [documents, setDocuments] = useState<TeacherSuiteDocumentRecord[]>([]);
+  const [publications, setPublications] = useState<F18StudentPublicationRecord[]>([]);
+  const [sessions, setSessions] = useState<TeacherSuiteSessionRecord[]>([]);
+  const [groundedPreview, setGroundedPreview] = useState<CurriculumGroundedContext | null>(null);
+
+  // Forms
+  const [lnForm, setLnForm] = useState({
+    subject: 'Mathematics',
+    classGrade: 'Primary 5',
+    topic: 'Fractions and Decimals',
+    title: 'Primary 5 Fractions Lesson Note',
+    objectives: 'Convert simple fractions to decimals\nCompare equivalent fractions accurately',
+    contentMarkdown: 'Begin with concrete paper folding to demonstrate halves, quarters, and tenths.'
+  });
+
+  const [f16Form, setF16Form] = useState({
+    subject: 'Mathematics',
+    classGrade: 'Primary 5',
+    topic: 'Fractions and Decimals',
+    subtopic: 'Equivalent Fractions',
+    sourceLessonNoteId: '',
+    teacherPreferences: 'Include step-by-step board examples suitable for mixed-ability learners.'
+  });
+
+  const [f17Form, setF17Form] = useState({
+    subject: 'Mathematics',
+    classGrade: 'Primary 5',
+    topic: 'Fractions and Decimals',
+    durationMinutes: 40,
+    sourceLessonNoteId: '',
+    sourceLectureNoteId: '',
+    teacherPreferences: 'Focus on active formative checks and clear misconception remedies.'
+  });
+
+  const [f18Form, setF18Form] = useState({
+    lectureNoteId: '',
+    tenantId: 'tenant-greenfield',
+    schoolId: 'school-greenfield',
+    applicationInstanceId: 'inst-greenfield-01',
+    academicSession: '2025/2026',
+    term: 'Second Term',
+    classGrade: 'Primary 5',
+    schoolAuthorizationReference: 'AUTH-SCH-2026-01'
+  });
+
+  const [trcnForm, setTrcnForm] = useState({
+    trcnRegistrationNumber: '',
+    qualification: 'B.Ed Mathematics',
+    issuingState: 'Lagos'
+  });
+
+  const [affForm, setAffForm] = useState({
+    tenantId: 'tenant-greenfield',
+    schoolId: 'school-greenfield',
+    schoolName: 'Greenfield Academy Lagos',
+    applicationInstanceId: 'inst-greenfield-01',
+    roleInSchool: 'Subject Teacher'
+  });
+
+  const flashNotice = (msg: string) => {
+    setNoticeMsg(msg);
+    setErrorMsg(null);
+  };
+
+  const loadWorkspaceData = useCallback(async () => {
+    const ws = await teachersSuiteClient.getWorkspaceMe();
+    setBootstrap(ws);
+    setUnsubscribedAuth(null);
+    const [lns, f16s, f17s, docs, pubs, sess] = await Promise.all([
+      teachersSuiteClient.listLessonNotes(),
+      teachersSuiteClient.listF16LectureNotes(),
+      teachersSuiteClient.listF17TeachingGuides(),
+      teachersSuiteClient.listDocuments(),
+      teachersSuiteClient.listF18Publications(),
+      teachersSuiteClient.listSessions()
+    ]);
+    setLessonNotes(lns);
+    setF16Notes(f16s);
+    setF17Guides(f17s);
+    setDocuments(docs);
+    setPublications(pubs);
+    setSessions(sess);
+  }, []);
+
+  useEffect(() => {
+    void teachersSuiteClient
+      .getPriceBook()
+      .then(setPlans)
+      .catch(() => {
+        // Keep empty until network recovers
+      });
+    if (getStoredSessionToken()) {
+      void loadWorkspaceData().catch(() => {
+        // Unsubscribed or expired session stays on entry gate
+      });
+    }
+  }, [loadWorkspaceData]);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      if (authMode === 'register') {
+        const res = await teachersSuiteClient.register({
+          email,
+          fullName,
+          password,
+          displayName: `${fullName.trim()}'s Teacher Workspace`
+        });
+        setUnsubscribedAuth({
+          email: res.identity.email,
+          fullName: res.identity.fullName,
+          csuid: res.identity.csuid
+        });
+        flashNotice('Universal CSUID created. Activate an individual Teacher Suite subscription to enter your workspace.');
+      } else {
+        const res = await teachersSuiteClient.login({ email, password, deviceLabel: 'Teacher Suite PWA' });
+        if (res.entitlement.canEnterWorkspace) {
+          await loadWorkspaceData();
+          flashNotice('Signed in securely to your exclusive Teacher Suite workspace.');
+        } else {
+          setUnsubscribedAuth({
+            email: res.identity.email,
+            fullName: res.identity.fullName,
+            csuid: res.identity.csuid
+          });
+          flashNotice('Identity verified. Activate an individual subscription below to unlock your personal workspace.');
+        }
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleActivateSubscription = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const chosenPlan = plans.find(p => p.billingCycle === selectedCycle);
+      const amount = chosenPlan?.amountNgn ?? (selectedCycle === 'academic_session_12_months' ? 35000 : 13000);
+      await teachersSuiteClient.activateSubscription({
+        billingCycle: selectedCycle,
+        paymentReference: paymentRef.trim() || `PAY-TS-${Date.now()}`,
+        amountPaidNgn: amount,
+        paymentVerified: true
+      });
+      await loadWorkspaceData();
+      flashNotice(`Individual subscription activated (${chosenPlan?.displayName || selectedCycle}).`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Subscription activation failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setBusy(true);
+    await teachersSuiteClient.logout();
+    setBootstrap(null);
+    setUnsubscribedAuth(null);
+    setLessonNotes([]);
+    setF16Notes([]);
+    setF17Guides([]);
+    setDocuments([]);
+    setPublications([]);
+    setSessions([]);
+    setBusy(false);
+    flashNotice('Signed out and cleared local session data from this device.');
+  };
+
+  const handleCreateLessonNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await teachersSuiteClient.createLessonNote({
+        subject: lnForm.subject,
+        classGrade: lnForm.classGrade,
+        topic: lnForm.topic,
+        title: lnForm.title,
+        learningObjectives: lnForm.objectives
+          .split('\n')
+          .map(s => s.trim())
+          .filter(Boolean),
+        contentMarkdown: lnForm.contentMarkdown
+      });
+      await loadWorkspaceData();
+      flashNotice('Personal lesson note saved with independent provenance.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save lesson note.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerateF16 = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await teachersSuiteClient.generateF16LectureNote({
+        filter: {
+          subject: f16Form.subject,
+          classGrade: f16Form.classGrade,
+          topic: f16Form.topic,
+          subtopic: f16Form.subtopic || undefined
+        },
+        sourceLessonNoteId: f16Form.sourceLessonNoteId || null,
+        teacherPreferences: f16Form.teacherPreferences
+      });
+      setGroundedPreview(res.curriculumContext);
+      await loadWorkspaceData();
+      flashNotice(`Generated F16 Lecture Note "${res.lectureNote.title}" via Central AI Gateway.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to generate F16 lecture note.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerateF17 = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await teachersSuiteClient.generateF17TeachingGuide({
+        filter: {
+          subject: f17Form.subject,
+          classGrade: f17Form.classGrade,
+          topic: f17Form.topic
+        },
+        durationMinutes: Number(f17Form.durationMinutes) || 40,
+        sourceLessonNoteId: f17Form.sourceLessonNoteId || null,
+        sourceLectureNoteId: f17Form.sourceLectureNoteId || null,
+        teacherPreferences: f17Form.teacherPreferences
+      });
+      await loadWorkspaceData();
+      flashNotice(`Generated F17 Teaching Guide "${res.teachingGuide.title}".`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to generate F17 teaching guide.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportPdf = async (
+    documentType: 'lesson_note' | 'f16_lecture_note' | 'f17_teaching_guide',
+    sourceEntityId: string
+  ) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const doc = await teachersSuiteClient.exportDocumentPdf(documentType, sourceEntityId);
+      await loadWorkspaceData();
+      flashNotice(`Exported formatted PDF "${doc.title}" (${Math.round(doc.byteLength / 1024)} KB).`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'PDF export failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadPdf = async (doc: TeacherSuiteDocumentRecord) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const blob = await teachersSuiteClient.downloadDocumentBlob(doc.documentId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${doc.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Download failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublishF18 = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const pub = await teachersSuiteClient.publishF16ToF18(f18Form);
+      await loadWorkspaceData();
+      flashNotice(`Published F18 Student Lecture Notes "${pub.title}" (v${pub.publicationVersion}) to Curriculum Flow.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'F18 publication failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ===========================================================================
+  // PUBLIC F0 ENTRY GATE (ZERO PRIVATE WORKSPACE DATA RENDERED UNAUTHENTICATED)
+  // ===========================================================================
+  if (!bootstrap) {
+    return (
+      <div className="min-h-screen bg-stone-50 text-slate-900 flex flex-col">
+        <OfflineIndicator />
+        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-slate-900 text-teal-400 flex items-center justify-center font-semibold text-sm">
+              TS
+            </div>
+            <div>
+              <h1 className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 leading-none">
+                Curriculum Server Teacher&apos;s Suite
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">Individual Teacher Workspace &amp; Curriculum Studio</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <PWAInstallButton />
+            {onExitToPlatform && (
+              <button
+                type="button"
+                onClick={onExitToPlatform}
+                className="min-h-[40px] px-3 text-sm font-medium text-slate-600 hover:text-slate-900"
+              >
+                Platform Home
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <section className="lg:col-span-6 space-y-6">
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+                F0 Exclusive Individual Ownership
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 leading-tight">
+                Your portable teaching studio, grounded in official curriculum standards.
+              </h2>
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                Prepare personal Lesson Notes, curriculum-aligned F16 Lecture Notes, classroom-ready F17 Teaching
+                Guides, and publish approved F18 Student Lecture Notes directly into authorized Curriculum Flow
+                classes—while keeping complete personal ownership across schools.
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-900">Control Plane Subscription Plans</h3>
+                <span className="text-xs text-slate-500">Configurable Price Book</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(plans.length
+                  ? plans
+                  : [
+                      {
+                        planCode: 'TEACHERS_SUITE_TERM' as const,
+                        billingCycle: 'term_4_months' as const,
+                        displayName: 'Individual Term Plan',
+                        durationMonths: 4 as const,
+                        termsCovered: 1 as const,
+                        currency: 'NGN' as const,
+                        amountNgn: 13000,
+                        gracePeriodDays: 7,
+                        monthlyAiGenerationQuota: 150,
+                        monthlyAiTokenCap: 750000,
+                        priceSource: 'control_plane_price_book' as const,
+                        editableInControlPlane: true as const,
+                        updatedAt: ''
+                      },
+                      {
+                        planCode: 'TEACHERS_SUITE_ACADEMIC_SESSION' as const,
+                        billingCycle: 'academic_session_12_months' as const,
+                        displayName: 'Academic Session Plan',
+                        durationMonths: 12 as const,
+                        termsCovered: 3 as const,
+                        currency: 'NGN' as const,
+                        amountNgn: 35000,
+                        gracePeriodDays: 7,
+                        monthlyAiGenerationQuota: 200,
+                        monthlyAiTokenCap: 1000000,
+                        priceSource: 'control_plane_price_book' as const,
+                        editableInControlPlane: true as const,
+                        updatedAt: ''
+                      }
+                    ]
+                ).map(plan => (
+                  <button
+                    key={plan.planCode}
+                    type="button"
+                    onClick={() => setSelectedCycle(plan.billingCycle)}
+                    className={`text-left p-4 rounded-lg border transition-colors ${
+                      selectedCycle === plan.billingCycle
+                        ? 'border-teal-700 bg-teal-50/40'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="text-xs font-medium text-slate-500">
+                      {plan.durationMonths} Months ({plan.termsCovered} {plan.termsCovered === 1 ? 'Term' : 'Terms'})
+                    </div>
+                    <div className="text-xl font-semibold text-slate-900 tabular-nums mt-1">
+                      &#8358;{plan.amountNgn.toLocaleString()}
+                    </div>
+                    <div className="text-xs text-slate-600 mt-1.5">
+                      {plan.gracePeriodDays}-day renewal grace &middot; {plan.monthlyAiGenerationQuota} AI runs/mo
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 shadow-xs">
+            {errorMsg && (
+              <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{errorMsg}</div>
+            )}
+            {noticeMsg && (
+              <div className="mb-4 p-3 rounded-lg bg-teal-50 border border-teal-200 text-sm text-teal-900">
+                {noticeMsg}
+              </div>
+            )}
+
+            {unsubscribedAuth ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-teal-700 text-sm font-semibold">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Individual Identity Verified ({unsubscribedAuth.csuid})</span>
+                </div>
+                <p className="text-sm text-slate-600">
+                  Signed in as <strong>{unsubscribedAuth.fullName}</strong> ({unsubscribedAuth.email}). Complete
+                  verified individual subscription activation to enter your exclusive Teacher&apos;s Suite workspace.
+                </p>
+                <label className="block text-sm">
+                  <span className="text-slate-700 font-medium">Verified Payment Reference</span>
+                  <input
+                    type="text"
+                    value={paymentRef}
+                    onChange={e => setPaymentRef(e.target.value)}
+                    className="mt-1 w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleActivateSubscription()}
+                  className="w-full min-h-[44px] rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {busy ? 'Activating...' : 'Activate Individual Subscription & Enter Workspace'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="w-full min-h-[40px] rounded-lg border border-slate-200 text-sm text-slate-600 hover:bg-slate-50"
+                >
+                  Sign Out
+                </button>
+              </div>
+            ) : (
+              <div>
+                <div className="flex border-b border-slate-200 mb-5">
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('login')}
+                    className={`pb-3 px-4 text-sm font-semibold border-b-2 transition-colors ${
+                      authMode === 'login'
+                        ? 'border-teal-700 text-slate-900'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    Sign In (CSUID)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('register')}
+                    className={`pb-3 px-4 text-sm font-semibold border-b-2 transition-colors ${
+                      authMode === 'register'
+                        ? 'border-teal-700 text-slate-900'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    Create Individual CSUID
+                  </button>
+                </div>
+
+                <form onSubmit={e => void handleAuthSubmit(e)} className="space-y-4">
+                  {authMode === 'register' && (
+                    <label className="block text-sm">
+                      <span className="font-medium text-slate-700">Full Name</span>
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={e => setFullName(e.target.value)}
+                        placeholder="e.g. Amina Bello"
+                        className="mt-1 w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm"
+                      />
+                    </label>
+                  )}
+                  <label className="block text-sm">
+                    <span className="font-medium text-slate-700">Personal Email</span>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={e => setEmail(e.target.value)}
+                      placeholder="teacher@example.com"
+                      className="mt-1 w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                  <label className="block text-sm">
+                    <span className="font-medium text-slate-700">Password (min 10 characters)</span>
+                    <input
+                      type="password"
+                      required
+                      minLength={10}
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      className="mt-1 w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                  <p className="text-xs text-slate-500">
+                    Protected by F0 owner-exclusive access control. School accounts and TRCN numbers cannot enter
+                    another teacher&apos;s workspace.
+                  </p>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full min-h-[44px] rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {busy ? 'Verifying...' : authMode === 'register' ? 'Create Portable CSUID' : 'Sign In to Workspace'}
+                  </button>
+                </form>
+              </div>
+            )}
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  // ===========================================================================
+  // AUTHENTICATED OWNER WORKSPACE
+  // ===========================================================================
+  const navItems: Array<{ id: WorkspaceSection; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'overview', label: 'Overview', shortLabel: 'Home', icon: Layers },
+    { id: 'lesson_notes', label: 'Lesson Notes', shortLabel: 'Lessons', icon: ClipboardList },
+    { id: 'f16', label: 'F16 Lecture Notes', shortLabel: 'F16 Notes', icon: BookOpen },
+    { id: 'f17', label: 'F17 Teaching Guide', shortLabel: 'F17 Guide', icon: GraduationCap },
+    { id: 'library_f18', label: 'PDF Library & F18', shortLabel: 'F18 & PDF', icon: Send },
+    { id: 'account', label: 'Account & Security', shortLabel: 'Security', icon: KeyRound }
+  ];
+
+  const isReadOnly = bootstrap.entitlement.readOnlyExpiredMode;
+
+  return (
+    <div className="min-h-screen bg-stone-50 text-slate-900 flex flex-col">
+      <OfflineIndicator />
+
+      {/* Clean 3-Zone Top Bar */}
+      <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-slate-900 text-teal-400 flex items-center justify-center font-semibold text-sm shrink-0">
+            TS
+          </div>
+          <div className="truncate">
+            <h1 className="text-sm font-semibold text-slate-900 truncate">{bootstrap.workspace.displayName}</h1>
+            <p className="text-xs text-slate-500 truncate">
+              {bootstrap.fullName} &middot; {bootstrap.csuid}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <LogOut className="w-4 h-4" />
+            <span className="hidden sm:inline">Sign Out</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="flex-1 flex max-w-7xl w-full mx-auto">
+        {/* Desktop Sidebar */}
+        <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white p-4 gap-1">
+          {navItems.map(item => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left ${
+                  active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Main Content Canvas */}
+        <main className="flex-1 p-4 sm:p-6 pb-24 lg:pb-8 space-y-6 min-w-0">
+          {isReadOnly && (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-950">
+              <strong>Read-Only Preservation Mode:</strong> Your subscription and grace period have expired. You retain
+              private read-only access and PDF downloads for your existing materials; renew in Account &amp; Security to
+              resume editing and AI generation.
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{errorMsg}</div>
+          )}
+          {noticeMsg && (
+            <div className="p-3.5 rounded-lg bg-teal-50 border border-teal-200 text-sm text-teal-900">{noticeMsg}</div>
+          )}
+
+          {/* OVERVIEW */}
+          {section === 'overview' && (
+            <div className="space-y-6">
+              <div>
+                <h2 className="text-xl font-semibold tracking-tight text-slate-900">Workspace Overview</h2>
+                <p className="text-sm text-slate-600 mt-1">
+                  Personal ownership verified via F0. All AI authoring flows through the Central AI Gateway.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-500">Subscription Entitlement</div>
+                  <div className="text-lg font-semibold text-slate-900 mt-1 capitalize">
+                    {bootstrap.entitlement.status.replace(/_/g, ' ')}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {bootstrap.subscription?.billingCycle === 'academic_session_12_months'
+                      ? 'Academic Session (12 mo)'
+                      : 'Term Plan (4 mo)'}
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-500">Monthly AI Quota Remaining</div>
+                  <div className="text-lg font-semibold text-slate-900 tabular-nums mt-1">
+                    {bootstrap.entitlement.remainingMonthlyAiGenerations} runs
+                  </div>
+                  <div className="text-xs text-slate-500 tabular-nums mt-1">
+                    {bootstrap.entitlement.remainingMonthlyAiTokens.toLocaleString()} tokens left
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-500">Personal Assets</div>
+                  <div className="text-lg font-semibold text-slate-900 tabular-nums mt-1">
+                    {lessonNotes.length + f16Notes.length + f17Guides.length}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {lessonNotes.length} Lesson &middot; {f16Notes.length} F16 &middot; {f17Guides.length} F17
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-500">Published F18 Notes</div>
+                  <div className="text-lg font-semibold text-slate-900 tabular-nums mt-1">
+                    {publications.filter(p => p.status === 'published').length}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {bootstrap.schoolAffiliations.filter(a => a.status === 'active').length} active school link(s)
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <button
+                  type="button"
+                  onClick={() => setSection('lesson_notes')}
+                  className="bg-white border border-slate-200 hover:border-teal-600 rounded-xl p-5 text-left transition-colors"
+                >
+                  <ClipboardList className="w-5 h-5 text-teal-700 mb-3" />
+                  <h3 className="text-sm font-semibold text-slate-900">1. Personal Lesson Notes</h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Author independent lesson notes preserved across every school you teach in.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSection('f16')}
+                  className="bg-white border border-slate-200 hover:border-teal-600 rounded-xl p-5 text-left transition-colors"
+                >
+                  <BookOpen className="w-5 h-5 text-teal-700 mb-3" />
+                  <h3 className="text-sm font-semibold text-slate-900">2. F16 Lecture Notes</h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Generate NERDC-grounded lecture notes with worked examples, citations, and PDF export.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSection('f17')}
+                  className="bg-white border border-slate-200 hover:border-teal-600 rounded-xl p-5 text-left transition-colors"
+                >
+                  <GraduationCap className="w-5 h-5 text-teal-700 mb-3" />
+                  <h3 className="text-sm font-semibold text-slate-900">3. F17 Teaching Guide</h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Build timed classroom delivery guides with differentiation and misconception remedies.
+                  </p>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* PERSONAL LESSON NOTES */}
+          {section === 'lesson_notes' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={e => void handleCreateLessonNote(e)}
+                className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3.5"
+              >
+                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-teal-700" /> New Personal Lesson Note
+                </h2>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Subject</span>
+                    <input
+                      type="text"
+                      required
+                      value={lnForm.subject}
+                      onChange={e => setLnForm(p => ({ ...p, subject: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Class Grade</span>
+                    <input
+                      type="text"
+                      required
+                      value={lnForm.classGrade}
+                      onChange={e => setLnForm(p => ({ ...p, classGrade: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                </div>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Topic</span>
+                  <input
+                    type="text"
+                    required
+                    value={lnForm.topic}
+                    onChange={e => setLnForm(p => ({ ...p, topic: e.target.value }))}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Lesson Title</span>
+                  <input
+                    type="text"
+                    required
+                    value={lnForm.title}
+                    onChange={e => setLnForm(p => ({ ...p, title: e.target.value }))}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Learning Objectives (one per line)</span>
+                  <textarea
+                    rows={3}
+                    value={lnForm.objectives}
+                    onChange={e => setLnForm(p => ({ ...p, objectives: e.target.value }))}
+                    className="mt-1 w-full p-3 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Lesson Plan Outline</span>
+                  <textarea
+                    rows={4}
+                    value={lnForm.contentMarkdown}
+                    onChange={e => setLnForm(p => ({ ...p, contentMarkdown: e.target.value }))}
+                    className="mt-1 w-full p-3 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy || isReadOnly}
+                  className="w-full min-h-[44px] rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 disabled:opacity-50"
+                >
+                  Save Personal Lesson Note
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 space-y-3">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Saved Personal Lesson Notes ({lessonNotes.length})
+                </h2>
+                {lessonNotes.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">
+                    No personal lesson notes saved yet. Create one on the left to ground F16 Lecture Notes and F17
+                    Teaching Guides.
+                  </div>
+                ) : (
+                  lessonNotes.map(note => (
+                    <article key={note.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-slate-900">{note.title}</h3>
+                          <p className="text-xs text-slate-500">
+                            {note.subject} &middot; {note.classGrade} &middot; {note.topic} &middot; v{note.currentVersion}{' '}
+                            &middot; {note.status}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {note.status !== 'approved' && !isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void teachersSuiteClient.approveLessonNote(note.id).then(loadWorkspaceData)
+                              }
+                              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+                            >
+                              Approve
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleExportPdf('lesson_note', note.id)}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Export PDF
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-sm text-slate-700 whitespace-pre-line">{note.contentMarkdown}</p>
+                    </article>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* F16 LECTURE NOTES */}
+          {section === 'f16' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={e => void handleGenerateF16(e)}
+                className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3.5"
+              >
+                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-teal-700" /> Generate F16 Lecture Notes
+                </h2>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Subject</span>
+                    <input
+                      type="text"
+                      required
+                      value={f16Form.subject}
+                      onChange={e => setF16Form(p => ({ ...p, subject: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Class Grade</span>
+                    <input
+                      type="text"
+                      required
+                      value={f16Form.classGrade}
+                      onChange={e => setF16Form(p => ({ ...p, classGrade: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                </div>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Topic</span>
+                  <input
+                    type="text"
+                    required
+                    value={f16Form.topic}
+                    onChange={e => setF16Form(p => ({ ...p, topic: e.target.value }))}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Optional Source Lesson Note</span>
+                  <select
+                    value={f16Form.sourceLessonNoteId}
+                    onChange={e => setF16Form(p => ({ ...p, sourceLessonNoteId: e.target.value }))}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">None (use official NERDC curriculum)</option>
+                    {lessonNotes.map(n => (
+                      <option key={n.id} value={n.id}>
+                        {n.title} (v{n.currentVersion})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Teacher Delivery Preferences (Subordinate to NERDC)</span>
+                  <textarea
+                    rows={3}
+                    value={f16Form.teacherPreferences}
+                    onChange={e => setF16Form(p => ({ ...p, teacherPreferences: e.target.value }))}
+                    className="mt-1 w-full p-3 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy || isReadOnly}
+                  className="w-full min-h-[44px] rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {busy ? 'Generating via Central AI Gateway...' : 'Generate Curriculum-Grounded F16'}
+                </button>
+                {groundedPreview && groundedPreview.missingSources.length > 0 && (
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                    <strong>Curriculum Grounding Transparency:</strong>
+                    {groundedPreview.missingSources.map((w, idx) => (
+                      <p key={idx}>{w}</p>
+                    ))}
+                  </div>
+                )}
+              </form>
+
+              <div className="lg:col-span-7 space-y-4">
+                <h2 className="text-base font-semibold text-slate-900">Your F16 Lecture Notes ({f16Notes.length})</h2>
+                {f16Notes.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">
+                    Generate your first F16 Lecture Note to review objectives, worked examples, guided exercises, and
+                    curriculum citations.
+                  </div>
+                ) : (
+                  f16Notes.map(note => (
+                    <article key={note.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-slate-900">{note.title}</h3>
+                          <p className="text-xs text-slate-500">
+                            {note.educationAuthority} &middot; {note.subject} &middot; {note.classGrade} &middot; v
+                            {note.currentVersion} &middot; Status: {note.status}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!note.publishableToF18 && !isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void teachersSuiteClient
+                                  .approveF16LectureNote(note.id)
+                                  .then(() => loadWorkspaceData())
+                                  .then(() => flashNotice('F16 Lecture Note approved for F18 student publication.'))
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Approve for F18
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleExportPdf('f16_lecture_note', note.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <FileText className="w-3.5 h-3.5" /> Export PDF
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-sm text-slate-700 leading-relaxed">{note.sections.overview}</p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div className="bg-stone-50 rounded-lg p-3 border border-slate-100">
+                          <div className="font-semibold text-slate-900 mb-1.5">Key Concepts</div>
+                          {note.sections.keyConceptsAndExplanations.map((c, idx) => (
+                            <p key={idx} className="text-slate-700 mb-1">
+                              <strong>{c.heading}:</strong> {c.explanation}
+                            </p>
+                          ))}
+                        </div>
+                        <div className="bg-stone-50 rounded-lg p-3 border border-slate-100">
+                          <div className="font-semibold text-slate-900 mb-1.5">
+                            Citations ({note.citations.length})
+                          </div>
+                          {note.citations.map((cit, idx) => (
+                            <p key={idx} className="text-slate-600 mb-1">
+                              [P{cit.precedenceRank}] {cit.title}
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* F17 TEACHING GUIDE */}
+          {section === 'f17' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={e => void handleGenerateF17(e)}
+                className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3.5"
+              >
+                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <GraduationCap className="w-4 h-4 text-teal-700" /> Generate F17 Teaching Guide
+                </h2>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Subject</span>
+                    <input
+                      type="text"
+                      required
+                      value={f17Form.subject}
+                      onChange={e => setF17Form(p => ({ ...p, subject: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Duration (mins)</span>
+                    <input
+                      type="number"
+                      min={20}
+                      max={120}
+                      value={f17Form.durationMinutes}
+                      onChange={e => setF17Form(p => ({ ...p, durationMinutes: Number(e.target.value) }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm tabular-nums"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Class Grade</span>
+                    <input
+                      type="text"
+                      required
+                      value={f17Form.classGrade}
+                      onChange={e => setF17Form(p => ({ ...p, classGrade: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Topic</span>
+                    <input
+                      type="text"
+                      required
+                      value={f17Form.topic}
+                      onChange={e => setF17Form(p => ({ ...p, topic: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                </div>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Link F16 Lecture Note</span>
+                  <select
+                    value={f17Form.sourceLectureNoteId}
+                    onChange={e => setF17Form(p => ({ ...p, sourceLectureNoteId: e.target.value }))}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">None</option>
+                    {f16Notes.map(n => (
+                      <option key={n.id} value={n.id}>
+                        {n.title} (v{n.currentVersion})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy || isReadOnly}
+                  className="w-full min-h-[44px] rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {busy ? 'Building Classroom Guide...' : 'Generate Classroom Teaching Guide'}
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 space-y-4">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Classroom Teaching Guides ({f17Guides.length})
+                </h2>
+                {f17Guides.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">
+                    No F17 Teaching Guides yet. Synthesize one from your Lesson Notes and F16 Lecture Notes.
+                  </div>
+                ) : (
+                  f17Guides.map(guide => (
+                    <article key={guide.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-slate-900">{guide.title}</h3>
+                          <p className="text-xs text-slate-500 tabular-nums">
+                            {guide.durationMinutes} min &middot; v{guide.currentVersion} &middot; {guide.status}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleExportPdf('f17_teaching_guide', guide.id)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <FileText className="w-3.5 h-3.5" /> Export PDF
+                        </button>
+                      </div>
+                      <p className="text-sm text-slate-700">{guide.sections.lessonIntroduction}</p>
+                      <div className="space-y-1.5">
+                        {guide.sections.teachingSequence.map((step, idx) => (
+                          <div
+                            key={idx}
+                            className="flex items-start justify-between gap-3 text-xs p-2.5 rounded-lg bg-stone-50 border border-slate-100"
+                          >
+                            <div>
+                              <strong className="text-slate-900">{step.stage}:</strong> {step.teacherExplanation}
+                            </div>
+                            <span className="font-semibold text-teal-800 tabular-nums shrink-0">
+                              {step.durationMinutes}m
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* LIBRARY & F18 PUBLISHING */}
+          {section === 'library_f18' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={e => void handlePublishF18(e)}
+                className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3.5"
+              >
+                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <Send className="w-4 h-4 text-teal-700" /> Publish Approved F16 to F18 (Curriculum Flow)
+                </h2>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">Approved F16 Lecture Note</span>
+                  <select
+                    required
+                    value={f18Form.lectureNoteId}
+                    onChange={e => setF18Form(p => ({ ...p, lectureNoteId: e.target.value }))}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">Select approved F16...</option>
+                    {f16Notes
+                      .filter(n => n.publishableToF18)
+                      .map(n => (
+                        <option key={n.id} value={n.id}>
+                          {n.title} (v{n.currentVersion})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Academic Session</span>
+                    <input
+                      type="text"
+                      required
+                      value={f18Form.academicSession}
+                      onChange={e => setF18Form(p => ({ ...p, academicSession: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Class Grade</span>
+                    <input
+                      type="text"
+                      required
+                      value={f18Form.classGrade}
+                      onChange={e => setF18Form(p => ({ ...p, classGrade: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                </div>
+                <label className="block text-xs">
+                  <span className="font-medium text-slate-700">School Authorization Reference</span>
+                  <input
+                    type="text"
+                    required
+                    value={f18Form.schoolAuthorizationReference}
+                    onChange={e => setF18Form(p => ({ ...p, schoolAuthorizationReference: e.target.value }))}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <p className="text-xs text-slate-500">
+                  Requires an active linked school affiliation (configured in Account &amp; Security). Students in the
+                  matching school, class, and session immediately see published notes inside Curriculum Flow.
+                </p>
+                <button
+                  type="submit"
+                  disabled={busy || isReadOnly}
+                  className="w-full min-h-[44px] rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Publish to Curriculum Flow F18
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 space-y-5">
+                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Owner-Only PDF Document Library ({documents.length})
+                  </h3>
+                  {documents.length === 0 ? (
+                    <p className="text-xs text-slate-500">Export any Lesson Note, F16, or F17 guide to see it here.</p>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {documents.map(doc => (
+                        <div key={doc.documentId} className="py-2.5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-900 truncate">{doc.title}</p>
+                            <p className="text-xs text-slate-500 tabular-nums">
+                              {doc.documentType} &middot; {Math.max(1, Math.round(doc.byteLength / 1024))} KB &middot;
+                              sha256:{doc.checksumSha256.slice(0, 10)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadPdf(doc)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" /> PDF
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    F18 Student Publications ({publications.length})
+                  </h3>
+                  {publications.length === 0 ? (
+                    <p className="text-xs text-slate-500">No F18 publications yet.</p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {publications.map(pub => (
+                        <div
+                          key={pub.publicationId}
+                          className="p-3 rounded-lg border border-slate-200 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900">{pub.title}</p>
+                            <p className="text-xs text-slate-500">
+                              {pub.schoolId} &middot; {pub.classGrade} &middot; {pub.academicSession} &middot; Status:{' '}
+                              {pub.status}
+                            </p>
+                          </div>
+                          {pub.status === 'published' && !isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void teachersSuiteClient
+                                  .withdrawF18Publication(pub.publicationId, 'Withdrawn by teacher')
+                                  .then(() => loadWorkspaceData())
+                                  .then(() => flashNotice('F18 publication withdrawn from student view.'))
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
+                            >
+                              <XCircle className="w-3.5 h-3.5" /> Withdraw
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ACCOUNT, TRCN, SCHOOL AFFILIATIONS & SESSION SECURITY */}
+          {section === 'account' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-teal-700" /> TRCN Professional Credential
+                </h2>
+                <p className="text-xs text-slate-600">
+                  TRCN verifies professional teacher status only. It never authenticates login or grants access to a
+                  Teacher&apos;s Suite workspace.
+                </p>
+                {bootstrap.trcnVerification ? (
+                  <div className="p-3.5 rounded-lg bg-teal-50 border border-teal-200 text-xs text-teal-950 space-y-1">
+                    <div className="font-semibold">
+                      Verified TRCN: {bootstrap.trcnVerification.trcnRegistrationNumber}
+                    </div>
+                    <div>
+                      Qualification: {bootstrap.trcnVerification.qualification} &middot; State:{' '}
+                      {bootstrap.trcnVerification.issuingState || 'Nigeria'}
+                    </div>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={e => {
+                      e.preventDefault();
+                      void teachersSuiteClient
+                        .verifyTrcn(trcnForm)
+                        .then(() => loadWorkspaceData())
+                        .then(() => flashNotice('TRCN professional credential verified.'))
+                        .catch(err => setErrorMsg(err instanceof Error ? err.message : 'TRCN verification failed.'));
+                    }}
+                    className="space-y-3"
+                  >
+                    <input
+                      type="text"
+                      required
+                      placeholder="TRCN Registration Number (e.g. TRCN-LA-2026-441)"
+                      value={trcnForm.trcnRegistrationNumber}
+                      onChange={e => setTrcnForm(p => ({ ...p, trcnRegistrationNumber: e.target.value }))}
+                      className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                    <input
+                      type="text"
+                      required
+                      placeholder="Qualification (e.g. B.Ed / NCE)"
+                      value={trcnForm.qualification}
+                      onChange={e => setTrcnForm(p => ({ ...p, qualification: e.target.value }))}
+                      className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full min-h-[40px] rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
+                    >
+                      Verify TRCN Credential
+                    </button>
+                  </form>
+                )}
+
+                <hr className="border-slate-200" />
+                <h3 className="text-sm font-semibold text-slate-900">School Affiliations (Independent of Ownership)</h3>
+                <p className="text-xs text-slate-600">
+                  Link a school instance to publish F18 Student Lecture Notes. Leaving a school never revokes your CSUID
+                  or personal Teacher&apos;s Suite materials.
+                </p>
+                <div className="space-y-2">
+                  {bootstrap.schoolAffiliations.map(a => (
+                    <div
+                      key={a.id}
+                      className="p-3 rounded-lg border border-slate-200 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-900">{a.schoolName}</div>
+                        <div className="text-slate-500">
+                          {a.schoolId} &middot; {a.roleInSchool} &middot; {a.status}
+                        </div>
+                      </div>
+                      {a.status === 'active' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void teachersSuiteClient
+                              .revokeSchoolAffiliation(a.tenantId, a.applicationInstanceId)
+                              .then(() => loadWorkspaceData())
+                              .then(() => flashNotice('School affiliation detached; personal workspace preserved.'))
+                          }
+                          className="px-2.5 py-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
+                        >
+                          Detach
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void teachersSuiteClient
+                      .linkSchoolAffiliation(affForm)
+                      .then(() => loadWorkspaceData())
+                      .then(() => flashNotice(`Linked affiliation to ${affForm.schoolName}.`))
+                      .catch(err => setErrorMsg(err instanceof Error ? err.message : 'Failed to link affiliation.'))
+                  }
+                  className="w-full min-h-[40px] rounded-lg border border-teal-700 text-teal-800 text-sm font-medium hover:bg-teal-50"
+                >
+                  Link {affForm.schoolName} for F18 Publishing
+                </button>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <h2 className="text-base font-semibold text-slate-900">Active Devices &amp; Session Security</h2>
+                <div className="space-y-2">
+                  {sessions.map(s => (
+                    <div key={s.sessionId} className="p-3 rounded-lg border border-slate-200 text-xs">
+                      <div className="font-semibold text-slate-900">{s.deviceLabel}</div>
+                      <div className="text-slate-500">
+                        Issued: {new Date(s.issuedAt).toLocaleString()} &middot; Last seen:{' '}
+                        {new Date(s.lastSeenAt).toLocaleTimeString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void teachersSuiteClient.revokeAllSessions().then(() => {
+                      setBootstrap(null);
+                      flashNotice('All active sessions revoked across every device.');
+                    })
+                  }
+                  className="w-full min-h-[44px] rounded-lg border border-red-300 text-red-700 text-sm font-semibold hover:bg-red-50"
+                >
+                  Revoke All Active Sessions &amp; Sign Out Everywhere
+                </button>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Thumb-Zone Bottom Navigation (<= 64px, 44px touch targets) */}
+      <nav
+        aria-label="Teacher's Suite navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 grid grid-cols-6 px-1 py-1"
+      >
+        {navItems.map(item => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSection(item.id)}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium ${
+                active ? 'text-teal-800 bg-teal-50/70' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+};

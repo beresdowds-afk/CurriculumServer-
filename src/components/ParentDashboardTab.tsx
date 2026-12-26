@@ -28,6 +28,7 @@ import {
   PickupPassQRModal,
   AskTeacherModal
 } from './StudentParentModals';
+import { ParentF19AssignmentMonitor } from './ParentF19AssignmentMonitor';
 import {
   LayoutDashboard,
   Calendar,
@@ -60,8 +61,22 @@ export const ParentDashboardTab: React.FC<ParentDashboardTabProps> = ({
   activeTenant: _activeTenant,
   onNavigateTab: _onNavigateTab
 }) => {
-  // Available wards linked under RLS policy
+  // Available wards linked under RLS policy (includes eligible primary-school minor alongside secondary wards)
   const registeredWards: StudentWardMapping[] = [
+    {
+      studentId: 'usr-student-p5-01',
+      studentName: 'Chisom Eze',
+      admissionNumber: 'GA/2025/0314',
+      classGroupName: 'Primary 5A',
+      classGrade: 'Primary 5',
+      relationship: 'Father',
+      isPrimaryGuardian: true,
+      isAuthorizedPickup: true,
+      emergencyPriority: 1,
+      canReceiveReportCards: true,
+      canReceiveFeeInvoices: true,
+      verifiedByPrincipal: true
+    },
     {
       studentId: 'usr-student-01',
       studentName: 'David K. Eze',
@@ -599,6 +614,15 @@ export const ParentDashboardTab: React.FC<ParentDashboardTabProps> = ({
               </div>
             </div>
 
+          </div>
+
+          <div className="mt-6">
+            <ParentF19AssignmentMonitor
+              studentId={selectedWard.studentId}
+              studentName={selectedWard.studentName}
+              classGrade={selectedWard.classGroupName}
+              schoolName={brandProfile.schoolName || 'Greenfield Academy'}
+            />
           </div>
 
         </div>

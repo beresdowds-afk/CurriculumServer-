@@ -35,7 +35,7 @@ async function consumeBody(body: BodyInit | null | undefined): Promise<Buffer> {
 }
 
 test('GCS adapter stores a private tenant-prefixed object without returning a public URL', async () => {
-  let uploaded = Buffer.alloc(0);
+  let uploaded: Buffer = Buffer.alloc(0);
   const adapter = new GoogleCloudStorageLogisticsAdapter(tokens, 'school-private-bucket', async (input, init) => {
     const url = new URL(String(input));
     assert.equal(url.origin, 'https://storage.googleapis.com');
@@ -105,7 +105,7 @@ test('Drive adapter verifies tenant metadata before opening a private file strea
 
 test('Drive adapter stores content only through a private folder resumable upload', async () => {
   let calls = 0;
-  let uploaded = Buffer.alloc(0);
+  let uploaded: Buffer = Buffer.alloc(0);
   const adapter = new GoogleDriveLogisticsStorageAdapter(tokens, 'abcdefghijk', async (input, init) => {
     calls += 1;
     if (calls === 1) {

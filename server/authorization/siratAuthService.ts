@@ -55,6 +55,11 @@ import {
   type SiratOtpChannel,
   type SiratVerificationCheckResult
 } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
+import {
+  F0SecurityBoundaryError,
+  type F0LocalSecurityContext,
+  type F0ScmeSecurityBoundaryManager
+} from './f0ScmeSecurityBoundary';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SCHOOL_ROLE_SET = new Set<string>(SCHOOL_ROLE_CODES);
@@ -135,6 +140,7 @@ export interface SiratAuthServiceDependencies {
   otpService?: CmagOtpService;
   jwksLoader?: GoogleJwksLoader;
   googleCodeExchange?: GoogleCodeExchangeAdapter;
+  f0ScmeBoundary?: F0ScmeSecurityBoundaryManager;
   nowFn?: () => number;
 }
 
@@ -453,6 +459,7 @@ export class SiratAuthService {
   private readonly otpService?: CmagOtpService;
   private readonly jwksLoader: GoogleJwksLoader;
   private readonly googleCodeExchange: GoogleCodeExchangeAdapter;
+  private readonly f0ScmeBoundary?: F0ScmeSecurityBoundaryManager;
   private readonly nowFn: () => number;
 
   constructor(deps: SiratAuthServiceDependencies) {
@@ -460,7 +467,115 @@ export class SiratAuthService {
     this.otpService = deps.otpService;
     this.jwksLoader = deps.jwksLoader ?? defaultGoogleJwksLoader;
     this.googleCodeExchange = deps.googleCodeExchange ?? defaultGoogleCodeExchange;
+    this.f0ScmeBoundary = deps.f0ScmeBoundary;
     this.nowFn = deps.nowFn ?? (() => Date.now());
+  }
+
+  /**
+   * Resolves the school's local F0/SCME security context (using the bounded local lease
+   * cache so ordinary logins remain local to F0, while failing closed if suspended,
+   * revoked, uncommissioned, or expired without SCME authorization).
+   */
+  async assertLocalAuthSecurityContext(
+    tenantId: string,
+    applicationInstanceId: string
+  ): Promise<F0LocalSecurityContext | null> {
+    if (!this.f0ScmeBoundary) return null;
+    try {
+      return await this.f0ScmeBoundary.resolveLocalSecurityContext(tenantId, applicationInstanceId);
+    } catch (err) {
+      if (err instanceof F0SecurityBoundaryError) {
+        throw new SiratAuthError(err.code, err.message, err.statusCode);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Revokes all active school sessions and refresh tokens for a school instance when
+   * SCME suspends, revokes, or decommissions the school's security boundary.
+   */
+  async revokeAllSchoolSessionsForSecurityBoundaryEvent(
+    client: DatabaseClient,
+    params: {
+      tenantId: string;
+      applicationInstanceId: string;
+      actorSubject: string;
+      reason: string;
+    }
+  ): Promise<{ revokedSessions: number; revokedRefreshTokens: number }> {
+    const sessRes = await client.query(
+      `UPDATE production.user_sessions
+       SET revoked_at = now(), revocation_reason = $3
+       WHERE tenant_id = $1 AND application_instance_id = $2 AND revoked_at IS NULL`,
+      [params.tenantId, params.applicationInstanceId, `scme_security_boundary:${params.reason.slice(0, 120)}`]
+    );
+    const rtRes = await client.query(
+      `UPDATE production.school_refresh_tokens
+       SET revoked_at = now(), revocation_reason = $3
+       WHERE tenant_id = $1 AND application_instance_id = $2 AND revoked_at IS NULL`,
+      [params.tenantId, params.applicationInstanceId, `scme_security_boundary:${params.reason.slice(0, 120)}`]
+    );
+    await this.recordAuditEvent(client, {
+      tenantId: params.tenantId,
+      applicationInstanceId: params.applicationInstanceId,
+      actorSubject: params.actorSubject,
+      action: 'session_revoked',
+      details: {
+        scope: 'all_school_instance_sessions',
+        trigger: 'scme_security_boundary_event',
+        reason: params.reason,
+        revokedSessions: sessRes.rowCount ?? 0,
+        revokedRefreshTokens: rtRes.rowCount ?? 0
+      }
+    });
+    return {
+      revokedSessions: sessRes.rowCount ?? 0,
+      revokedRefreshTokens: rtRes.rowCount ?? 0
+    };
+  }
+
+  private async encryptSchoolState(
+    tenantId: string,
+    applicationInstanceId: string,
+    plaintext: string
+  ): Promise<string> {
+    if (this.f0ScmeBoundary) {
+      try {
+        return await this.f0ScmeBoundary.encryptForSchool(tenantId, applicationInstanceId, plaintext);
+      } catch (err) {
+        if (err instanceof F0SecurityBoundaryError) {
+          throw new SiratAuthError(err.code, err.message, err.statusCode);
+        }
+        throw err;
+      }
+    }
+    return encryptValue(plaintext);
+  }
+
+  private async decryptSchoolState(
+    tenantId: string,
+    applicationInstanceId: string,
+    ciphertext: string
+  ): Promise<string> {
+    if (this.f0ScmeBoundary && ciphertext.startsWith('f0v')) {
+      try {
+        return await this.f0ScmeBoundary.decryptForSchool(tenantId, applicationInstanceId, ciphertext);
+      } catch (err) {
+        if (err instanceof F0SecurityBoundaryError) {
+          throw new SiratAuthError(err.code, err.message, err.statusCode);
+        }
+        throw err;
+      }
+    }
+    if (ciphertext.startsWith('f0v') && !this.f0ScmeBoundary) {
+      throw new SiratAuthError(
+        'F0_SCME_CRYPTO_ERROR',
+        'SCME-encrypted school authentication state cannot be decrypted without an active F0/SCME boundary.',
+        503
+      );
+    }
+    return decryptValue(ciphertext);
   }
 
   async recordAuditEvent(
@@ -719,7 +834,40 @@ export class SiratAuthService {
           params.config.googleRequireExplicitLink === true &&
           !params.config.mfaRequiredRoles.includes(PLATFORM_ADMIN_ROLE),
         detail: 'Explicit Google account linking and strict Central IAM separation invariants are active.'
-      }
+      },
+      ...(this.f0ScmeBoundary
+        ? (() => {
+            try {
+              const rec = this.f0ScmeBoundary!.assertSchoolF0Commissioned(
+                params.tenantId,
+                params.applicationInstanceId
+              );
+              return {
+                f0_scme_security_boundary: {
+                  code: 'f0_scme_security_boundary',
+                  label: 'F0/SIRAT & SCME Security Boundary Commissioning',
+                  passed:
+                    rec.status === 'active' &&
+                    rec.acceptanceChecks.databaseBoundarySeparatedFromScme &&
+                    rec.acceptanceChecks.bootstrapLeaseVerified,
+                  detail: `Verified SCME workload binding '${rec.bindingId}' and separated school security database '${rec.schoolDatabase.databaseName}'.`
+                }
+              };
+            } catch (err) {
+              return {
+                f0_scme_security_boundary: {
+                  code: 'f0_scme_security_boundary',
+                  label: 'F0/SIRAT & SCME Security Boundary Commissioning',
+                  passed: false,
+                  detail:
+                    err instanceof Error
+                      ? err.message
+                      : 'School instance has not completed F0/SIRAT and SCME commissioning.'
+                }
+              };
+            }
+          })()
+        : {})
     };
   }
 
@@ -963,7 +1111,7 @@ export class SiratAuthService {
           input.tenantId,
           input.applicationInstanceId,
           sha256Buffer(state),
-          encryptValue(codeVerifier),
+          await this.encryptSchoolState(input.tenantId, input.applicationInstanceId, codeVerifier),
           nonce,
           input.redirectUri,
           input.intent ?? 'login',
@@ -1057,7 +1205,11 @@ export class SiratAuthService {
         [input.tenantId, stateRow.id]
       );
 
-      const codeVerifier = decryptValue(stateRow.pkce_verifier_encrypted);
+      const codeVerifier = await this.decryptSchoolState(
+        input.tenantId,
+        input.applicationInstanceId,
+        stateRow.pkce_verifier_encrypted
+      );
       const { idToken } = await this.googleCodeExchange({
         code: input.code,
         codeVerifier,
@@ -1412,7 +1564,11 @@ export class SiratAuthService {
         [tenant.tenantId, row.id]
       );
       return {
-        codeVerifier: decryptValue(row.pkce_verifier_encrypted),
+        codeVerifier: await this.decryptSchoolState(
+          tenant.tenantId,
+          input.applicationInstanceId,
+          row.pkce_verifier_encrypted
+        ),
         nonce: row.nonce
       };
     });

@@ -1,0 +1,908 @@
+MASTER IMPLEMENTATION PROMPT
+
+F19 — CURRICULUM-AWARE ASSIGNMENT & HOMEWORK MANAGEMENT SYSTEM
+
+Curriculum Server Platform
+
+Implementation designation: F19
+Feature name: Assignment & Homework Management System (AHMS)
+Platform: Curriculum Server / Curriculum Flow
+AI engine: Google Vertex AI
+Messaging infrastructure: CMag
+Backend integration: Existing Curriculum Server Unified Backend
+Provisioning authority: Curriculum Server Control Plane
+Deployment scope: Provisioned school instances exclusively
+Implementation methodology: Eight controlled implementation stages.
+
+---
+
+1. IMPLEMENTATION MANDATE
+
+Implement F19 as a fully integrated, production-oriented, provisionable feature of the existing Curriculum Server platform.
+
+F19 shall provide authorized school subject teachers with the ability to generate, author, review, approve, schedule, publish, distribute, monitor and assess class assignments and homework.
+
+It shall provide students with authorized access to their assignments through their individual student portals and WhatsApp.
+
+It shall also provide verified parents or guardians of eligible minor students in primary schools with authorized assignment and homework notifications through their existing parent portals and WhatsApp.
+
+F19 must integrate with the existing Curriculum Server architecture, database arrangements, authentication infrastructure, feature provisioning system, student management system, parent management system, CMag messaging infrastructure and AI services.
+
+This is an implementation assignment, not a request to produce a conceptual proposal, mockup, standalone prototype or disconnected application.
+
+You must inspect the existing repository, establish the actual architecture, identify reusable components and implement F19 within the established project structure.
+
+Do not assume that proposed functionality already exists. Verify it from the source code and available tests.
+
+Do not claim implementation or deployment success without verifiable repository and test evidence.
+
+2. NON-NEGOTIABLE ARCHITECTURAL DECISIONS
+
+The following decisions are binding.
+
+2.1 School-instance exclusivity
+
+F19 is exclusively a Curriculum Flow school-instance feature.
+
+It must NOT be implemented or exposed as a functionality of:
+
+- Independent Teacher's Suite PWA.
+- F0 Teacher's Suite subscription.
+- Individual teacher-owned PWA accounts.
+- Any independent teacher subscription.
+
+Only properly provisioned school instances can activate F19.
+
+F19 provisioning and entitlement management must remain under the existing Curriculum Server Control Plane.
+
+Do not create an alternative provisioning authority.
+
+2.2 School ownership of academic records
+
+All F19 academic records must belong to the school instance that creates them.
+
+This includes:
+
+- Assignments.
+- Homework.
+- Questions.
+- Answer keys.
+- Marking schemes.
+- Assignment recipients.
+- Student submissions.
+- Assessment results.
+- Teacher feedback.
+- Assignment attachments.
+- Delivery records.
+- Assignment history.
+- Academic engagement analytics.
+
+The school remains the owner and authoritative custodian of these records.
+
+Do not create a central shared F19 academic database.
+
+Use the database assigned to each school instance and the platform's established tenant-isolation architecture.
+
+2.3 AI authority
+
+Google Vertex AI shall provide AI-assisted assignment and homework generation.
+
+The teacher retains authority over reviewing, modifying and approving generated content before publication.
+
+2.4 Messaging authority
+
+CMag shall provide WhatsApp messaging and delivery services.
+
+F19 must not implement a parallel WhatsApp infrastructure.
+
+F19 remains the authoritative assignment management system. CMag remains the messaging intermediary.
+
+2.5 Parent notification restriction
+
+Parent/guardian assignment notifications are restricted to eligible minor students in primary schools.
+
+Parent notification eligibility must be established using:
+
+1. The student's school enrolment.
+2. The student's primary-school classification.
+3. Verified age/minor status under applicable rules.
+4. A verified parent or guardian relationship.
+5. An active authorized parent account.
+6. Verified contact information and applicable messaging consent.
+
+Secondary-school students receive assignments directly.
+
+Do not extend F19 parent assignment notifications to secondary-school students through a frontend-only configuration.
+
+Enforce this restriction in backend authorization and notification services.
+
+3. FEATURE INTEGRATION WITH THE EXISTING CURRICULUM SERVER
+
+F19 must be integrated with the existing features and services.
+
+3.1 F16 — Lecture Notes
+
+Where available, consume teacher-prepared Lecture Notes as instructional reference material for assignment generation.
+
+3.2 F17 — Teaching Guide
+
+Consume approved Teaching Guide materials to identify:
+
+- Learning objectives.
+- Expected competencies.
+- Instructional outcomes.
+- Relevant classroom activities.
+- Assessment objectives.
+
+3.3 F18 — Student Lecture Notes
+
+Use approved student-facing Lecture Notes as an additional source for generating exercises and reading assignments.
+
+3.4 Curriculum infrastructure
+
+Integrate with:
+
+- Approved NERDC curriculum corpus.
+- School schemes of work.
+- Subject classifications.
+- Class-level curriculum requirements.
+- Relevant approved textbooks.
+- Existing lesson-note infrastructure.
+- Recorded instructional coverage.
+
+F19 must not duplicate F16, F17 or F18.
+
+It must also remain independently usable for manual assignment creation even when these related features are unavailable.
+
+3.5 Existing platform infrastructure
+
+Reuse the existing:
+
+- Authentication and authorization.
+- Unified Backend.
+- Database access layers.
+- School-instance architecture.
+- Student management system.
+- Parent/guardian relationship records.
+- File storage infrastructure.
+- CMag integration.
+- Vertex AI service integration.
+- Notification services.
+- Audit logging.
+- Feature registry.
+- Control Plane provisioning infrastructure.
+
+Do not introduce unnecessary replacement services.
+
+4. F19 FUNCTIONAL ARCHITECTURE
+
+Implement the following ten functional components.
+
+F19.1 — Assignment Authoring
+
+Provide teachers with manual assignment creation and editing.
+
+Support:
+
+- Class assignments.
+- Daily homework.
+- Weekly homework.
+- Topic-based exercises.
+- Revision assignments.
+- Take-home assignments.
+- Research assignments.
+- Practical assignments.
+- Reading comprehension.
+- Project assignments.
+- Holiday assignments.
+
+Every assignment must support:
+
+- Academic session.
+- Academic term.
+- Class.
+- Subject.
+- Topic.
+- Subtopic.
+- Assignment title.
+- Instructions.
+- Questions.
+- Marks.
+- Expected duration.
+- Issue date.
+- Submission deadline.
+- Submission format.
+- Teacher ownership.
+- School tenant ownership.
+
+F19.2 — Vertex AI Assignment Generation
+
+Integrate Vertex AI through the existing authorized backend architecture.
+
+Teachers must be able to generate assignments by specifying:
+
+- School class.
+- Subject.
+- Topic.
+- Subtopic.
+- Learning objectives.
+- Number of questions.
+- Question types.
+- Difficulty.
+- Total marks.
+- Expected duration.
+- Assignment purpose.
+- Submission requirements.
+
+Support:
+
+1. Multiple-choice questions.
+2. Short-answer questions.
+3. Essay questions.
+4. Fill-in-the-gap questions.
+5. Mathematical calculations.
+6. Problem-solving exercises.
+7. Matching questions.
+8. Diagram-based exercises.
+9. Practical exercises.
+10. Research and project assignments.
+
+Generated output should contain:
+
+- Assignment title.
+- Instructions.
+- Questions.
+- Question types.
+- Learning objectives.
+- Difficulty classification.
+- Suggested answers.
+- Marking scheme.
+- Total marks.
+- Suggested completion time.
+- Relevant curriculum references.
+
+Suggested answers and marking schemes must never be exposed to students.
+
+Generated content must remain editable before publication.
+
+F19.3 — Curriculum-Aware Pedagogical Modes
+
+Implement three distinct pedagogical modes.
+
+Mode A: Retrospective Knowledge Assessment
+
+Generate exercises covering topics already taught.
+
+The teacher must identify or confirm the instructional coverage.
+
+The system should assess:
+
+- Knowledge retention.
+- Conceptual understanding.
+- Application.
+- Problem-solving.
+- Learning outcomes.
+- Knowledge gaps.
+
+Mode B: Prospective Learning Preparation
+
+Generate preparatory assignments covering topics scheduled to be taught in the future.
+
+The purpose is to encourage students to read ahead and prepare for classroom instruction.
+
+Support:
+
+- Introductory reading.
+- Preliminary questions.
+- Concept familiarization.
+- Preparatory exercises.
+- Guided independent study.
+
+Clearly identify these as preparatory activities rather than assessments of previously taught content.
+
+Mode C: Reinforcement and Remediation
+
+Generate additional exercises for:
+
+- Weak learning areas.
+- Previously misunderstood concepts.
+- Frequently missed questions.
+- Foundational knowledge gaps.
+- Additional practice.
+
+Allow teachers to create differentiated assignments for selected students or groups.
+
+Instructional coverage validation
+
+Do not infer that a topic has been taught merely because it appears in a scheme of work.
+
+Allow teachers to confirm whether the selected topic is:
+
+- Fully taught.
+- Partially taught.
+- Not yet taught.
+
+Record the instructional context used for each assignment.
+
+F19.4 — Assignment Scheduling and Publication
+
+Implement:
+
+- Draft management.
+- Assignment preview.
+- Editing.
+- Teacher approval.
+- Immediate publication.
+- Scheduled publication.
+- Deadline management.
+- Deadline extensions.
+- Assignment cancellation.
+- Assignment withdrawal.
+- Re-publication.
+- Assignment duplication.
+- Assignment archival.
+- Version history.
+
+Only authorized teachers may publish assignments for their assigned subjects and classes.
+
+F19.5 — Student Distribution
+
+Support distribution to:
+
+- Entire classes.
+- Selected students.
+- Approved student groups.
+- Individual students.
+
+Resolve recipients through authoritative school enrolment records.
+
+Maintain an individual recipient record for every student assigned the work.
+
+Prevent unauthorized access and cross-tenant distribution.
+
+F19.6 — Student Assignment Centre
+
+Integrate an assignment interface into the existing student portal.
+
+Provide:
+
+- New Assignments.
+- Homework.
+- Upcoming Deadlines.
+- In-progress Assignments.
+- Submitted Assignments.
+- Overdue Assignments.
+- Graded Assignments.
+- Teacher Feedback.
+- Submission History.
+
+Support online responses and approved file submissions.
+
+Supported submission formats should include text, PDF, images and other permitted document formats.
+
+Provide secure upload, submission confirmation and submission history.
+
+F19.7 — Primary-School Parent Assignment Monitor
+
+Integrate F19 with the existing parent portal.
+
+Enable assignment visibility and notifications exclusively for verified parents or guardians of eligible minor students in primary schools.
+
+Provide:
+
+- New assignment notifications.
+- Homework notifications.
+- Assignment instructions.
+- Upcoming deadlines.
+- Outstanding homework.
+- Submission status.
+- Overdue notifications.
+- Teacher feedback.
+- Released results.
+
+Support multiple verified guardians where the existing relationship model permits.
+
+Do not expose secondary-school assignment information through this parent notification functionality.
+
+F19.8 — CMag WhatsApp Distribution
+
+Integrate F19 with CMag using the existing approved messaging interfaces.
+
+The intended workflow is:
+
+F19 → Unified Backend → CMag → WhatsApp → Authorized Recipient.
+
+Implement:
+
+- Assignment publication events.
+- Recipient validation.
+- Messaging requests.
+- Secure assignment links.
+- Delivery acknowledgements.
+- Retry handling.
+- Duplicate prevention.
+- Failure reporting.
+- Notification history.
+
+WhatsApp messages should provide the assignment title, subject, instructions or summary, deadline and secure access link.
+
+Where supported and authorized, include permitted attachments.
+
+Do not use WhatsApp as the authoritative storage location.
+
+A failed WhatsApp notification must not invalidate assignment publication or portal availability.
+
+Respect applicable WhatsApp messaging templates, consent and messaging-window requirements.
+
+F19.9 — Submission Assessment and Feedback
+
+Implement:
+
+- Submission review.
+- File inspection.
+- Mark allocation.
+- Teacher comments.
+- Assessment rubrics.
+- Corrections.
+- Resubmission requests.
+- Final result publication.
+
+Support AI-assisted marking where appropriate.
+
+Objective questions may be automatically evaluated against approved answer keys.
+
+AI-assisted essay and subjective assessment must remain subject to teacher review.
+
+Do not automatically commit unapproved AI-generated marks to final academic records.
+
+F19.10 — Analytics and Curriculum Feedback
+
+Provide teacher and authorized school-administrator dashboards.
+
+Report:
+
+- Assignments generated.
+- Assignments published.
+- Number of recipients.
+- WhatsApp delivery success.
+- Portal availability.
+- Submission rates.
+- Outstanding assignments.
+- Late submissions.
+- Assessment completion.
+- Average scores.
+- Learning gaps.
+- Topics requiring reinforcement.
+- Curriculum coverage and assessment history.
+
+Ensure that analytics respect the existing academic data authorization boundaries.
+
+5. DATABASE AND STORAGE IMPLEMENTATION
+
+Implement a school-owned F19 data model.
+
+The following logical entities are recommended:
+
+- f19_assignments
+- f19_questions
+- f19_question_options
+- f19_marking_schemes
+- f19_curriculum_references
+- f19_assignment_recipients
+- f19_publications
+- f19_submissions
+- f19_submission_attachments
+- f19_assessments
+- f19_feedback
+- f19_templates
+- f19_delivery_outbox
+- f19_delivery_logs
+- f19_notifications
+- f19_audit_logs
+
+These names are proposed, not permission to duplicate existing entities.
+
+Before creating tables, inspect the existing schema and reuse or extend compatible structures.
+
+Mandatory database requirements
+
+1. School tenant isolation.
+2. Appropriate foreign keys.
+3. Database constraints.
+4. Indexes for frequent queries.
+5. Transactional publication workflows.
+6. Idempotent messaging records.
+7. Assignment version history.
+8. Submission immutability and traceability.
+9. Audit history.
+10. Appropriate retention and deletion controls.
+
+All database migrations must be reversible where technically feasible.
+
+Do not delete or destructively modify existing school data.
+
+File storage
+
+Use the existing approved school-instance storage infrastructure.
+
+Maintain tenant-separated storage for:
+
+- Assignment attachments.
+- Assignment illustrations.
+- Student submissions.
+- Student photographs.
+- Assessment annotations.
+- Supporting instructional resources.
+
+Implement:
+
+- Secure upload.
+- File validation.
+- File-size limits.
+- Tenant-scoped access.
+- Time-limited signed URLs.
+- Encryption.
+- Malware scanning where supported.
+- Audit logging.
+
+Do not introduce a separate storage platform without an established architectural justification.
+
+6. BACKEND SERVICES AND API CONTRACTS
+
+Implement F19 backend functionality using the existing application framework and architectural conventions.
+
+Establish appropriate service boundaries for:
+
+1. Assignment authoring.
+2. AI generation.
+3. Curriculum retrieval.
+4. Assignment validation.
+5. Publication.
+6. Recipient resolution.
+7. Student submissions.
+8. Assessment.
+9. CMag messaging.
+10. Notifications.
+11. Analytics.
+12. Provisioning.
+
+Expose appropriate authenticated APIs for the frontend.
+
+The API design must support:
+
+- Assignment creation.
+- Assignment editing.
+- AI generation.
+- Assignment preview.
+- Approval.
+- Publication.
+- Recipient selection.
+- Student assignment retrieval.
+- Submission upload.
+- Submission review.
+- Assessment.
+- Feedback.
+- Delivery status.
+- Analytics.
+
+Use existing API versioning, validation, authentication and error-handling conventions.
+
+Do not introduce public unauthenticated assignment endpoints.
+
+7. SECURITY AND AUTHORIZATION
+
+Implement role-based and resource-based authorization.
+
+Subject teacher
+
+May create, generate, edit and publish assignments for authorized classes and subjects.
+
+Student
+
+May access assignments assigned to their authenticated student account.
+
+May submit work and view authorized feedback and released results.
+
+Primary-school parent/guardian
+
+May access assignment information only for verified associated minor students in primary schools.
+
+School administrator
+
+May access school-level assignment administration and reporting according to existing permissions.
+
+Platform administrator
+
+May manage feature provisioning and platform-level operational configuration without automatically acquiring unrestricted access to school academic content.
+
+Enforce:
+
+- Tenant isolation.
+- Role authorization.
+- Class authorization.
+- Subject authorization.
+- Student ownership.
+- Parent-child relationship verification.
+- Secure file access.
+- Messaging authorization.
+- Audit logging.
+- Rate limiting.
+- Input validation.
+- Secure secret management.
+
+Do not trust frontend authorization decisions.
+
+All sensitive access decisions must be enforced server-side.
+
+8. PROVISIONING AND CONTROL PLANE INTEGRATION
+
+F19 must be registered as a provisionable school-instance feature within the existing Curriculum Server Control Plane.
+
+Implement the existing provisioning conventions for:
+
+- Feature registration.
+- School eligibility.
+- Entitlement verification.
+- Feature activation.
+- Database migrations.
+- Backend service configuration.
+- Frontend feature registration.
+- Teacher permissions.
+- Student portal integration.
+- Parent portal integration.
+- Vertex AI configuration.
+- CMag integration.
+- Monitoring.
+- Health checks.
+- Deactivation and entitlement enforcement.
+
+F19 must not be provisionable through the independent Teacher's Suite subscription.
+
+Do not create a new Cloud Run service, database instance, service account, project or other cloud infrastructure merely for convenience.
+
+Reuse existing approved infrastructure.
+
+Any new privileged IAM requirement or infrastructure requirement must be documented and submitted for explicit approval before live changes.
+
+9. FRONTEND IMPLEMENTATION
+
+Implement three integrated user experiences.
+
+A. Teacher Assignment Studio
+
+Provide:
+
+- Assignment Dashboard.
+- AI Assignment Generator.
+- Manual Assignment Editor.
+- Curriculum Topic Selector.
+- Pedagogical Mode Selector.
+- Assignment Preview.
+- Publication Manager.
+- Submission Monitor.
+- Assessment Workspace.
+- Performance Analytics.
+
+B. Student Assignment Centre
+
+Provide:
+
+- Assignment Inbox.
+- Homework.
+- Assignment Details.
+- Online Response Interface.
+- File Upload.
+- Submission Confirmation.
+- Submission History.
+- Feedback and Results.
+
+C. Parent Assignment Monitor
+
+Provide the authorized primary-school parent experience.
+
+Provide:
+
+- Associated Children.
+- New Assignments.
+- Homework Notifications.
+- Upcoming Deadlines.
+- Submission Status.
+- Overdue Assignments.
+- Teacher Feedback.
+- Released Results.
+
+Follow the existing Curriculum Server design system, responsive interface conventions and accessibility requirements.
+
+Do not create a disconnected visual identity or duplicate existing portal authentication.
+
+10. EIGHT-STAGE IMPLEMENTATION SEQUENCE
+
+Implement F19 in the following order.
+
+STAGE 1 — Repository Discovery and Architectural Validation
+
+Inspect the repository.
+
+Identify:
+
+- Frontend application architecture.
+- Backend services.
+- Existing feature registration.
+- School-instance provisioning.
+- Database arrangements.
+- Student and parent records.
+- Teacher authorization.
+- CMag integration.
+- Vertex AI integration.
+- File storage.
+- Existing portal architecture.
+- Test infrastructure.
+
+Produce a verified implementation map.
+
+Identify reusable components and architectural gaps.
+
+Do not modify production infrastructure.
+
+STAGE 2 — Database, Storage and Core Domain Services
+
+Implement the F19 domain model, migrations, repository interfaces, core services and tenant isolation.
+
+Validate database constraints and migration rollback procedures.
+
+STAGE 3 — Vertex AI and Curriculum Intelligence
+
+Implement the curriculum-aware assignment generation engine.
+
+Implement the three pedagogical modes.
+
+Validate generated questions, answer keys, curriculum references and marking schemes.
+
+STAGE 4 — Teacher Assignment Studio
+
+Implement manual authoring, AI generation interface, editing, scheduling, approval and publication.
+
+STAGE 5 — Student Assignment Centre
+
+Implement assignment access, submission workflows, document uploads, submission history and student feedback interfaces.
+
+STAGE 6 — CMag and Parent Portal Integration
+
+Implement authorized WhatsApp delivery.
+
+Enforce the primary-school minor parent-notification restriction.
+
+Integrate the existing parent portal.
+
+Implement messaging retries, acknowledgements and duplicate prevention.
+
+STAGE 7 — Assessment, Analytics and Notifications
+
+Implement assessment workflows, teacher feedback, suitable AI-assisted marking, notifications and academic engagement analytics.
+
+STAGE 8 — Provisioning, Security and Production Verification
+
+Integrate F19 into school-instance provisioning.
+
+Complete security testing, integration testing, regression testing, deployment configuration, monitoring and production-readiness documentation.
+
+Do not deploy to production without explicit authorization.
+
+11. TESTING AND ACCEPTANCE REQUIREMENTS
+
+Implement appropriate unit, integration, security, regression and end-to-end tests.
+
+At minimum, verify:
+
+1. F19 cannot be activated through Teacher's Suite.
+2. F19 can be activated through authorized school-instance provisioning.
+3. Assignment records belong to the correct school.
+4. Cross-school assignment access is rejected.
+5. Only authorized teachers can publish assignments.
+6. Vertex AI can generate curriculum-grounded assignments.
+7. Teachers can create assignments manually.
+8. Retrospective assessment correctly identifies previously taught topics.
+9. Prospective assignments identify topics scheduled for future instruction.
+10. Remediation assignments can target identified learning gaps.
+11. Students receive only their authorized assignments.
+12. Verified primary-school guardians receive applicable notifications.
+13. Secondary-school parent assignment notifications are rejected.
+14. Unauthorized parent-child access is rejected.
+15. CMag receives valid delivery requests.
+16. Duplicate WhatsApp messages are prevented.
+17. Failed WhatsApp delivery does not invalidate portal publication.
+18. Students can submit permitted files.
+19. Teachers can assess submissions.
+20. Students can access released feedback.
+21. AI-generated marks cannot bypass teacher approval where required.
+22. Assignment changes maintain version history.
+23. Database migrations and rollback procedures work.
+24. Existing Curriculum Server features remain functional.
+25. Provisioning and deactivation respect school entitlements.
+
+12. IMPLEMENTATION GOVERNANCE
+
+Follow these mandatory engineering rules.
+
+A. Inspect before modifying.
+
+Do not assume repository architecture, filenames, services or database structures.
+
+B. Preserve existing functionality.
+
+Do not replace working F16, F17, F18, CMag, student portal, parent portal or Control Plane implementations.
+
+C. Avoid architectural duplication.
+
+Reuse existing services and infrastructure wherever appropriate.
+
+D. Protect production infrastructure.
+
+Do not perform live cloud mutations, production migrations, IAM changes, deployment or destructive operations without explicit approval.
+
+E. Maintain implementation evidence.
+
+For every stage, record:
+
+- Files inspected.
+- Files created.
+- Files modified.
+- Database changes.
+- API changes.
+- Integration changes.
+- Tests executed.
+- Test results.
+- Outstanding issues.
+- Security considerations.
+
+F. No false completion claims.
+
+A feature is not implemented merely because its interface exists.
+
+A feature is not provisionable merely because a feature registry entry exists.
+
+A messaging integration is not complete merely because a request can be constructed.
+
+A deployment is not complete merely because a build succeeds.
+
+All completion claims must be supported by evidence.
+
+13. FINAL ACCEPTANCE STANDARD
+
+F19 shall be accepted as implementation-complete only when:
+
+- The teacher can generate and manually create assignments.
+- Vertex AI generates curriculum-grounded assignments.
+- All three pedagogical modes work.
+- Teachers can approve and publish assignments.
+- Authorized students can receive assignments through their portals.
+- CMag can distribute authorized WhatsApp notifications.
+- Eligible primary-school parents can receive authorized notifications.
+- Students can submit assignments.
+- Teachers can assess and provide feedback.
+- Analytics and notification workflows operate correctly.
+- School-owned data remains isolated.
+- F19 is provisionable through the Control Plane.
+- Teacher's Suite remains excluded.
+- Automated tests demonstrate the required functionality.
+- Existing platform functionality passes regression testing.
+
+The final deliverable must include an implementation report, architecture documentation, database documentation, API documentation, provisioning documentation, security findings, test evidence and a list of any outstanding production prerequisites.
+
+---
+
+EXECUTION DIRECTIVE
+
+Begin with STAGE 1.
+
+Inspect the actual Curriculum Server repository and establish the existing implementation architecture.
+
+Do not begin by creating speculative files or replacing existing infrastructure.
+
+After completing the discovery, provide the verified architecture findings and the exact implementation plan for STAGE 2.
+
+Proceed through the eight stages in sequence, preserving the architectural decisions and acceptance requirements in this master prompt.
+
+Where a genuine architectural conflict or missing prerequisite prevents safe implementation, document the issue and request a decision rather than inventing an alternative architecture.
+
+The objective is a genuinely integrated, school-owned, curriculum-aware, AI-powered and provisionable F19 feature within the existing Curriculum Server platform.

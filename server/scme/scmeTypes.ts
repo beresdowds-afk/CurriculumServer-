@@ -80,7 +80,9 @@ export type ScmeSecurityAlertType =
   | 'credential_expired'
   | 'validation_failure'
   | 'rotation_failure'
-  | 'compromise_emergency_revocation';
+  | 'compromise_emergency_revocation'
+  | 'missing_access_policy_attempt'
+  | 'workload_binding_violation';
 
 export interface ScmeCredentialOwnerRecord {
   id: string;
@@ -123,6 +125,42 @@ export interface ScmeIntegrationRecord {
   notes?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ScmeWorkloadBindingStatus = 'active' | 'suspended' | 'revoked';
+
+/**
+ * Verifiable binding between an authenticated runtime workload identity
+ * (shared or dedicated) and a specific school instance.
+ * Never carries plaintext secrets.
+ */
+export interface ScmeSchoolWorkloadBindingRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string;
+  consumingService: string;
+  workloadIdentity: string;
+  environment: ScmeEnvironment;
+  status: ScmeWorkloadBindingStatus;
+  securityDbCredentialId?: string | null;
+  cryptoKeyCredentialId?: string | null;
+  allowedCredentialIds: string[];
+  allowedPurposes: string[];
+  maxLeaseSeconds: number;
+  approvedSecurityDbResourceRef?: string | null;
+  approvedCryptoKeyRef?: string | null;
+  bindingFingerprint: string;
+  piamApprovalId?: string | null;
+  createdBy: string;
+  registeredBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastVerifiedAt: string | null;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
 }
 
 /**
@@ -574,6 +612,10 @@ export interface ScmeAccessAuthorizationRequest {
   workloadIdentity: string;
   environment: ScmeEnvironment;
   tenantId?: string | null;
+  schoolId?: string | null;
+  applicationInstanceId?: string | null;
+  /** Cryptographically signed short-lived tenant-bound workload assertion (`scme_wba_v1.*`). */
+  workloadAssertion?: string;
   purpose: string;
   piamApproval?: ScmePiamApprovalContext;
   correlationId?: string;
@@ -589,6 +631,10 @@ export interface ScmeAccessAuthorizationResult {
   backendVersionRef: string;
   leaseId: string;
   leaseExpiresAt: string;
+  matchedPolicyId?: string | null;
+  verifiedTenantId?: string | null;
+  verifiedApplicationInstanceId?: string | null;
+  verifiedBindingId?: string | null;
   /**
    * Authorized single-use resolver for server-side consuming workloads.
    * Never serialized into JSON API responses or persisted to disk/database.

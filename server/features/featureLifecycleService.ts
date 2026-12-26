@@ -16,6 +16,10 @@ import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withTenantTransaction, withControlPlaneTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import { resolveGeminiAuthMode } from '../ai/modelConfig';
 import { discoverMigrations } from '../db/migrations';
+import {
+  F0SecurityBoundaryError,
+  type F0ScmeSecurityBoundaryManager
+} from '../authorization/f0ScmeSecurityBoundary';
 
 export class FeatureLifecycleError extends Error {
   constructor(
@@ -255,7 +259,30 @@ function mapStateRow(row: Record<string, unknown>): InstanceFeatureRecord {
 }
 
 export class FeatureLifecycleService {
-  constructor(private readonly pool: DatabasePool) {}
+  constructor(
+    private readonly pool: DatabasePool,
+    private readonly f0ScmeBoundary?: F0ScmeSecurityBoundaryManager
+  ) {}
+
+  private assertF0SecurityDependencySatisfied(
+    tenantId: string,
+    applicationInstanceId: string,
+    featureId: ReusableFeatureId
+  ): void {
+    if (!this.f0ScmeBoundary) return;
+    try {
+      this.f0ScmeBoundary.assertSchoolF0Commissioned(tenantId, applicationInstanceId);
+    } catch (err) {
+      const code = err instanceof F0SecurityBoundaryError ? err.code : 'F0_SCME_NOT_COMMISSIONED';
+      const detail = err instanceof Error ? err.message : 'F0/SIRAT security commissioning is incomplete.';
+      throw new FeatureLifecycleError(
+        'DEPENDENCY_ERROR',
+        `Cannot activate or operate downstream feature '${featureId}' until F0/SIRAT and SCME security commissioning is active: ${detail}`,
+        422,
+        { featureId, applicationInstanceId, f0SecurityErrorCode: code }
+      );
+    }
+  }
 
   async assertInstanceFeatureActive(
     client: DatabaseClient,
@@ -270,6 +297,7 @@ export class FeatureLifecycleService {
         400
       );
     }
+    this.assertF0SecurityDependencySatisfied(tenantId, applicationInstanceId, featureId);
     const res = await client.query<Record<string, unknown>>(
       `SELECT * FROM production.instance_feature_states
        WHERE tenant_id = $1 AND application_instance_id = $2 AND feature_id = $3`,
@@ -410,12 +438,15 @@ export class FeatureLifecycleService {
       }
 
       const readiness = await evaluateFeatureReadinessReport(featureId, { pool: this.pool });
-      if ((input.action === 'enable' || input.action === 'mark_operational') && !readiness.registryReady) {
-        throw new FeatureLifecycleError(
-          'DEPENDENCY_ERROR',
-          `Feature '${featureId}' is not production-approved in the registry.`,
-          422
-        );
+      if (input.action === 'enable' || input.action === 'mark_operational') {
+        if (!readiness.registryReady) {
+          throw new FeatureLifecycleError(
+            'DEPENDENCY_ERROR',
+            `Feature '${featureId}' is not production-approved in the registry.`,
+            422
+          );
+        }
+        this.assertF0SecurityDependencySatisfied(effectiveTenantId, input.applicationInstanceId, featureId);
       }
 
       let nextState: FeatureLifecycleState = transitionRule.to;
@@ -484,7 +515,8 @@ export class FeatureLifecycleService {
         `registry:${readiness.registryReady}`,
         `migrations:${readiness.migrationsVerified}`,
         `routes:${readiness.routesVerified}`,
-        `auth:${readiness.authorizationVerified}`
+        `auth:${readiness.authorizationVerified}`,
+        ...(this.f0ScmeBoundary ? ['f0_scme_boundary:verified'] : [])
       ];
 
       const upsertRes = await client.query<Record<string, unknown>>(

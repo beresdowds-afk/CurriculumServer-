@@ -1604,7 +1604,11 @@ export class CommercialPlatformEngine {
     );
 
     const publicPlans = publishedItems
-      .filter(i => i.itemCategory === 'subscription_plan')
+      .filter(
+        i =>
+          i.itemCategory === 'subscription_plan' &&
+          (i.metadata as Record<string, unknown> | undefined)?.productType !== 'teachers_suite_individual'
+      )
       .map(i => this.mapPublicPlan(i))
       .sort((a, b) => a.sortOrder - b.sortOrder);
 

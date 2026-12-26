@@ -154,6 +154,47 @@ export const CANONICAL_SCME_CLOUD_SQL_CONFIG: CanonicalScmeCloudSqlRegistry = Ob
   ])
 });
 
+export interface CanonicalTeachersSuiteCloudSqlRegistry {
+  readonly authoritativeGcpProjectId: string;
+  readonly authoritativeRegion: string;
+  readonly proposedInstanceName: 'curriculum-teachers-suite-postgres';
+  readonly proposedConnectionName: 'curious-subject-477114-e4:europe-west1:curriculum-teachers-suite-postgres';
+  readonly canonicalDatabaseName: 'curriculum_teachers_suite';
+  readonly requiredDatabaseVersion: 'POSTGRES_17';
+  readonly requiredAvailabilityType: 'REGIONAL';
+  readonly requiredSslMode: 'ENCRYPTED_ONLY';
+  readonly privateIpOnly: true;
+  readonly publicIpProhibited: true;
+  readonly requiredDeletionProtection: true;
+  readonly requiredPointInTimeRecovery: true;
+  readonly approvalStatus: 'APPROVAL_GATED_NOT_PROVISIONED';
+  readonly runtimeServiceAccount: 'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com';
+  readonly prohibitedSharedDatabases: readonly string[];
+}
+
+export const CANONICAL_TEACHERS_SUITE_CLOUD_SQL_CONFIG: CanonicalTeachersSuiteCloudSqlRegistry = Object.freeze({
+  authoritativeGcpProjectId: 'curious-subject-477114-e4',
+  authoritativeRegion: 'europe-west1',
+  proposedInstanceName: 'curriculum-teachers-suite-postgres',
+  proposedConnectionName: 'curious-subject-477114-e4:europe-west1:curriculum-teachers-suite-postgres',
+  canonicalDatabaseName: 'curriculum_teachers_suite',
+  requiredDatabaseVersion: 'POSTGRES_17',
+  requiredAvailabilityType: 'REGIONAL',
+  requiredSslMode: 'ENCRYPTED_ONLY',
+  privateIpOnly: true,
+  publicIpProhibited: true,
+  requiredDeletionProtection: true,
+  requiredPointInTimeRecovery: true,
+  approvalStatus: 'APPROVAL_GATED_NOT_PROVISIONED',
+  runtimeServiceAccount: 'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
+  prohibitedSharedDatabases: Object.freeze([
+    'curriculum_scme',
+    'curriculum_platform',
+    'rentmaikar',
+    'rentmycar'
+  ])
+});
+
 export const CANONICAL_CLOUD_SQL_CONFIG: CanonicalCloudSqlConfigurationRegistry = Object.freeze({
   authoritativeGcpProjectId: 'curious-subject-477114-e4',
   authoritativeRegion: 'europe-west1',

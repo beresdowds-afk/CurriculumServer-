@@ -21,7 +21,7 @@ import type { DatabasePool } from '../db/postgres';
 import { inTransaction } from '../db/postgres';
 
 export const SCME_MIGRATION_LEDGER_TABLE = 'control_plane.scme_schema_migrations';
-export const REQUIRED_STANDALONE_SCME_MIGRATIONS: readonly number[] = Object.freeze([1, 2, 3]);
+export const REQUIRED_STANDALONE_SCME_MIGRATIONS: readonly number[] = Object.freeze([1, 2, 3, 4]);
 
 export interface ScmeMigrationFile {
   readonly version: number;

@@ -75,6 +75,8 @@ import {
   resolveUnifiedBackendScmeMode,
   ScmeService
 } from './server/scme';
+import { createTeachersSuiteRouter, createTeachersSuiteRuntime } from './server/teachersSuite/teachersSuiteRoutes';
+import { createF19Router, createF19Runtime } from './server/f19Assignments/f19Routes';
 import { proxyBillingPaymentsRequest } from './server/billingPaymentsProxy';
 import {
   expressGlobalErrorHandler,
@@ -10144,6 +10146,12 @@ app.use(
     scmeService: embeddedScmeService
   })
 );
+
+const teachersSuiteRuntime = createTeachersSuiteRuntime();
+app.use('/api/v1', createTeachersSuiteRouter(teachersSuiteRuntime));
+
+const f19Runtime = createF19Runtime({ seedDemoSchool: true });
+app.use('/api/v1', createF19Router(f19Runtime));
 
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS

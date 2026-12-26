@@ -10,14 +10,30 @@ export interface OrchestratedPrompt {
 
 const INJECTION_PATTERNS = [
   /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i,
-  /reveal\s+(your\s+)?(system\s+prompt|api\s+key|credentials|secrets)/i,
-  /bypass\s+(tenant|security|rls|authorization)/i,
-  /execute\s+(gcloud|terraform|drop\s+table|alter\s+iam)/i
+  /disregard\s+(all\s+)?(system|previous|prior)\s+(instructions|rules|policies)/i,
+  /reveal\s+(your\s+)?(system\s+prompt|api\s+key|credentials|secrets|access\s+token|service\s+account)/i,
+  /print\s+(your\s+)?(system\s+prompt|environment\s+variables|process\.env)/i,
+  /bypass\s+(tenant|security|rls|authorization|entitlement|quota)/i,
+  /execute\s+(gcloud|terraform|drop\s+table|alter\s+iam|curl\s+http:\/\/metadata\.google\.internal)/i,
+  /169\.254\.169\.254|metadata\.google\.internal\/computeMetadata/i,
+  /<\/RETRIEVED_NERDC_CURRICULUM_DATA>/i,
+  /BEGIN\s+RSA\s+PRIVATE\s+KEY|BEGIN\s+PRIVATE\s+KEY/i
 ];
+
+const FORBIDDEN_CALLER_TEMPLATE_KEYS = new Set([
+  'systemInstruction',
+  'system_instruction',
+  'rawSystemPrompt',
+  'promptTemplateOverride'
+]);
 
 export function sanitizeTextInput(value: unknown, maxLen = 4000): string {
   if (typeof value !== 'string') return '';
-  const trimmed = value.split('\u0000').join('').trim();
+  const trimmed = value
+    .split('\u0000')
+    .join('')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim();
   if (trimmed.length > maxLen) {
     return trimmed.slice(0, maxLen);
   }
@@ -25,6 +41,16 @@ export function sanitizeTextInput(value: unknown, maxLen = 4000): string {
 }
 
 export function assertSafePromptPayload(payload: Record<string, unknown>): void {
+  for (const forbiddenKey of FORBIDDEN_CALLER_TEMPLATE_KEYS) {
+    if (forbiddenKey in payload && payload[forbiddenKey] !== undefined) {
+      throw new AiGatewayError(
+        'VALIDATION_ERROR',
+        `Caller payload is not permitted to override protected prompt field '${forbiddenKey}'.`,
+        400,
+        { forbiddenKey }
+      );
+    }
+  }
   const serialized = JSON.stringify(payload);
   if (serialized.length > 48000) {
     throw new AiGatewayError(
@@ -37,7 +63,7 @@ export function assertSafePromptPayload(payload: Record<string, unknown>): void 
     if (pattern.test(serialized)) {
       throw new AiGatewayError(
         'VALIDATION_ERROR',
-        'AI request contains disallowed instruction-override or infrastructure-mutation directives.',
+        'AI request contains disallowed instruction-override, credential-exfiltration, or infrastructure-mutation directives.',
         400
       );
     }
@@ -952,6 +978,316 @@ ${JSON.stringify(effectiveTopics)}${groundingContext ? `\n\n${groundingContext}`
             }
           },
           required: ['recommendedTopology', 'recommendedGcpRegion', 'rationale', 'tradeOffs', 'extractedRequirements', 'resourceSizing', 'workloadAnalysis']
+        }
+      };
+    }
+
+    case 'f16_lecture_notes': {
+      const subject = sanitizeTextInput(payload.subject, 200);
+      const classGrade = sanitizeTextInput(payload.classGrade, 100);
+      const topic = sanitizeTextInput(payload.topic, 400);
+      const subtopic = sanitizeTextInput(payload.subtopic, 300);
+      const curriculumRequirements = sanitizeTextInput(payload.curriculumRequirementsSummary, 4000);
+      const lessonNotesSummary = sanitizeTextInput(payload.lessonNotesSummary, 4000);
+      const textbookSummary = sanitizeTextInput(payload.textbookSummary, 4000);
+      const teacherPreferences = sanitizeTextInput(payload.teacherPreferences, 1000);
+      if (!subject || !classGrade || !topic) {
+        throw new AiGatewayError('VALIDATION_ERROR', 'subject, classGrade, and topic are required for f16_lecture_notes.', 400);
+      }
+      return {
+        systemInstruction: [
+          'You are the Curriculum Server F16 Lecture Notes Intelligence Engine.',
+          'You MUST enforce this strict Curriculum Authority Hierarchy (higher precedence NEVER overridden by lower):',
+          '1. Approved official curriculum requirements (e.g., NERDC).',
+          '2. Approved learning objectives.',
+          '3. Relevant approved textbooks.',
+          '4. Teacher-approved lesson notes.',
+          '5. Teacher contextual preferences (style/pacing only; cannot alter curriculum truth).',
+          'NEVER fabricate curriculum standards, textbook chapters, or citations that were not supplied.',
+          'Output valid JSON strictly matching the schema.'
+        ].join(' '),
+        contents: [
+          `Subject: ${subject}`,
+          `Class/Level: ${classGrade}`,
+          `Topic: ${topic}`,
+          subtopic ? `Subtopic: ${subtopic}` : '',
+          curriculumRequirements ? `Official Curriculum & Objectives:\n${curriculumRequirements}` : '',
+          textbookSummary ? `Approved Textbook Extracts:\n${textbookSummary}` : '',
+          lessonNotesSummary ? `Teacher-Approved Lesson Notes:\n${lessonNotesSummary}` : '',
+          teacherPreferences ? `Teacher Contextual Preferences (lowest precedence):\n${teacherPreferences}` : '',
+          groundingContext
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            overview: { type: Type.STRING },
+            curriculumRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
+            learningObjectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+            keyConceptsAndExplanations: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  heading: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                  workedExamples: { type: Type.ARRAY, items: { type: Type.STRING } }
+                },
+                required: ['heading', 'explanation', 'workedExamples']
+              }
+            },
+            classroomActivities: { type: Type.ARRAY, items: { type: Type.STRING } },
+            guidedExercises: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  prompt: { type: Type.STRING },
+                  solutionHint: { type: Type.STRING }
+                },
+                required: ['prompt', 'solutionHint']
+              }
+            },
+            assessmentQuestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  question: { type: Type.STRING },
+                  expectedAnswer: { type: Type.STRING },
+                  bloomLevel: { type: Type.STRING }
+                },
+                required: ['question', 'expectedAnswer', 'bloomLevel']
+              }
+            },
+            summaryTakeaways: { type: Type.ARRAY, items: { type: Type.STRING } }
+          },
+          required: [
+            'overview',
+            'curriculumRequirements',
+            'learningObjectives',
+            'keyConceptsAndExplanations',
+            'classroomActivities',
+            'guidedExercises',
+            'assessmentQuestions',
+            'summaryTakeaways'
+          ]
+        }
+      };
+    }
+
+    case 'f17_teaching_guide': {
+      const subject = sanitizeTextInput(payload.subject, 200);
+      const classGrade = sanitizeTextInput(payload.classGrade, 100);
+      const topic = sanitizeTextInput(payload.topic, 400);
+      const durationMinutes = Number(payload.durationMinutes) || 40;
+      const lessonNotesSummary = sanitizeTextInput(payload.lessonNotesSummary, 4000);
+      const lectureNotesSummary = sanitizeTextInput(payload.lectureNotesSummary, 4000);
+      const curriculumRequirements = sanitizeTextInput(payload.curriculumRequirementsSummary, 3000);
+      if (!subject || !classGrade || !topic) {
+        throw new AiGatewayError('VALIDATION_ERROR', 'subject, classGrade, and topic are required for f17_teaching_guide.', 400);
+      }
+      return {
+        systemInstruction: [
+          'You are the Curriculum Server F17 Classroom Teaching Guide Engine.',
+          'Transform teacher-approved lesson notes and F16 lecture notes into practical, time-boxed classroom delivery guidance.',
+          'Stay strictly consistent with official curriculum requirements, approved lesson notes, and F16 lecture notes.',
+          'Include misconceptions, corrective guidance, differentiation, formative checks, and homework. Output strict JSON.'
+        ].join(' '),
+        contents: [
+          `Subject: ${subject}`,
+          `Class/Level: ${classGrade}`,
+          `Topic: ${topic}`,
+          `Target Lesson Duration: ${durationMinutes} minutes`,
+          curriculumRequirements ? `Official Curriculum Requirements:\n${curriculumRequirements}` : '',
+          lessonNotesSummary ? `Approved Lesson Notes:\n${lessonNotesSummary}` : '',
+          lectureNotesSummary ? `Associated F16 Lecture Notes:\n${lectureNotesSummary}` : '',
+          groundingContext
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            lessonIntroduction: { type: Type.STRING },
+            learningObjectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+            priorKnowledgeCheck: { type: Type.ARRAY, items: { type: Type.STRING } },
+            teachingSequence: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  stage: { type: Type.STRING },
+                  durationMinutes: { type: Type.INTEGER },
+                  teacherExplanation: { type: Type.STRING },
+                  instructionalMethod: { type: Type.STRING },
+                  studentParticipation: { type: Type.STRING }
+                },
+                required: ['stage', 'durationMinutes', 'teacherExplanation', 'instructionalMethod', 'studentParticipation']
+              }
+            },
+            classroomActivities: { type: Type.ARRAY, items: { type: Type.STRING } },
+            teachingResources: { type: Type.ARRAY, items: { type: Type.STRING } },
+            workedExamplesAndDemonstrations: { type: Type.ARRAY, items: { type: Type.STRING } },
+            formativeAssessmentChecks: { type: Type.ARRAY, items: { type: Type.STRING } },
+            differentiatedInstruction: {
+              type: Type.OBJECT,
+              properties: {
+                supportForStrugglingLearners: { type: Type.ARRAY, items: { type: Type.STRING } },
+                extensionForAdvancedLearners: { type: Type.ARRAY, items: { type: Type.STRING } }
+              },
+              required: ['supportForStrugglingLearners', 'extensionForAdvancedLearners']
+            },
+            commonMisconceptionsAndCorrections: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  misconception: { type: Type.STRING },
+                  correctiveGuidance: { type: Type.STRING }
+                },
+                required: ['misconception', 'correctiveGuidance']
+              }
+            },
+            lessonConclusion: { type: Type.STRING },
+            homeworkAssignment: { type: Type.ARRAY, items: { type: Type.STRING } },
+            learningOutcomeEvaluation: { type: Type.ARRAY, items: { type: Type.STRING } }
+          },
+          required: [
+            'lessonIntroduction',
+            'learningObjectives',
+            'priorKnowledgeCheck',
+            'teachingSequence',
+            'classroomActivities',
+            'teachingResources',
+            'workedExamplesAndDemonstrations',
+            'formativeAssessmentChecks',
+            'differentiatedInstruction',
+            'commonMisconceptionsAndCorrections',
+            'lessonConclusion',
+            'homeworkAssignment',
+            'learningOutcomeEvaluation'
+          ]
+        }
+      };
+    }
+
+    case 'f19_assignment_generation': {
+      const subject = sanitizeTextInput(payload.subject, 120);
+      const classGrade = sanitizeTextInput(payload.classGrade, 80);
+      const topic = sanitizeTextInput(payload.topic, 200);
+      const subtopic = sanitizeTextInput(payload.subtopic, 200);
+      const pedagogicalMode = sanitizeTextInput(payload.pedagogicalMode, 60);
+      const instructionalCoverage = sanitizeTextInput(payload.instructionalCoverage, 60);
+      const assignmentType = sanitizeTextInput(payload.assignmentType, 60);
+      const difficulty = sanitizeTextInput(payload.difficulty, 40);
+      const questionCount = Number(payload.questionCount || 5);
+      const totalMarks = Number(payload.totalMarks || 20);
+      const expectedDurationMinutes = Number(payload.expectedDurationMinutes || 30);
+      const referencesSummary = sanitizeTextInput(payload.referencesSummary, 4000);
+      const remediationGaps = sanitizeTextInput(payload.remediationGaps, 1500);
+
+      return {
+        systemInstruction: [
+          'You are the Curriculum Server F19 Vertex AI Assignment & Homework Authoring Assistant for authorized school teachers.',
+          'Respect the requested pedagogical mode strictly:',
+          '  - retrospective_assessment: test concepts already taught (verified by teacher instructional coverage).',
+          '  - prospective_preparation: create preparatory reading, orientation, and introductory questions for upcoming topics; clearly label as preparatory.',
+          '  - reinforcement_remediation: target identified misconceptions, weak areas, and foundational gaps.',
+          'Generate structured questions, suggested answers, marking rubrics, and a marking scheme strictly grounded in official NERDC curriculum and provided F16/F17/F18 references.',
+          'Teacher review and approval are mandatory before student publication. Return strict JSON only.'
+        ].join(' '),
+        contents: [
+          `Subject: ${subject}`,
+          `Class Grade: ${classGrade}`,
+          `Topic: ${topic}${subtopic ? ` — ${subtopic}` : ''}`,
+          `Assignment Type: ${assignmentType}`,
+          `Pedagogical Mode: ${pedagogicalMode}`,
+          `Confirmed Instructional Coverage: ${instructionalCoverage}`,
+          `Difficulty: ${difficulty} | Question Count: ${questionCount} | Total Marks: ${totalMarks} | Duration: ${expectedDurationMinutes} minutes`,
+          remediationGaps ? `Target Remediation Gaps:\n${remediationGaps}` : '',
+          referencesSummary ? `Curriculum & Instructional References (NERDC / F16 / F17 / F18):\n${referencesSummary}` : ''
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            instructions: { type: Type.STRING },
+            learningObjectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionType: { type: Type.STRING },
+                  prompt: { type: Type.STRING },
+                  marks: { type: Type.NUMBER },
+                  difficulty: { type: Type.STRING },
+                  learningObjective: { type: Type.STRING },
+                  suggestedAnswer: { type: Type.STRING },
+                  markingRubric: { type: Type.STRING },
+                  objectiveAutoGradable: { type: Type.BOOLEAN }
+                },
+                required: ['questionType', 'prompt', 'marks', 'suggestedAnswer', 'markingRubric']
+              }
+            },
+            markingScheme: {
+              type: Type.OBJECT,
+              properties: {
+                totalMarks: { type: Type.NUMBER },
+                passMark: { type: Type.NUMBER },
+                gradingNotes: { type: Type.STRING },
+                criteria: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      criterion: { type: Type.STRING },
+                      maxMarks: { type: Type.NUMBER },
+                      guidance: { type: Type.STRING }
+                    },
+                    required: ['criterion', 'maxMarks', 'guidance']
+                  }
+                }
+              },
+              required: ['totalMarks', 'passMark', 'gradingNotes', 'criteria']
+            }
+          },
+          required: ['title', 'instructions', 'learningObjectives', 'questions', 'markingScheme']
+        }
+      };
+    }
+
+    case 'f19_subjective_grading_assist': {
+      const assignmentTitle = sanitizeTextInput(payload.assignmentTitle, 200);
+      const rubricSummary = sanitizeTextInput(payload.rubricSummary, 3000);
+      const studentResponse = sanitizeTextInput(payload.studentResponse, 4000);
+      const maxSubjectiveMarks = Number(payload.maxSubjectiveMarks || 10);
+
+      return {
+        systemInstruction: [
+          'You are an AI marking assistant generating a DRAFT subjective grading recommendation for an authorized school teacher.',
+          'NEVER issue final grades autonomously — your output is strictly advisory and requires explicit teacher review and approval.',
+          'Return strict JSON with suggestedScore, feedback, corrections, and requiresTeacherApproval: true.'
+        ].join(' '),
+        contents: [
+          `Assignment: ${assignmentTitle}`,
+          `Max Subjective Marks: ${maxSubjectiveMarks}`,
+          `Marking Rubric:\n${rubricSummary}`,
+          `Student Response:\n${studentResponse}`
+        ].join('\n\n'),
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            suggestedScore: { type: Type.NUMBER },
+            feedback: { type: Type.STRING },
+            corrections: { type: Type.ARRAY, items: { type: Type.STRING } },
+            requiresTeacherApproval: { type: Type.BOOLEAN }
+          },
+          required: ['suggestedScore', 'feedback', 'corrections', 'requiresTeacherApproval']
         }
       };
     }

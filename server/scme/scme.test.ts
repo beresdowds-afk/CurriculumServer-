@@ -528,6 +528,25 @@ test('12. Authorized workload receives short-lived lease and resolves encrypted 
     SUPER_ADMIN
   );
 
+  await service.createAccessPolicy(
+    {
+      policyName: 'tenant-a-cmag-sms',
+      consumingService: 'cmag',
+      workloadIdentity: CANONICAL_BACKEND_SA,
+      credentialId: reg.credential.id,
+      credentialType: 'smtp_gateway_credential',
+      ownerClassification: 'TENANT',
+      tenantId: TENANT_A,
+      environment: 'PRODUCTION',
+      allowedPurposes: ['SMS dispatch'],
+      requirePiam: false,
+      maxLeaseSeconds: 300,
+      active: true
+    },
+    SUPER_ADMIN,
+    makePiamApproval({ operationType: 'scme_policy_mutation', targetCredentialId: reg.credential.id })
+  );
+
   const authz = await service.authorizeAccess(
     {
       credentialId: reg.credential.id,
@@ -671,6 +690,25 @@ test('15. Failed rotation validation automatically rolls back and preserves work
   const detail = service.getCredentialDetail(reg.credential.id, SUPER_ADMIN);
   assert.equal(detail.credential.activeVersionNumber, 1);
   assert.equal(detail.credential.status, 'active');
+
+  await service.createAccessPolicy(
+    {
+      policyName: 'domain-namecheap-prod-policy',
+      consumingService: 'domain-manager',
+      workloadIdentity: CANONICAL_BACKEND_SA,
+      credentialId: reg.credential.id,
+      credentialType: 'domain_registrar_credential',
+      ownerClassification: 'INTEGRATION',
+      tenantId: null,
+      environment: 'PRODUCTION',
+      allowedPurposes: ['Domain registration'],
+      requirePiam: false,
+      maxLeaseSeconds: 300,
+      active: true
+    },
+    SUPER_ADMIN,
+    makePiamApproval({ operationType: 'scme_policy_mutation', targetCredentialId: reg.credential.id })
+  );
 
   const authz = await service.authorizeAccess(
     {
@@ -962,6 +1000,25 @@ test('21. CMAG existing ServerSecretVault-encrypted credentials map non-destruct
 
   assert.equal(mapped.credential.status, 'active');
   assert.equal(mapped.credential.originMode, 'legacy_mapped');
+  await service.createAccessPolicy(
+    {
+      policyName: 'tenant-a-cmag-termii-policy',
+      consumingService: 'cmag',
+      workloadIdentity: CANONICAL_BACKEND_SA,
+      credentialId: mapped.credential.id,
+      credentialType: 'smtp_gateway_credential',
+      ownerClassification: 'TENANT',
+      tenantId: TENANT_A,
+      environment: 'PRODUCTION',
+      allowedPurposes: ['SMS dispatch'],
+      requirePiam: false,
+      maxLeaseSeconds: 300,
+      active: true
+    },
+    SUPER_ADMIN,
+    makePiamApproval({ operationType: 'scme_policy_mutation', targetCredentialId: mapped.credential.id })
+  );
+
   const authz = await service.authorizeAccess(
     {
       credentialId: mapped.credential.id,
@@ -1076,6 +1133,25 @@ test('25. Service-to-service OIDC authentication authorizes verified Google iden
       autoValidateAndActivate: true
     },
     SUPER_ADMIN
+  );
+
+  await service.createAccessPolicy(
+    {
+      policyName: 'service-oidc-test-policy',
+      consumingService: 'unified-backend',
+      workloadIdentity: CANONICAL_BACKEND_SA,
+      credentialId: reg.credential.id,
+      credentialType: 'internal_signing_key',
+      ownerClassification: 'PLATFORM',
+      tenantId: null,
+      environment: 'PRODUCTION',
+      allowedPurposes: ['Service auth test'],
+      requirePiam: false,
+      maxLeaseSeconds: 300,
+      active: true
+    },
+    SUPER_ADMIN,
+    makePiamApproval({ operationType: 'scme_policy_mutation', targetCredentialId: reg.credential.id })
   );
 
   const app = express();

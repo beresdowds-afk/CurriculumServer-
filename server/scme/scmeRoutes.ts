@@ -35,6 +35,7 @@ import {
 } from '../authorization/permissions';
 import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 import { isScmeError, ScmeError } from './scmeErrors';
+import { SCME_WORKLOAD_ASSERTION_HEADER } from './f0WorkloadBinding';
 import { ScmeService } from './scmeService';
 import type {
   ScmeActorContext,
@@ -687,6 +688,12 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
         correlationId
       };
 
+      const assertionHeader = req.header(SCME_WORKLOAD_ASSERTION_HEADER);
+      const workloadAssertion =
+        (typeof assertionHeader === 'string' && assertionHeader.trim()) ||
+        (typeof req.body?.workloadAssertion === 'string' && req.body.workloadAssertion.trim()) ||
+        undefined;
+
       const authz = await service.authorizeAccess(
         {
           credentialId: String(req.body?.credentialId || ''),
@@ -694,6 +701,9 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
           workloadIdentity,
           environment: req.body?.environment,
           tenantId: req.body?.tenantId ?? null,
+          schoolId: req.body?.schoolId ?? null,
+          applicationInstanceId: req.body?.applicationInstanceId ?? null,
+          workloadAssertion,
           purpose: String(req.body?.purpose || ''),
           piamApproval: req.body?.piamApproval,
           correlationId
@@ -803,6 +813,117 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
         const actor = extractVerifiedPlatformActorContext(req);
         const record = await service.registerIntegrationDurable(req.body, actor);
         res.status(201).json({ success: true, data: record });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  // 6B. Tenant-Bound School Workload Bindings (F0/SIRAT <-> SCME Boundary)
+  router.get(
+    '/workload-bindings',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmeIntegrationsManage, PLATFORM_PERMISSIONS.scmeCredentialsRead],
+      'scme_workload_bindings_list',
+      'scme_workload_binding'
+    ),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({
+          success: true,
+          data: service.listSchoolWorkloadBindings(actor, {
+            tenantId: req.query.tenantId as string | undefined,
+            applicationInstanceId: req.query.applicationInstanceId as string | undefined,
+            status: req.query.status as 'active' | 'suspended' | 'revoked' | undefined
+          })
+        });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/workload-bindings',
+    requireScmePermission(
+      PLATFORM_PERMISSIONS.scmeIntegrationsManage,
+      'scme_workload_binding_register',
+      'scme_workload_binding'
+    ),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const record = await service.registerSchoolWorkloadBinding(req.body, actor);
+        res.status(201).json({ success: true, data: record });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/workload-bindings/:id/suspend',
+    requireScmePermission(
+      PLATFORM_PERMISSIONS.scmeCredentialsRevoke,
+      'scme_workload_binding_suspend',
+      'scme_workload_binding'
+    ),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const record = await service.suspendSchoolWorkloadBinding(
+          String(req.params.id),
+          String(req.body?.reason || ''),
+          actor
+        );
+        res.json({ success: true, data: record });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/workload-bindings/:id/resume',
+    requireScmePermission(
+      PLATFORM_PERMISSIONS.scmeCredentialsManage,
+      'scme_workload_binding_resume',
+      'scme_workload_binding'
+    ),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const record = await service.resumeSchoolWorkloadBinding(
+          String(req.params.id),
+          String(req.body?.reason || ''),
+          actor,
+          req.body?.piamApproval
+        );
+        res.json({ success: true, data: record });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/workload-bindings/:id/revoke',
+    requireScmePermission(
+      PLATFORM_PERMISSIONS.scmeCredentialsRevoke,
+      'scme_workload_binding_revoke',
+      'scme_workload_binding'
+    ),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const record = await service.revokeSchoolWorkloadBinding(
+          String(req.params.id),
+          String(req.body?.reason || ''),
+          actor,
+          req.body?.piamApproval
+        );
+        res.json({ success: true, data: record });
       } catch (err) {
         handleScmeError(res, err, req);
       }

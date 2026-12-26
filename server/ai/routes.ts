@@ -131,11 +131,25 @@ function normalizeRequestEnvelope(
     payload = rest;
   }
 
+  const headerTenantId =
+    typeof req.headers['x-tenant-id'] === 'string' && req.headers['x-tenant-id'].trim()
+      ? req.headers['x-tenant-id'].trim()
+      : undefined;
+  if (typeof body.tenantId === 'string' && headerTenantId && body.tenantId !== headerTenantId) {
+    throw new AiGatewayError(
+      'TENANT_ISOLATION_VIOLATION',
+      'Tenant ID header and request body do not match.',
+      403
+    );
+  }
+  const effectiveRequestedTenantId =
+    typeof body.tenantId === 'string' ? body.tenantId : headerTenantId;
+
   return {
     applicationId,
     capability,
     ...(taskType ? { taskType } : {}),
-    ...(typeof body.tenantId === 'string' ? { tenantId: body.tenantId } : {}),
+    ...(effectiveRequestedTenantId ? { tenantId: effectiveRequestedTenantId } : {}),
     ...(typeof body.applicationInstanceId === 'string'
       ? { applicationInstanceId: body.applicationInstanceId }
       : headerInstanceId

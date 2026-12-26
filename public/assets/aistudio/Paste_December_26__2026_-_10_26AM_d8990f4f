@@ -1,0 +1,591 @@
+AI STUDIO IMPLEMENTATION PROMPT
+
+Curriculum Server — F0/SIRAT and SCME Security Boundary Management Integration
+
+1. IMPLEMENTATION OBJECTIVE
+
+Upgrade the Curriculum Server platform to establish a formally integrated, enforceable security relationship between:
+
+- F0 — SIRAT (School Instance IAM and Authentication), the mandatory school-level identity, authentication and authorization foundation.
+- SCME — Secrets and Cryptographic Management Engine, the central security authority responsible for protecting and authorizing access to secrets, credentials and cryptographic resources.
+
+The objective is to make SCME the trusted security boundary governing how F0 obtains and uses the credentials and cryptographic resources required to operate each school's authentication and identity infrastructure.
+
+F0 must retain its existing functions and remain the actual school-level identity and authentication engine.
+
+SCME must remain the central security authority. It must not become the school's authentication engine, user directory or replacement for F0.
+
+This is an integration and upgrade of existing platform capabilities, not a request to build duplicate security systems.
+
+2. MANDATORY REPOSITORY INVESTIGATION BEFORE IMPLEMENTATION
+
+Inspect the entire existing Curriculum Server repository before making changes.
+
+Identify and map the existing implementations of:
+
+1. F0/SIRAT and its feature registration.
+2. SCME services, routes, types, persistence, credential lifecycle and access policies.
+3. School identity and authentication services.
+4. School security database provisioning and connection management.
+5. School-instance provisioning lifecycle and commissioning.
+6. Central IAM and platform identity services.
+7. PIAM and privileged-access approval workflows.
+8. CS-IIME and its infrastructure orchestration responsibilities.
+9. Existing tenant isolation, audit and authorization engines.
+10. Existing secrets-management and cryptographic adapters.
+11. School feature activation and dependency management.
+12. Database migrations, repositories and connection pools.
+13. Cloud Run service identities, deployment configurations and Cloud Build pipelines.
+14. Existing security tests, provisioning tests and acceptance tests.
+
+Produce an initial architecture and capability assessment identifying:
+
+- What already exists and works.
+- What exists but is incomplete.
+- What is duplicated or inconsistently implemented.
+- What is missing.
+- Which existing components should be extended.
+- Which existing interfaces and contracts must be preserved.
+
+Do not assume that a documented capability is implemented. Verify its actual code, persistence, execution path and tests.
+
+Do not begin by replacing existing engines or creating new architecture.
+
+3. TARGET SECURITY ARCHITECTURE
+
+Establish the following responsibility relationship:
+
+Central Curriculum Server security authority
+
+SCME provides the central security boundary for authorized access to secrets and cryptographic resources.
+
+School-instance security authority
+
+F0/SIRAT consumes SCME-governed security resources and operates the school's local identity and authentication system.
+
+School features
+
+F1–F15 and subsequent school-instance features consume the identity and authorization context established by F0.
+
+The relationship must follow this architecture:
+
+"Central IAM / PIAM / CS-IIME"
+
+↓
+
+"SCME — Central Secrets and Cryptographic Security Authority"
+
+↓
+
+"F0 / SIRAT — School Identity, Authentication and Authorization"
+
+↓
+
+"School Users, Memberships, Roles, Permissions and Sessions"
+
+↓
+
+"F1–F15 and Other Authorized School Features"
+
+This is a logical responsibility model. Preserve the repository's actual service boundaries and communication mechanisms rather than introducing unnecessary services.
+
+4. SCME RESPONSIBILITIES
+
+SCME must remain responsible for:
+
+1. Central registration and verification of trusted consuming workloads.
+2. Secure authorization of workload access to credentials and cryptographic resources.
+3. School-specific security resource ownership and tenant binding.
+4. Credential registration, validation, activation, suspension, rotation and revocation.
+5. Cryptographic key access and lifecycle management.
+6. Enforcement of access policies and approved purposes.
+7. Credential lease and access-duration restrictions where applicable.
+8. Security event logging, access auditing and suspicious-access alerts.
+9. Integration with PIAM for privileged or exceptional access approvals.
+10. Enforcement of central platform security policies.
+
+SCME must support school-specific credential and cryptographic resource authorization without exposing platform-level master secrets to individual schools.
+
+4.1 Mandatory tenant-bound authorization
+
+Every school-owned credential and security resource must be associated with a verifiable school identity.
+
+Authorization must bind together:
+
+- Verified workload identity.
+- Registered school/tenant identity.
+- Authorized consuming service.
+- Credential or cryptographic resource.
+- Permitted purpose.
+- Environment.
+- Applicable approval and lease constraints.
+
+Do not trust a "tenantId", "schoolId" or equivalent value supplied independently in a request body, URL parameter or header.
+
+The school identity must be established through a trusted, verifiable binding to the authenticated workload.
+
+If the existing architecture uses a shared service account for multiple school instances, do not assume that the shared service account alone establishes school identity. Implement or reuse a secure tenant-bound workload assertion or broker mechanism, or another verifiable identity-binding mechanism supported by the existing architecture.
+
+Do not introduce a new service account for every school without first evaluating the existing identity architecture and its security and operational implications.
+
+4.2 Mandatory policy enforcement
+
+A school-owned credential must not be accessible merely because it exists or because a workload is authenticated.
+
+A matching, active and valid authorization policy must be mandatory.
+
+Missing policies, ambiguous policies, tenant mismatches, revoked identities, suspended credentials, invalid workload assertions and unauthorized purposes must fail closed.
+
+Review existing SCME policy matching and authorization logic. In particular, verify that policy restrictions are enforced even when no matching policy is found.
+
+Do not permit a no-policy or incomplete-policy condition to become implicit authorization.
+
+5. F0/SIRAT RESPONSIBILITIES
+
+F0 remains the actual school-level identity and authentication system.
+
+Preserve all existing F0 functionality, including:
+
+- School-local user identity lifecycle.
+- User registration and account management.
+- Authentication.
+- Password and credential management.
+- School memberships.
+- Roles and role-based access control.
+- Permissions and authorization.
+- Multi-factor authentication.
+- Session creation, validation, expiry and revocation.
+- School-level tenant isolation.
+- Authentication and authorization audit records.
+- Integration with downstream school features.
+
+Do not remove, replace, weaken or transfer these responsibilities to SCME.
+
+5.1 Upgrade F0 to consume SCME security resources
+
+Upgrade F0 so that it:
+
+1. Establishes its trusted workload identity.
+2. Identifies the school instance it is authorized to operate.
+3. Obtains authorization from SCME before accessing the school's protected security resources.
+4. Obtains the required school-specific database credentials and cryptographic resources through the approved SCME integration.
+5. Uses those resources to operate the school's local identity and authentication infrastructure.
+6. Maintains its own local identity records, memberships, roles, permissions and sessions.
+7. Records relevant security and access events.
+8. Handles credential rotation and revocation securely.
+9. Rejects unauthorized or cross-school resource access.
+10. Provides verified identity and authorization context to downstream features through existing platform contracts.
+
+F0 must never receive unrestricted access to SCME's central database, master keys or platform-wide secrets.
+
+5.2 Keep ordinary authentication local
+
+SCME must not become a dependency for every school user login or ordinary permission check.
+
+The intended operational model is:
+
+- SCME authorizes F0's trusted workload to access the required security resources.
+- F0 securely obtains and maintains authorized access to those resources.
+- F0 performs normal school-user authentication and authorization locally.
+- SCME remains responsible for central credential and cryptographic access governance.
+
+Implement appropriate secure credential caching and rotation handling without allowing revoked or expired access to remain usable beyond authorized limits.
+
+6. SCHOOL SECURITY DATABASE BOUNDARY
+
+Establish a clearly enforced security database boundary for every school instance.
+
+The security database must contain or support the school-local identity and authentication records required by F0.
+
+Requirements:
+
+1. Each school must have independently scoped security data.
+2. One school's F0 instance must never access another school's security records.
+3. Credentials used by F0 must be authorized specifically for the relevant school.
+4. Database connection credentials must not be exposed to browsers or frontend applications.
+5. Cryptographic material must remain protected by the approved SCME boundary.
+6. Security database access must be auditable.
+7. Database credentials must support rotation and revocation.
+8. Missing or invalid security database credentials must prevent F0 from operating in an insecure state.
+
+Preserve the database topology actually established by the repository and approved architecture.
+
+Do not invent a new database topology or migrate databases merely to satisfy this prompt.
+
+In particular:
+
+- Preserve the central Curriculum Server database on its existing Supabase PostgreSQL allocation.
+- Preserve the dedicated SCME Cloud SQL PostgreSQL instance as a separately secured central security database.
+- Preserve the existing approved architecture for Curriculum Flow school databases.
+- Do not share the SCME database with school databases.
+- Do not use the SCME database as the storage location for school-user authentication records.
+
+If the repository's school security database arrangement is incomplete, implement the code-level interfaces, provisioning contracts and validation gates needed to establish it, but identify any infrastructure decision or provisioning activity requiring human approval.
+
+7. SCHOOL PROVISIONING INTEGRATION
+
+Integrate F0 and SCME into the existing school-instance provisioning lifecycle.
+
+F0 must be automatically provisioned as a mandatory foundational component for every school instance.
+
+It must not depend on:
+
+- A school's subscription to F1–F15.
+- A school purchasing optional features.
+- A feature-specific commercial entitlement.
+- A discretionary school administrator activation.
+
+The provisioning workflow must establish the following sequence, adapting it to the actual repository's existing orchestration model:
+
+Stage 1 — School identity establishment
+
+- Create or establish the canonical school/tenant identity.
+- Establish the trusted relationship between the school and its provisioning record.
+
+Stage 2 — Security database readiness
+
+- Establish the school's approved security database resource.
+- Apply required database migrations.
+- Verify database connectivity and isolation.
+
+Stage 3 — Trusted workload identity
+
+- Establish the F0 runtime workload identity.
+- Bind that identity to the intended school through a verifiable mechanism.
+
+Stage 4 — SCME registration
+
+- Register or verify the school-specific security resource ownership.
+- Register the trusted F0 workload binding.
+- Establish mandatory school-specific access policies.
+- Configure credential and cryptographic resource authorization.
+
+Stage 5 — F0 security bootstrap
+
+- Obtain authorized database credentials and required cryptographic resources through SCME.
+- Initialize F0.
+- Verify school-local identity persistence.
+- Verify authentication and authorization functions.
+
+Stage 6 — Security acceptance
+
+- Verify tenant isolation.
+- Verify credential authorization.
+- Verify audit events.
+- Verify rotation and revocation handling.
+- Verify that unauthorized access is denied.
+
+Stage 7 — School activation
+
+Only after all mandatory F0 and SCME security acceptance checks pass may the school instance become production-active.
+
+Integrate this sequence into the existing provisioning lifecycle rather than creating an independent parallel provisioning engine.
+
+8. DOWNSTREAM FEATURE DEPENDENCIES
+
+Make F0 a mandatory foundational dependency for all school-instance features.
+
+F1–F15 and future school-instance features must not become operational before F0 has successfully completed its security commissioning.
+
+Use the existing feature registry, dependency graph, activation engine and capability registry wherever available.
+
+The dependency system must distinguish:
+
+- Feature code deployed.
+- Feature provisioned.
+- Feature configured.
+- Feature security dependencies satisfied.
+- Feature activated and operational.
+
+A deployed feature must not be treated as operational merely because its service or code exists.
+
+Where a feature requires access to protected school data, it must receive an appropriately authorized school identity and permission context from F0.
+
+Do not allow downstream features to independently bypass F0 or establish competing school authentication systems.
+
+9. CENTRAL IAM, PIAM AND CS-IIME INTEGRATION
+
+Preserve the existing responsibilities of the platform's central governance and infrastructure components.
+
+- Central IAM: platform-level identities and service authentication.
+- PIAM: privileged access governance, approvals and exceptional authorization.
+- CS-IIME: infrastructure and execution orchestration under approved governance.
+- SCME: secrets, credentials, cryptographic resources and security-boundary authorization.
+- F0/SIRAT: school-local identity, authentication and authorization.
+
+Integrate their interfaces where necessary.
+
+Do not merge these systems into one engine.
+
+Ensure that privileged actions involving school security credentials, cryptographic resources or security-boundary changes follow the appropriate approval and audit requirements.
+
+10. SECURITY LIFECYCLE MANAGEMENT
+
+Implement or extend lifecycle integration for:
+
+- School creation.
+- School security initialization.
+- F0 registration.
+- Credential issuance.
+- Credential activation.
+- Credential rotation.
+- Credential suspension.
+- Credential revocation.
+- School suspension.
+- School reactivation.
+- School decommissioning.
+- Security database replacement or recovery.
+
+Ensure that school suspension or decommissioning triggers the appropriate security-boundary actions.
+
+A revoked or suspended school workload must not retain usable access merely because it previously obtained credentials.
+
+Where temporary credential caching is necessary, establish bounded expiry, refresh and revocation behavior.
+
+Do not log plaintext credentials, secret values, private keys, tokens or sensitive authentication payloads.
+
+11. FAILURE HANDLING AND SECURITY ACCEPTANCE
+
+Implement explicit failure states and meaningful audit evidence.
+
+The following conditions must prevent school activation or protected-resource access:
+
+- F0 is missing or incorrectly configured.
+- School identity cannot be verified.
+- Workload identity cannot be authenticated.
+- Tenant binding cannot be verified.
+- Required SCME authorization policy is missing.
+- Credential ownership does not match the school.
+- Credential is expired, suspended or revoked.
+- Required cryptographic resources are unavailable.
+- Security database connection cannot be established securely.
+- Required security migrations have not completed.
+- Cross-tenant isolation cannot be demonstrated.
+
+Do not silently bypass these controls to allow provisioning to continue.
+
+Provide actionable failure codes and recovery paths.
+
+12. MANDATORY SECURITY TESTS
+
+Create or extend automated tests for the following scenarios.
+
+Test scenario| Required outcome
+School A F0 accesses School A security database| Allowed when authorized
+School A F0 attempts School B access| Denied
+School A supplies a forged School B tenant ID| Denied
+Unregistered F0 workload requests credentials| Denied
+Shared service identity has no verified tenant binding| Denied
+School-owned credential has no matching policy| Denied
+F0 requests a platform-level master secret| Denied
+Suspended school workload requests credentials| Denied
+Revoked credential is reused| Denied
+Expired credential is reused| Denied
+Unauthorized purpose is requested| Denied
+Valid F0 workload requests its authorized school credential| Allowed
+F0 is not commissioned| School activation denied
+F0 authentication works after successful bootstrap| Allowed
+SCME is temporarily unavailable during bootstrap| Bootstrap fails safely
+SCME is temporarily unavailable during ordinary local authentication| Existing valid local operation follows the approved resilience policy without unauthorized re-bootstrap
+
+Also test:
+
+- Credential rotation.
+- Session revocation.
+- Security database isolation.
+- Audit completeness.
+- PIAM approval enforcement.
+- Provisioning retries and idempotency.
+- Partial provisioning rollback.
+- School suspension and reactivation.
+- Downstream feature activation gates.
+
+Ensure that positive tests do not substitute for negative security tests.
+
+13. API, DATA AND MIGRATION REQUIREMENTS
+
+Inspect existing SCME and F0 API contracts before changing them.
+
+Extend existing contracts wherever possible.
+
+Any new API or data structure must have a clearly documented purpose and must not duplicate existing functionality.
+
+Where schema changes are required:
+
+- Create versioned migrations using the repository's established migration framework.
+- Preserve existing records.
+- Provide appropriate indexes and constraints.
+- Enforce tenant ownership and authorization invariants.
+- Ensure migrations are safe to retry where the migration framework supports it.
+- Provide rollback or recovery guidance.
+- Test against the actual database engine and supported connection configuration.
+
+Do not introduce a new ORM, database abstraction, identity provider or secrets-management framework without demonstrating that the existing platform cannot meet the requirement.
+
+14. FRONTEND AND BROWSER SECURITY
+
+The SCME security boundary is strictly server-side.
+
+Never expose to school browsers or frontend applications:
+
+- SCME credentials.
+- SCME database connections.
+- Platform master secrets.
+- Private cryptographic keys.
+- Raw school security database credentials.
+- Privileged workload tokens.
+- Internal SCME authorization endpoints.
+
+Frontend applications must communicate with authorized application backends.
+
+F0 and backend services must enforce authorization server-side.
+
+15. GCP AND DEPLOYMENT GOVERNANCE
+
+Preserve the approved Google Cloud architecture.
+
+- Cloud Build is the authoritative build, validation and deployment execution component.
+- GitHub is the source-code repository only.
+- Do not introduce GitHub Actions or GitHub Actions-based deployment.
+- Preserve the approved Cloud Run service boundaries.
+- Preserve internal-only SCME access.
+- Use Google OIDC workload authentication for authorized backend-to-SCME communication.
+- Do not expose SCME publicly.
+- Do not introduce unnecessary service accounts or broad IAM permissions.
+- Use least-privilege IAM and purpose-specific access.
+
+This assignment authorizes repository-level implementation and local validation only.
+
+It does not authorize:
+
+- Creating or modifying live GCP resources.
+- Provisioning Cloud SQL instances.
+- Changing production IAM bindings.
+- Creating or rotating production secrets.
+- Deploying Cloud Run services.
+- Executing production migrations.
+- Activating school instances.
+
+Identify any required cloud-side changes as explicit approval items, with the exact resource, permission, purpose and expected effect.
+
+SCME must not be deployed until its required OIDC configuration and end-to-end workload authentication have been configured and tested.
+
+16. DOCUMENTATION AND ARCHITECTURE RECORDS
+
+Update the relevant technical documentation to establish:
+
+1. The formal F0/SIRAT and SCME responsibility boundary.
+2. The school security database architecture.
+3. The trusted workload identity and tenant-binding model.
+4. SCME authorization and credential lifecycle contracts.
+5. F0 bootstrap and ordinary authentication lifecycle.
+6. School provisioning dependencies.
+7. Downstream feature activation requirements.
+8. Security failure and recovery behavior.
+9. Security acceptance tests.
+10. Cloud-side prerequisites requiring approval.
+
+Document the distinction between:
+
+- Central platform security.
+- School-local authentication.
+- School-local security database.
+- School feature authorization.
+
+Do not describe planned infrastructure as deployed infrastructure.
+
+17. IMPLEMENTATION RULES
+
+Apply these rules throughout the implementation:
+
+1. Reuse existing engines, registries, services, adapters, migrations and orchestration components.
+2. Preserve all working F0 and SCME functionality.
+3. Do not create duplicate identity, authentication, authorization or secrets-management systems.
+4. Do not weaken existing security controls to make tests pass.
+5. Do not introduce hardcoded credentials or insecure fallback behavior.
+6. Do not trust client-supplied tenant identity.
+7. Do not expose central secrets to school instances.
+8. Do not make SCME responsible for ordinary school-user authentication.
+9. Do not make F0 optional.
+10. Do not activate downstream school features before F0 security acceptance.
+11. Keep all changes minimal, traceable and reversible.
+12. Do not make live cloud changes without explicit approval.
+
+Where the existing architecture cannot safely support a requirement, explain the limitation and propose the smallest compatible architectural change instead of silently inventing a solution.
+
+18. REQUIRED IMPLEMENTATION DELIVERABLES
+
+At completion, provide:
+
+A. Initial repository findings
+
+- Existing F0 capabilities.
+- Existing SCME capabilities.
+- Existing provisioning integration.
+- Existing database architecture.
+- Identified gaps and risks.
+
+B. Target architecture
+
+- Updated security responsibility diagram.
+- Workload identity and tenant-binding explanation.
+- F0-to-SCME interaction sequence.
+- School security database access model.
+
+C. Implementation record
+
+- Files created.
+- Files modified.
+- Existing components reused.
+- New interfaces or contracts introduced.
+- Database migrations added or changed.
+- Provisioning and feature-dependency changes.
+
+D. Security validation
+
+- Tests added.
+- Tests executed.
+- Actual test results.
+- Cross-tenant isolation evidence.
+- Credential authorization evidence.
+- Provisioning acceptance evidence.
+
+E. Deployment readiness
+
+- Cloud Build changes, if necessary.
+- Required environment variables and secret references.
+- OIDC prerequisites.
+- Required IAM permissions.
+- Infrastructure changes requiring human approval.
+
+F. Outstanding issues
+
+- Incomplete implementation areas.
+- Infrastructure dependencies.
+- Security risks.
+- Manual approval requirements.
+- Any tests not executed and why.
+
+19. FINAL ACCEPTANCE CRITERIA
+
+The implementation is acceptable only when repository evidence demonstrates all of the following:
+
+1. F0/SIRAT remains the mandatory school-level identity and authentication foundation.
+2. Existing F0 functions are preserved.
+3. SCME is the central authority governing authorized access to school security credentials and cryptographic resources.
+4. School identity is cryptographically or otherwise verifiably bound to the authorized F0 workload.
+5. SCME authorization is mandatory and fails closed.
+6. F0 can access only its own school's authorized security resources.
+7. F0 operates normal school-user authentication locally.
+8. School authentication records remain outside SCME's central security database.
+9. Every school instance must pass F0 and SCME security commissioning before activation.
+10. Downstream school features cannot bypass F0.
+11. Credential rotation, suspension and revocation are enforced.
+12. Security events are auditable.
+13. Cross-school isolation tests pass.
+14. Existing platform functionality and regression tests remain intact.
+15. Cloud Build remains the sole authoritative deployment mechanism.
+
+Final instruction: Implement the verified repository-level changes required to establish this architecture. Do not stop after producing a proposal or architecture document. However, do not perform live cloud provisioning, production deployment or privileged infrastructure mutations. Clearly distinguish implemented code, tested behavior, configured infrastructure and outstanding approval-dependent work.
+
+The desired outcome is a Curriculum Server platform in which SCME securely governs the security boundary, F0/SIRAT operates each school's identity and authentication system, and every school-instance feature operates within that enforced security relationship.

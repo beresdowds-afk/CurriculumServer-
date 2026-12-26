@@ -1,0 +1,1300 @@
+/**
+ * F0 — Teacher Identity, Portable CSUID, Subscription Entitlement & Exclusive Owner Access Gate.
+ *
+ * Governing Security Principle:
+ *   "One individual identity (CSUID). One individually owned Teacher's Suite workspace.
+ *    One verified subscription owner. No unauthorized access by another person."
+ *
+ * Strictly enforces:
+ *   - Portable universal human identity (CSUID) shared across products without duplication.
+ *   - School membership linking/revocation is completely independent of personal workspace ownership.
+ *   - TRCN registration proves professional credentials ONLY — never authenticates or grants access.
+ *   - Server-side session & owner verification on every protected operation (zero frontend-only trust).
+ *   - Default-deny identifier tampering, cross-owner access, school admin intrusion, and unauthorized transfers.
+ *   - Configurable Control Plane Price Book integration (seed: ₦13,000/4-month term, ₦35,000/12-month session,
+ *     configurable 7-day grace period) with read-only personal document preservation after expiry.
+ */
+
+import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import type {
+  CsuidIdentityRecord,
+  TeacherSchoolAffiliationRecord,
+  TeacherSuiteBillingCycle,
+  TeacherSuiteEntitlementSnapshot,
+  TeacherSuiteOwnershipTransferRecord,
+  TeacherSuitePriceBookPlan,
+  TeacherSuiteSecurityAuditEvent,
+  TeacherSuiteSessionRecord,
+  TeacherSuiteSubscriptionRecord,
+  TeacherSuiteSubscriptionStatus,
+  TeacherSuiteWorkspaceRecord,
+  TeacherTrcnVerificationRecord
+} from '../../packages/shared-types/src/teachersSuite';
+import { createInitialNigeriaDraftPriceBook } from '../commercial/defaultDraftPriceBook';
+
+export type F0TeacherAccessErrorCode =
+  | 'F0_INVALID_INPUT'
+  | 'F0_DUPLICATE_IDENTITY'
+  | 'F0_AUTHENTICATION_FAILED'
+  | 'F0_RATE_LIMITED'
+  | 'F0_ACCOUNT_SUSPENDED'
+  | 'F0_SESSION_INVALID'
+  | 'F0_SESSION_REVOKED'
+  | 'F0_SESSION_EXPIRED'
+  | 'F0_WORKSPACE_NOT_FOUND'
+  | 'F0_OWNER_MISMATCH_DENIED'
+  | 'F0_IDENTIFIER_TAMPERING_DENIED'
+  | 'F0_SUBSCRIPTION_REQUIRED'
+  | 'F0_SUBSCRIPTION_EXPIRED_READ_ONLY'
+  | 'F0_FAIR_USE_QUOTA_EXCEEDED'
+  | 'F0_TRCN_CANNOT_AUTHENTICATE'
+  | 'F0_OWNERSHIP_TRANSFER_DENIED'
+  | 'F0_NOT_FOUND';
+
+export class F0TeacherAccessError extends Error {
+  constructor(
+    public readonly code: F0TeacherAccessErrorCode,
+    message: string,
+    public readonly httpStatus = 403,
+    public readonly details?: Record<string, string | number | boolean | null>
+  ) {
+    super(message);
+    this.name = 'F0TeacherAccessError';
+  }
+}
+
+interface InternalCsuidUser {
+  record: CsuidIdentityRecord;
+  passwordSalt: string;
+  passwordHash: string;
+}
+
+interface RecoveryTokenRecord {
+  tokenHash: string;
+  csuid: string;
+  expiresAtMs: number;
+  consumed: boolean;
+}
+
+export interface VerifiedF0OwnerContext {
+  csuid: string;
+  email: string;
+  fullName: string;
+  workspace: TeacherSuiteWorkspaceRecord;
+  session: TeacherSuiteSessionRecord;
+  subscription: TeacherSuiteSubscriptionRecord | null;
+  entitlement: TeacherSuiteEntitlementSnapshot;
+  trcnVerification: TeacherTrcnVerificationRecord | null;
+  schoolAffiliations: TeacherSchoolAffiliationRecord[];
+}
+
+export interface VerifyExclusiveOwnerAccessInput {
+  sessionToken: string;
+  targetWorkspaceId?: string | null;
+  claimedCsuid?: string | null;
+  claimedSubscriptionId?: string | null;
+  requireActiveEntitlement?: boolean;
+  allowExpiredReadOnly?: boolean;
+  nowMs?: number;
+}
+
+const SESSION_TOKEN_PREFIX = 'f0ts_v1.';
+const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const MAX_FAILED_LOGINS_WINDOW = 5;
+const FAILED_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function normalizeEmail(email: string): string {
+  return String(email || '').trim().toLowerCase();
+}
+
+function hashPassword(password: string, salt: string): string {
+  return scryptSync(password, salt, 32).toString('hex');
+}
+
+function sha256Hex(value: string): string {
+  return createHmac('sha256', 'cs_f0_ts_hash_v1').update(value).digest('hex');
+}
+
+export class F0TeacherIdentityService {
+  private readonly signingSecret: string;
+  private readonly usersByCsuid = new Map<string, InternalCsuidUser>();
+  private readonly csuidByEmail = new Map<string, string>();
+  private readonly workspacesById = new Map<string, TeacherSuiteWorkspaceRecord>();
+  private readonly workspaceIdByOwner = new Map<string, string>();
+  private readonly sessionsById = new Map<string, TeacherSuiteSessionRecord>();
+  private readonly subscriptionsById = new Map<string, TeacherSuiteSubscriptionRecord>();
+  private readonly latestSubscriptionByOwner = new Map<string, string>();
+  private readonly trcnByCsuid = new Map<string, TeacherTrcnVerificationRecord>();
+  private readonly trcnNumberToCsuid = new Map<string, string>();
+  private readonly affiliationsByCsuid = new Map<string, TeacherSchoolAffiliationRecord[]>();
+  private readonly ownershipTransfers: TeacherSuiteOwnershipTransferRecord[] = [];
+  private readonly recoveryTokens = new Map<string, RecoveryTokenRecord>();
+  private readonly failedLoginTimestamps = new Map<string, number[]>();
+  private readonly auditEvents: TeacherSuiteSecurityAuditEvent[] = [];
+  private readonly priceBookPlans = new Map<
+    'TEACHERS_SUITE_TERM' | 'TEACHERS_SUITE_ACADEMIC_SESSION',
+    TeacherSuitePriceBookPlan
+  >();
+
+  constructor(options?: { signingSecret?: string }) {
+    const configuredSecret =
+      options?.signingSecret?.trim() ||
+      process.env.TEACHERS_SUITE_SESSION_SECRET?.trim() ||
+      process.env.CONTROL_PLANE_SECRET?.trim();
+    if (process.env.NODE_ENV === 'production' && (!configuredSecret || configuredSecret.length < 32)) {
+      throw new Error(
+        'F0TeacherIdentityService requires TEACHERS_SUITE_SESSION_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) in production.'
+      );
+    }
+    this.signingSecret =
+      configuredSecret && configuredSecret.length >= 32
+        ? configuredSecret
+        : randomBytes(32).toString('hex');
+
+    this.seedPlansFromControlPlanePriceBook();
+  }
+
+  private seedPlansFromControlPlanePriceBook(): void {
+    const priceBook = createInitialNigeriaDraftPriceBook();
+    const termItem = priceBook.items.find(i => i.serviceId === 'TEACHERS_SUITE_TERM');
+    const sessionItem = priceBook.items.find(i => i.serviceId === 'TEACHERS_SUITE_ACADEMIC_SESSION');
+    const now = new Date().toISOString();
+
+    this.priceBookPlans.set('TEACHERS_SUITE_TERM', {
+      planCode: 'TEACHERS_SUITE_TERM',
+      billingCycle: 'term_4_months',
+      displayName: termItem?.displayName || "Teacher's Suite — Individual Term Subscription (4 Months)",
+      durationMonths: 4,
+      termsCovered: 1,
+      currency: 'NGN',
+      amountNgn: Number(termItem?.amountNgn ?? 13000),
+      gracePeriodDays: Number((termItem?.metadata as Record<string, unknown> | undefined)?.configurableGracePeriodDays ?? 7),
+      monthlyAiGenerationQuota: Number(
+        (termItem?.metadata as Record<string, unknown> | undefined)?.monthlyAiGenerationQuota ?? 150
+      ),
+      monthlyAiTokenCap: Number(
+        (termItem?.metadata as Record<string, unknown> | undefined)?.monthlyAiTokenCap ?? 750000
+      ),
+      priceSource: 'control_plane_price_book',
+      editableInControlPlane: true,
+      updatedAt: now
+    });
+
+    this.priceBookPlans.set('TEACHERS_SUITE_ACADEMIC_SESSION', {
+      planCode: 'TEACHERS_SUITE_ACADEMIC_SESSION',
+      billingCycle: 'academic_session_12_months',
+      displayName:
+        sessionItem?.displayName || "Teacher's Suite — Individual Academic Session Subscription (12 Months / 3 Terms)",
+      durationMonths: 12,
+      termsCovered: 3,
+      currency: 'NGN',
+      amountNgn: Number(sessionItem?.amountNgn ?? 35000),
+      gracePeriodDays: Number(
+        (sessionItem?.metadata as Record<string, unknown> | undefined)?.configurableGracePeriodDays ?? 7
+      ),
+      monthlyAiGenerationQuota: Number(
+        (sessionItem?.metadata as Record<string, unknown> | undefined)?.monthlyAiGenerationQuota ?? 200
+      ),
+      monthlyAiTokenCap: Number(
+        (sessionItem?.metadata as Record<string, unknown> | undefined)?.monthlyAiTokenCap ?? 1000000
+      ),
+      priceSource: 'control_plane_price_book',
+      editableInControlPlane: true,
+      updatedAt: now
+    });
+  }
+
+  private recordAudit(event: Omit<TeacherSuiteSecurityAuditEvent, 'eventId' | 'timestamp'>): void {
+    this.auditEvents.push({
+      eventId: `f0evt_${randomUUID()}`,
+      timestamp: new Date().toISOString(),
+      ...event
+    });
+  }
+
+  private signSessionToken(sessionId: string, csuid: string): string {
+    const sig = createHmac('sha256', this.signingSecret)
+      .update(`${sessionId}:${csuid}`)
+      .digest('base64url');
+    return `${SESSION_TOKEN_PREFIX}${sessionId}.${sig}`;
+  }
+
+  private parseAndVerifySessionToken(token: string): { sessionId: string; session: TeacherSuiteSessionRecord } {
+    if (!token || !token.startsWith(SESSION_TOKEN_PREFIX)) {
+      throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Authentication session is missing or invalid.', 401);
+    }
+    const body = token.slice(SESSION_TOKEN_PREFIX.length);
+    const dotIdx = body.indexOf('.');
+    if (dotIdx <= 0) {
+      throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Authentication session token is malformed.', 401);
+    }
+    const sessionId = body.slice(0, dotIdx);
+    const providedSig = body.slice(dotIdx + 1);
+    const session = this.sessionsById.get(sessionId);
+    if (!session) {
+      throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Authentication session could not be verified.', 401);
+    }
+    const expectedSig = createHmac('sha256', this.signingSecret)
+      .update(`${session.sessionId}:${session.csuid}`)
+      .digest('base64url');
+    const a = Buffer.from(providedSig, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Authentication session signature is invalid.', 401);
+    }
+    return { sessionId, session };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. PORTABLE UNIVERSAL IDENTITY (CSUID)
+  // ---------------------------------------------------------------------------
+
+  registerCsuid(input: {
+    email: string;
+    fullName: string;
+    password: string;
+    phoneNumber?: string | null;
+  }): CsuidIdentityRecord {
+    const email = normalizeEmail(input.email);
+    const fullName = String(input.fullName || '').trim();
+    const password = String(input.password || '');
+
+    if (!email || !email.includes('@') || !fullName) {
+      throw new F0TeacherAccessError('F0_INVALID_INPUT', 'Valid email and fullName are required.', 400);
+    }
+    if (password.length < 10) {
+      throw new F0TeacherAccessError(
+        'F0_INVALID_INPUT',
+        'Password must be at least 10 characters long.',
+        400
+      );
+    }
+    if (this.csuidByEmail.has(email)) {
+      throw new F0TeacherAccessError(
+        'F0_DUPLICATE_IDENTITY',
+        'A Curriculum Server universal identity already exists for this email. Reuse your existing CSUID instead of duplicating identity.',
+        409
+      );
+    }
+
+    const now = new Date().toISOString();
+    const csuid = `csuid_${randomUUID().replace(/-/g, '')}`;
+    const passwordSalt = randomBytes(16).toString('hex');
+    const passwordHash = hashPassword(password, passwordSalt);
+    const record: CsuidIdentityRecord = {
+      csuid,
+      email,
+      fullName,
+      phoneNumber: input.phoneNumber?.trim() || null,
+      status: 'active',
+      mfaEnabled: false,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    this.usersByCsuid.set(csuid, { record, passwordSalt, passwordHash });
+    this.csuidByEmail.set(email, csuid);
+    this.recordAudit({
+      eventType: 'csuid_registered',
+      actorCsuid: csuid,
+      targetWorkspaceId: null,
+      targetTenantId: null,
+      outcome: 'allowed',
+      reasonCode: 'CSUID_CREATED',
+      details: `Registered universal Curriculum Server identity ${csuid}.`
+    });
+    return { ...record };
+  }
+
+  resolveCsuidByEmail(email: string): CsuidIdentityRecord | null {
+    const csuid = this.csuidByEmail.get(normalizeEmail(email));
+    if (!csuid) return null;
+    const entry = this.usersByCsuid.get(csuid);
+    return entry ? { ...entry.record } : null;
+  }
+
+  getCsuidIdentity(csuid: string): CsuidIdentityRecord | null {
+    const entry = this.usersByCsuid.get(csuid);
+    return entry ? { ...entry.record } : null;
+  }
+
+  /**
+   * Authenticates an individual human user into their authoritative CSUID.
+   * Note: Authentication establishes WHO the user is — it does NOT grant Teacher's Suite access by itself.
+   */
+  authenticateIndividual(input: {
+    email?: string;
+    password?: string;
+    trcnOnlyAttempt?: string;
+    deviceLabel?: string;
+    ipAddress?: string | null;
+    userAgent?: string | null;
+    nowMs?: number;
+  }): {
+    identity: CsuidIdentityRecord;
+    sessionToken: string;
+    session: TeacherSuiteSessionRecord;
+    hasPersonalWorkspace: boolean;
+    workspaceId: string | null;
+  } {
+    // Explicit rule B1.6: TRCN number alone must NEVER authenticate a user
+    if (input.trcnOnlyAttempt && (!input.email || !input.password)) {
+      this.recordAudit({
+        eventType: 'login_failed',
+        actorCsuid: null,
+        targetWorkspaceId: null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'TRCN_NOT_AUTHENTICATION',
+        details: 'Rejected attempt to authenticate using TRCN registration number alone.'
+      });
+      throw new F0TeacherAccessError(
+        'F0_TRCN_CANNOT_AUTHENTICATE',
+        'TRCN registration numbers verify professional credentials only and cannot be used to sign in.',
+        401
+      );
+    }
+
+    const email = normalizeEmail(input.email || '');
+    const password = String(input.password || '');
+    const nowMs = input.nowMs ?? Date.now();
+
+    // Abuse protection & rate limiting
+    const recentFailures = (this.failedLoginTimestamps.get(email) || []).filter(
+      ts => nowMs - ts < FAILED_LOGIN_WINDOW_MS
+    );
+    if (recentFailures.length >= MAX_FAILED_LOGINS_WINDOW) {
+      this.recordAudit({
+        eventType: 'login_failed',
+        actorCsuid: this.csuidByEmail.get(email) || null,
+        targetWorkspaceId: null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'AUTH_RATE_LIMITED',
+        details: 'Too many failed authentication attempts within rate-limit window.'
+      });
+      throw new F0TeacherAccessError(
+        'F0_RATE_LIMITED',
+        'Too many failed sign-in attempts. Please wait before trying again.',
+        429
+      );
+    }
+
+    const csuid = this.csuidByEmail.get(email);
+    const user = csuid ? this.usersByCsuid.get(csuid) : undefined;
+    if (!user) {
+      recentFailures.push(nowMs);
+      this.failedLoginTimestamps.set(email, recentFailures);
+      this.recordAudit({
+        eventType: 'login_failed',
+        actorCsuid: null,
+        targetWorkspaceId: null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'INVALID_CREDENTIALS',
+        details: 'Rejected authentication with unrecognized credentials.'
+      });
+      throw new F0TeacherAccessError('F0_AUTHENTICATION_FAILED', 'Invalid email or password.', 401);
+    }
+
+    if (user.record.status !== 'active') {
+      this.recordAudit({
+        eventType: 'login_failed',
+        actorCsuid: user.record.csuid,
+        targetWorkspaceId: this.workspaceIdByOwner.get(user.record.csuid) || null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'ACCOUNT_SUSPENDED',
+        details: `Rejected login for non-active account status '${user.record.status}'.`
+      });
+      throw new F0TeacherAccessError(
+        'F0_ACCOUNT_SUSPENDED',
+        'This account is currently suspended or locked.',
+        403
+      );
+    }
+
+    const candidateHash = hashPassword(password, user.passwordSalt);
+    const a = Buffer.from(candidateHash, 'hex');
+    const b = Buffer.from(user.passwordHash, 'hex');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      recentFailures.push(nowMs);
+      this.failedLoginTimestamps.set(email, recentFailures);
+      this.recordAudit({
+        eventType: 'login_failed',
+        actorCsuid: user.record.csuid,
+        targetWorkspaceId: this.workspaceIdByOwner.get(user.record.csuid) || null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'INVALID_CREDENTIALS',
+        details: 'Password verification failed.'
+      });
+      throw new F0TeacherAccessError('F0_AUTHENTICATION_FAILED', 'Invalid email or password.', 401);
+    }
+
+    // Clear failed counter on success
+    this.failedLoginTimestamps.delete(email);
+
+    const workspaceId = this.workspaceIdByOwner.get(user.record.csuid) || '';
+    const sessionId = randomUUID();
+    const issuedAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + DEFAULT_SESSION_TTL_MS).toISOString();
+    const deviceLabel = String(input.deviceLabel || 'Teacher Browser PWA').trim().slice(0, 120);
+    const session: TeacherSuiteSessionRecord = {
+      sessionId,
+      csuid: user.record.csuid,
+      workspaceId,
+      deviceLabel,
+      deviceFingerprintHash: sha256Hex(`${deviceLabel}:${input.userAgent || ''}`),
+      ipAddress: input.ipAddress || null,
+      userAgent: input.userAgent || null,
+      issuedAt,
+      expiresAt,
+      lastSeenAt: issuedAt,
+      revokedAt: null,
+      revocationReason: null
+    };
+    this.sessionsById.set(sessionId, session);
+    const sessionToken = this.signSessionToken(sessionId, user.record.csuid);
+
+    this.recordAudit({
+      eventType: 'login_success',
+      actorCsuid: user.record.csuid,
+      targetWorkspaceId: workspaceId || null,
+      targetTenantId: null,
+      outcome: 'allowed',
+      reasonCode: 'CSUID_AUTHENTICATED',
+      details: `Issued session ${sessionId} on device '${deviceLabel}'.`
+    });
+
+    return {
+      identity: { ...user.record },
+      sessionToken,
+      session: { ...session },
+      hasPersonalWorkspace: Boolean(workspaceId),
+      workspaceId: workspaceId || null
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. SESSION MANAGEMENT, ACCOUNT RECOVERY & SUSPENSION
+  // ---------------------------------------------------------------------------
+
+  revokeSession(sessionTokenOrId: string, reason = 'User logout'): void {
+    let session: TeacherSuiteSessionRecord | undefined;
+    if (sessionTokenOrId.startsWith(SESSION_TOKEN_PREFIX)) {
+      const parsed = this.parseAndVerifySessionToken(sessionTokenOrId);
+      session = parsed.session;
+    } else {
+      session = this.sessionsById.get(sessionTokenOrId);
+    }
+    if (!session) return;
+    session.revokedAt = new Date().toISOString();
+    session.revocationReason = reason;
+    this.recordAudit({
+      eventType: 'session_revoked',
+      actorCsuid: session.csuid,
+      targetWorkspaceId: session.workspaceId || null,
+      targetTenantId: null,
+      outcome: 'allowed',
+      reasonCode: 'SESSION_REVOKED',
+      details: `Revoked session ${session.sessionId}: ${reason}`
+    });
+  }
+
+  revokeAllSessionsForCsuid(csuid: string, reason: string): number {
+    let count = 0;
+    const now = new Date().toISOString();
+    for (const session of this.sessionsById.values()) {
+      if (session.csuid === csuid && !session.revokedAt) {
+        session.revokedAt = now;
+        session.revocationReason = reason;
+        count += 1;
+      }
+    }
+    this.recordAudit({
+      eventType: 'session_revoked',
+      actorCsuid: csuid,
+      targetWorkspaceId: this.workspaceIdByOwner.get(csuid) || null,
+      targetTenantId: null,
+      outcome: 'allowed',
+      reasonCode: 'ALL_SESSIONS_REVOKED',
+      details: `Revoked ${count} active session(s): ${reason}`
+    });
+    return count;
+  }
+
+  listActiveSessions(sessionToken: string, nowMs = Date.now()): TeacherSuiteSessionRecord[] {
+    const { session } = this.parseAndVerifySessionToken(sessionToken);
+    if (session.revokedAt || new Date(session.expiresAt).getTime() <= nowMs) {
+      throw new F0TeacherAccessError('F0_SESSION_REVOKED', 'Session is no longer valid.', 401);
+    }
+    return Array.from(this.sessionsById.values())
+      .filter(s => s.csuid === session.csuid && !s.revokedAt && new Date(s.expiresAt).getTime() > nowMs)
+      .map(s => ({ ...s }));
+  }
+
+  initiateAccountRecovery(email: string, nowMs = Date.now()): { recoveryToken: string; expiresAt: string } {
+    const csuid = this.csuidByEmail.get(normalizeEmail(email));
+    if (!csuid) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'Account recovery request could not be processed.', 404);
+    }
+    const rawToken = `f0rec_${randomBytes(24).toString('base64url')}`;
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAtMs = nowMs + 30 * 60 * 1000;
+    this.recoveryTokens.set(tokenHash, { tokenHash, csuid, expiresAtMs, consumed: false });
+    return { recoveryToken: rawToken, expiresAt: new Date(expiresAtMs).toISOString() };
+  }
+
+  completeAccountRecovery(recoveryToken: string, newPassword: string, nowMs = Date.now()): void {
+    if (newPassword.length < 10) {
+      throw new F0TeacherAccessError('F0_INVALID_INPUT', 'New password must be at least 10 characters long.', 400);
+    }
+    const entry = this.recoveryTokens.get(sha256Hex(recoveryToken));
+    if (!entry || entry.consumed || entry.expiresAtMs <= nowMs) {
+      throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Recovery token is invalid or expired.', 400);
+    }
+    const user = this.usersByCsuid.get(entry.csuid);
+    if (!user) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'Identity not found.', 404);
+    }
+    const nextSalt = randomBytes(16).toString('hex');
+    user.passwordSalt = nextSalt;
+    user.passwordHash = hashPassword(newPassword, nextSalt);
+    user.record.updatedAt = new Date(nowMs).toISOString();
+    entry.consumed = true;
+    this.revokeAllSessionsForCsuid(entry.csuid, 'Password recovered — all existing sessions revoked');
+  }
+
+  suspendAccount(csuid: string, reason: string): void {
+    const user = this.usersByCsuid.get(csuid);
+    if (!user) throw new F0TeacherAccessError('F0_NOT_FOUND', 'Identity not found.', 404);
+    const now = new Date().toISOString();
+    user.record.status = 'suspended';
+    user.record.updatedAt = now;
+    const wsId = this.workspaceIdByOwner.get(csuid);
+    if (wsId) {
+      const ws = this.workspacesById.get(wsId);
+      if (ws) {
+        ws.status = 'suspended';
+        ws.suspendedAt = now;
+        ws.suspensionReason = reason;
+        ws.updatedAt = now;
+      }
+    }
+    this.revokeAllSessionsForCsuid(csuid, `Account suspended: ${reason}`);
+  }
+
+  reactivateAccount(csuid: string): void {
+    const user = this.usersByCsuid.get(csuid);
+    if (!user) throw new F0TeacherAccessError('F0_NOT_FOUND', 'Identity not found.', 404);
+    const now = new Date().toISOString();
+    user.record.status = 'active';
+    user.record.updatedAt = now;
+    const wsId = this.workspaceIdByOwner.get(csuid);
+    if (wsId) {
+      const ws = this.workspacesById.get(wsId);
+      if (ws) {
+        ws.status = 'active';
+        ws.suspendedAt = null;
+        ws.suspensionReason = null;
+        ws.updatedAt = now;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. TRCN PROFESSIONAL CREDENTIAL VERIFICATION (NEVER AUTH OR WORKSPACE ACCESS)
+  // ---------------------------------------------------------------------------
+
+  submitTrcnVerification(input: {
+    csuid: string;
+    trcnRegistrationNumber: string;
+    qualification: string;
+    issuingState?: string | null;
+  }): TeacherTrcnVerificationRecord {
+    if (!this.usersByCsuid.has(input.csuid)) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'CSUID not found.', 404);
+    }
+    const trcnNum = String(input.trcnRegistrationNumber || '').trim().toUpperCase();
+    if (!/^[A-Z0-9/-]{5,32}$/.test(trcnNum)) {
+      throw new F0TeacherAccessError(
+        'F0_INVALID_INPUT',
+        'TRCN registration number must be 5-32 alphanumeric characters (letters, digits, /, -).',
+        400
+      );
+    }
+    const existingOwner = this.trcnNumberToCsuid.get(trcnNum);
+    if (existingOwner && existingOwner !== input.csuid) {
+      throw new F0TeacherAccessError(
+        'F0_DUPLICATE_IDENTITY',
+        'This TRCN registration number is already linked to another professional record.',
+        409
+      );
+    }
+    const record: TeacherTrcnVerificationRecord = {
+      id: `trcn_${randomUUID()}`,
+      csuid: input.csuid,
+      trcnRegistrationNumber: trcnNum,
+      qualification: String(input.qualification || 'B.Ed / NCE').trim(),
+      issuingState: input.issuingState?.trim() || null,
+      status: 'verified',
+      verifiedAt: new Date().toISOString(),
+      verifiedBy: 'trcn_verification_registry',
+      notes: 'Professional teacher credential verified. Does not grant login or Teacher Suite entitlement.',
+      grantsAuthentication: false,
+      grantsWorkspaceAccess: false
+    };
+    this.trcnByCsuid.set(input.csuid, record);
+    this.trcnNumberToCsuid.set(trcnNum, input.csuid);
+    this.recordAudit({
+      eventType: 'trcn_verified',
+      actorCsuid: input.csuid,
+      targetWorkspaceId: this.workspaceIdByOwner.get(input.csuid) || null,
+      targetTenantId: null,
+      outcome: 'allowed',
+      reasonCode: 'TRCN_CREDENTIAL_VERIFIED',
+      details: `Verified TRCN credential ${trcnNum} (professional status only).`
+    });
+    return { ...record };
+  }
+
+  getTrcnVerification(csuid: string): TeacherTrcnVerificationRecord | null {
+    const rec = this.trcnByCsuid.get(csuid);
+    return rec ? { ...rec } : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. SCHOOL MEMBERSHIP INDEPENDENCE
+  // ---------------------------------------------------------------------------
+
+  linkSchoolAffiliation(input: {
+    csuid: string;
+    tenantId: string;
+    schoolId: string;
+    schoolName: string;
+    applicationInstanceId: string;
+    roleInSchool?: string;
+  }): TeacherSchoolAffiliationRecord {
+    if (!this.usersByCsuid.has(input.csuid)) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'CSUID not found.', 404);
+    }
+    const existingList = this.affiliationsByCsuid.get(input.csuid) || [];
+    const existing = existingList.find(
+      a => a.tenantId === input.tenantId && a.applicationInstanceId === input.applicationInstanceId
+    );
+    const now = new Date().toISOString();
+    if (existing) {
+      existing.status = 'active';
+      existing.revokedAt = null;
+      existing.roleInSchool = input.roleInSchool || existing.roleInSchool;
+      return { ...existing };
+    }
+    const record: TeacherSchoolAffiliationRecord = {
+      id: `aff_${randomUUID()}`,
+      csuid: input.csuid,
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      schoolName: input.schoolName,
+      applicationInstanceId: input.applicationInstanceId,
+      roleInSchool: input.roleInSchool || 'teacher',
+      status: 'active',
+      linkedAt: now,
+      revokedAt: null,
+      grantsPersonalSuiteAccess: false
+    };
+    existingList.push(record);
+    this.affiliationsByCsuid.set(input.csuid, existingList);
+    this.recordAudit({
+      eventType: 'school_affiliation_linked',
+      actorCsuid: input.csuid,
+      targetWorkspaceId: this.workspaceIdByOwner.get(input.csuid) || null,
+      targetTenantId: input.tenantId,
+      outcome: 'allowed',
+      reasonCode: 'MEMBERSHIP_LINKED',
+      details: `Linked school affiliation '${input.schoolName}' without altering personal workspace ownership.`
+    });
+    return { ...record };
+  }
+
+  revokeSchoolAffiliation(csuid: string, tenantId: string, applicationInstanceId: string): TeacherSchoolAffiliationRecord {
+    const list = this.affiliationsByCsuid.get(csuid) || [];
+    const target = list.find(a => a.tenantId === tenantId && a.applicationInstanceId === applicationInstanceId);
+    if (!target) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'School affiliation not found.', 404);
+    }
+    target.status = 'revoked';
+    target.revokedAt = new Date().toISOString();
+    this.recordAudit({
+      eventType: 'school_affiliation_revoked',
+      actorCsuid: csuid,
+      targetWorkspaceId: this.workspaceIdByOwner.get(csuid) || null,
+      targetTenantId: tenantId,
+      outcome: 'allowed',
+      reasonCode: 'MEMBERSHIP_REVOKED_PERSONAL_PRESERVED',
+      details: `Revoked school affiliation for tenant '${tenantId}'. Personal CSUID, workspace, and subscription preserved intact.`
+    });
+    return { ...target };
+  }
+
+  listSchoolAffiliations(csuid: string): TeacherSchoolAffiliationRecord[] {
+    return (this.affiliationsByCsuid.get(csuid) || []).map(a => ({ ...a }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. TEACHER'S SUITE OWNERSHIP & CONTROL PLANE SUBSCRIPTION/PRICE BOOK
+  // ---------------------------------------------------------------------------
+
+  registerTeacherSuiteWorkspace(input: {
+    csuid: string;
+    displayName?: string;
+    primarySubjects?: string[];
+    preferredClasses?: string[];
+    curriculumAuthority?: string;
+  }): TeacherSuiteWorkspaceRecord {
+    const user = this.usersByCsuid.get(input.csuid);
+    if (!user) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'CSUID not found.', 404);
+    }
+    const existingWsId = this.workspaceIdByOwner.get(input.csuid);
+    if (existingWsId) {
+      return { ...this.workspacesById.get(existingWsId)! };
+    }
+    const now = new Date().toISOString();
+    const workspaceId = randomUUID();
+    const workspace: TeacherSuiteWorkspaceRecord = {
+      workspaceId,
+      ownerCsuid: input.csuid,
+      displayName: input.displayName?.trim() || `${user.record.fullName}'s Teacher Workspace`,
+      status: 'active',
+      primarySubjects: input.primarySubjects?.length ? [...input.primarySubjects] : ['Mathematics'],
+      preferredClasses: input.preferredClasses?.length ? [...input.preferredClasses] : ['Primary 5'],
+      curriculumAuthority: input.curriculumAuthority || 'NERDC',
+      createdAt: now,
+      updatedAt: now,
+      suspendedAt: null,
+      suspensionReason: null
+    };
+    this.workspacesById.set(workspaceId, workspace);
+    this.workspaceIdByOwner.set(input.csuid, workspaceId);
+
+    // Bind any existing open sessions for this CSUID to their newly created personal workspace
+    for (const s of this.sessionsById.values()) {
+      if (s.csuid === input.csuid && !s.workspaceId) {
+        s.workspaceId = workspaceId;
+      }
+    }
+    return { ...workspace };
+  }
+
+  getPriceBookPlans(): TeacherSuitePriceBookPlan[] {
+    return Array.from(this.priceBookPlans.values()).map(p => ({ ...p }));
+  }
+
+  updateControlPlanePriceBookPlan(
+    planCode: 'TEACHERS_SUITE_TERM' | 'TEACHERS_SUITE_ACADEMIC_SESSION',
+    patch: {
+      amountNgn?: number;
+      gracePeriodDays?: number;
+      monthlyAiGenerationQuota?: number;
+      monthlyAiTokenCap?: number;
+    }
+  ): TeacherSuitePriceBookPlan {
+    const existing = this.priceBookPlans.get(planCode);
+    if (!existing) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', `Plan '${planCode}' not found.`, 404);
+    }
+    if (patch.amountNgn !== undefined && (!Number.isFinite(patch.amountNgn) || patch.amountNgn <= 0)) {
+      throw new F0TeacherAccessError('F0_INVALID_INPUT', 'Plan amountNgn must be positive.', 400);
+    }
+    if (patch.gracePeriodDays !== undefined && (!Number.isInteger(patch.gracePeriodDays) || patch.gracePeriodDays < 0)) {
+      throw new F0TeacherAccessError('F0_INVALID_INPUT', 'gracePeriodDays must be a non-negative integer.', 400);
+    }
+    const updated: TeacherSuitePriceBookPlan = {
+      ...existing,
+      amountNgn: patch.amountNgn ?? existing.amountNgn,
+      gracePeriodDays: patch.gracePeriodDays ?? existing.gracePeriodDays,
+      monthlyAiGenerationQuota: patch.monthlyAiGenerationQuota ?? existing.monthlyAiGenerationQuota,
+      monthlyAiTokenCap: patch.monthlyAiTokenCap ?? existing.monthlyAiTokenCap,
+      updatedAt: new Date().toISOString()
+    };
+    this.priceBookPlans.set(planCode, updated);
+    return { ...updated };
+  }
+
+  activateSubscriptionFromVerifiedPayment(input: {
+    ownerCsuid: string;
+    billingCycle: TeacherSuiteBillingCycle;
+    paymentReference: string;
+    amountPaidNgn: number;
+    paymentVerified: boolean;
+    startsAtMs?: number;
+  }): TeacherSuiteSubscriptionRecord {
+    const workspaceId = this.workspaceIdByOwner.get(input.ownerCsuid);
+    if (!workspaceId) {
+      throw new F0TeacherAccessError(
+        'F0_WORKSPACE_NOT_FOUND',
+        'Teacher must register a personal Teacher Suite workspace before activating a subscription.',
+        404
+      );
+    }
+    const planCode =
+      input.billingCycle === 'academic_session_12_months'
+        ? 'TEACHERS_SUITE_ACADEMIC_SESSION'
+        : 'TEACHERS_SUITE_TERM';
+    const plan = this.priceBookPlans.get(planCode)!;
+    if (!input.paymentVerified || input.amountPaidNgn < plan.amountNgn) {
+      throw new F0TeacherAccessError(
+        'F0_SUBSCRIPTION_REQUIRED',
+        `Verified payment of at least ₦${plan.amountNgn.toLocaleString()} is required for '${plan.displayName}'.`,
+        402
+      );
+    }
+
+    const startMs = input.startsAtMs ?? Date.now();
+    const durationDays = plan.durationMonths === 12 ? 365 : 120;
+    const endMs = startMs + durationDays * DAY_MS;
+    const graceEndMs = endMs + plan.gracePeriodDays * DAY_MS;
+    const now = new Date(startMs).toISOString();
+
+    const subscription: TeacherSuiteSubscriptionRecord = {
+      subscriptionId: `sub_ts_${randomUUID().slice(0, 12)}`,
+      ownerCsuid: input.ownerCsuid,
+      workspaceId,
+      planCode,
+      billingCycle: plan.billingCycle,
+      currency: 'NGN',
+      amountPaidNgn: input.amountPaidNgn,
+      paymentReference: input.paymentReference.trim(),
+      paymentVerified: true,
+      status: 'active',
+      startsAt: new Date(startMs).toISOString(),
+      endsAt: new Date(endMs).toISOString(),
+      gracePeriodDays: plan.gracePeriodDays,
+      graceEndsAt: new Date(graceEndMs).toISOString(),
+      monthlyAiGenerationLimit: plan.monthlyAiGenerationQuota,
+      monthlyAiGenerationsUsed: 0,
+      monthlyAiTokenLimit: plan.monthlyAiTokenCap,
+      monthlyAiTokensUsed: 0,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.subscriptionsById.set(subscription.subscriptionId, subscription);
+    this.latestSubscriptionByOwner.set(input.ownerCsuid, subscription.subscriptionId);
+    return { ...subscription };
+  }
+
+  evaluateSubscriptionEntitlement(
+    ownerCsuid: string,
+    nowMs = Date.now()
+  ): { subscription: TeacherSuiteSubscriptionRecord | null; entitlement: TeacherSuiteEntitlementSnapshot } {
+    const workspaceId = this.workspaceIdByOwner.get(ownerCsuid) || '';
+    const subId = this.latestSubscriptionByOwner.get(ownerCsuid);
+    const sub = subId ? this.subscriptionsById.get(subId) || null : null;
+
+    if (!sub || !sub.paymentVerified) {
+      return {
+        subscription: sub ? { ...sub } : null,
+        entitlement: {
+          csuid: ownerCsuid,
+          workspaceId,
+          subscriptionId: sub?.subscriptionId || null,
+          status: sub?.status || 'none',
+          canEnterWorkspace: false,
+          canGenerateAiContent: false,
+          canCreateOrEditDocuments: false,
+          canReadOwnDocuments: false,
+          canPublishF18: false,
+          readOnlyExpiredMode: false,
+          graceRemainingDays: 0,
+          remainingMonthlyAiGenerations: 0,
+          remainingMonthlyAiTokens: 0,
+          effectivePermissions: [],
+          reason: 'No active Teacher Suite subscription entitlement.'
+        }
+      };
+    }
+
+    const endsMs = new Date(sub.endsAt).getTime();
+    const graceEndsMs = new Date(sub.graceEndsAt).getTime();
+    let computedStatus: TeacherSuiteSubscriptionStatus = sub.status;
+    if (sub.status !== 'suspended' && sub.status !== 'cancelled') {
+      if (nowMs <= endsMs) {
+        computedStatus = 'active';
+      } else if (nowMs <= graceEndsMs) {
+        computedStatus = 'grace_period';
+      } else {
+        computedStatus = 'expired_read_only';
+      }
+      sub.status = computedStatus;
+    }
+
+    const remainingGens = Math.max(0, sub.monthlyAiGenerationLimit - sub.monthlyAiGenerationsUsed);
+    const remainingTokens = Math.max(0, sub.monthlyAiTokenLimit - sub.monthlyAiTokensUsed);
+
+    if (computedStatus === 'active' || computedStatus === 'grace_period') {
+      const graceRemainingDays =
+        computedStatus === 'grace_period' ? Math.max(1, Math.ceil((graceEndsMs - nowMs) / DAY_MS)) : 0;
+      return {
+        subscription: { ...sub },
+        entitlement: {
+          csuid: ownerCsuid,
+          workspaceId,
+          subscriptionId: sub.subscriptionId,
+          status: computedStatus,
+          canEnterWorkspace: true,
+          canGenerateAiContent: remainingGens > 0 && remainingTokens > 0,
+          canCreateOrEditDocuments: true,
+          canReadOwnDocuments: true,
+          canPublishF18: true,
+          readOnlyExpiredMode: false,
+          graceRemainingDays,
+          remainingMonthlyAiGenerations: remainingGens,
+          remainingMonthlyAiTokens: remainingTokens,
+          effectivePermissions: [
+            'teachers_suite.workspace.access',
+            'teachers_suite.lesson_notes.manage',
+            'teachers_suite.f16.manage',
+            'teachers_suite.f17.manage',
+            'teachers_suite.f18.publish',
+            'teachers_suite.documents.export',
+            'ai.curriculum.generate'
+          ],
+          reason:
+            computedStatus === 'grace_period'
+              ? `Subscription in configurable grace period (${graceRemainingDays} day(s) remaining).`
+              : 'Active verified Teacher Suite subscription entitlement.'
+        }
+      };
+    }
+
+    if (computedStatus === 'expired_read_only') {
+      return {
+        subscription: { ...sub },
+        entitlement: {
+          csuid: ownerCsuid,
+          workspaceId,
+          subscriptionId: sub.subscriptionId,
+          status: 'expired_read_only',
+          canEnterWorkspace: true,
+          canGenerateAiContent: false,
+          canCreateOrEditDocuments: false,
+          canReadOwnDocuments: true,
+          canPublishF18: false,
+          readOnlyExpiredMode: true,
+          graceRemainingDays: 0,
+          remainingMonthlyAiGenerations: 0,
+          remainingMonthlyAiTokens: 0,
+          effectivePermissions: ['teachers_suite.documents.read_own'],
+          reason: 'Subscription and grace period expired. Active operations disabled; read-only access to personal documents preserved.'
+        }
+      };
+    }
+
+    return {
+      subscription: { ...sub },
+      entitlement: {
+        csuid: ownerCsuid,
+        workspaceId,
+        subscriptionId: sub.subscriptionId,
+        status: computedStatus,
+        canEnterWorkspace: false,
+        canGenerateAiContent: false,
+        canCreateOrEditDocuments: false,
+        canReadOwnDocuments: false,
+        canPublishF18: false,
+        readOnlyExpiredMode: false,
+        graceRemainingDays: 0,
+        remainingMonthlyAiGenerations: 0,
+        remainingMonthlyAiTokens: 0,
+        effectivePermissions: [],
+        reason: `Subscription status '${computedStatus}' does not permit access.`
+      }
+    };
+  }
+
+  recordAiUsageForOwner(ownerCsuid: string, tokensUsed: number, nowMs = Date.now()): void {
+    const { subscription, entitlement } = this.evaluateSubscriptionEntitlement(ownerCsuid, nowMs);
+    if (!subscription || !entitlement.canGenerateAiContent) {
+      throw new F0TeacherAccessError(
+        'F0_FAIR_USE_QUOTA_EXCEEDED',
+        'AI generation quota or active subscription entitlement is unavailable.',
+        429
+      );
+    }
+    const stored = this.subscriptionsById.get(subscription.subscriptionId)!;
+    if (
+      stored.monthlyAiGenerationsUsed + 1 > stored.monthlyAiGenerationLimit ||
+      stored.monthlyAiTokensUsed + tokensUsed > stored.monthlyAiTokenLimit
+    ) {
+      throw new F0TeacherAccessError(
+        'F0_FAIR_USE_QUOTA_EXCEEDED',
+        'Monthly Teacher Suite AI fair-use quota exceeded.',
+        429
+      );
+    }
+    stored.monthlyAiGenerationsUsed += 1;
+    stored.monthlyAiTokensUsed += Math.max(0, Math.round(tokensUsed));
+    stored.updatedAt = new Date(nowMs).toISOString();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. F0 EXCLUSIVE OWNER VERIFICATION GATE (EVERY PROTECTED OPERATION)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Authoritative 7-step F0 verification gate:
+   *  1. Verify signed session token & ensure session is non-revoked & non-expired.
+   *  2. Resolve authenticated CSUID & account status strictly server-side.
+   *  3. Reject any client-supplied CSUID / subscriptionId / workspaceId tampering.
+   *  4. Verify workspace ownership (`resolvedCsuid === workspace.ownerCsuid`).
+   *  5. Verify subscription & entitlement status (active/grace vs expired read-only vs unsubscribed).
+   *  6. Emit structured security audit trail without disclosing private details on denial.
+   */
+  verifyExclusiveOwnerAccess(input: VerifyExclusiveOwnerAccessInput): VerifiedF0OwnerContext {
+    const nowMs = input.nowMs ?? Date.now();
+    const { session } = this.parseAndVerifySessionToken(input.sessionToken);
+
+    if (session.revokedAt) {
+      this.recordAudit({
+        eventType: 'f0_owner_access_denied',
+        actorCsuid: session.csuid,
+        targetWorkspaceId: input.targetWorkspaceId || session.workspaceId || null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'SESSION_REVOKED',
+        details: 'Rejected request presenting a revoked Teacher Suite session.'
+      });
+      throw new F0TeacherAccessError('F0_SESSION_REVOKED', 'Your session has been revoked. Please sign in again.', 401);
+    }
+    if (new Date(session.expiresAt).getTime() <= nowMs) {
+      this.recordAudit({
+        eventType: 'f0_owner_access_denied',
+        actorCsuid: session.csuid,
+        targetWorkspaceId: input.targetWorkspaceId || session.workspaceId || null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'SESSION_EXPIRED',
+        details: 'Rejected request presenting an expired Teacher Suite session.'
+      });
+      throw new F0TeacherAccessError('F0_SESSION_EXPIRED', 'Your session has expired. Please sign in again.', 401);
+    }
+
+    const user = this.usersByCsuid.get(session.csuid);
+    if (!user || user.record.status !== 'active') {
+      throw new F0TeacherAccessError('F0_ACCOUNT_SUSPENDED', 'Account access is suspended.', 403);
+    }
+
+    // Reject client-supplied CSUID spoofing
+    if (input.claimedCsuid && input.claimedCsuid.trim() !== session.csuid) {
+      this.recordAudit({
+        eventType: 'f0_identifier_tampering_blocked',
+        actorCsuid: session.csuid,
+        targetWorkspaceId: input.targetWorkspaceId || null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'CLAIMED_CSUID_MISMATCH',
+        details: 'Blocked request whose claimed CSUID did not match server-resolved session identity.'
+      });
+      throw new F0TeacherAccessError('F0_IDENTIFIER_TAMPERING_DENIED', 'Access denied.', 403);
+    }
+
+    // Resolve owner's personal workspace strictly server-side
+    const ownerWorkspaceId = this.workspaceIdByOwner.get(session.csuid);
+    const requestedWorkspaceId = input.targetWorkspaceId?.trim() || ownerWorkspaceId || '';
+
+    // Cross-owner check: NEVER disclose whether another workspace exists or who owns it
+    if (!requestedWorkspaceId || !ownerWorkspaceId || requestedWorkspaceId !== ownerWorkspaceId) {
+      this.recordAudit({
+        eventType: 'f0_cross_owner_attempt_blocked',
+        actorCsuid: session.csuid,
+        targetWorkspaceId: requestedWorkspaceId || null,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'NON_OWNER_WORKSPACE_ACCESS_BLOCKED',
+        details: 'Blocked attempt to enter or read a Teacher Suite workspace not owned by authenticated CSUID.'
+      });
+      throw new F0TeacherAccessError('F0_OWNER_MISMATCH_DENIED', 'Access denied.', 403);
+    }
+
+    const workspace = this.workspacesById.get(ownerWorkspaceId);
+    if (!workspace || workspace.ownerCsuid !== session.csuid) {
+      throw new F0TeacherAccessError('F0_OWNER_MISMATCH_DENIED', 'Access denied.', 403);
+    }
+    if (workspace.status !== 'active') {
+      throw new F0TeacherAccessError('F0_ACCOUNT_SUSPENDED', 'Teacher Suite workspace is currently suspended.', 403);
+    }
+
+    const { subscription, entitlement } = this.evaluateSubscriptionEntitlement(session.csuid, nowMs);
+
+    // Reject client-supplied subscriptionId tampering
+    if (
+      input.claimedSubscriptionId &&
+      (!subscription || input.claimedSubscriptionId.trim() !== subscription.subscriptionId)
+    ) {
+      this.recordAudit({
+        eventType: 'f0_identifier_tampering_blocked',
+        actorCsuid: session.csuid,
+        targetWorkspaceId: workspace.workspaceId,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'CLAIMED_SUBSCRIPTION_MISMATCH',
+        details: 'Blocked request supplying a subscription identifier not belonging to the authenticated owner.'
+      });
+      throw new F0TeacherAccessError('F0_IDENTIFIER_TAMPERING_DENIED', 'Access denied.', 403);
+    }
+
+    const requireActive = input.requireActiveEntitlement ?? true;
+    const allowExpiredReadOnly = input.allowExpiredReadOnly ?? false;
+
+    if (entitlement.status === 'none' || entitlement.status === 'pending_payment' || entitlement.status === 'suspended' || entitlement.status === 'cancelled') {
+      this.recordAudit({
+        eventType: 'f0_owner_access_denied',
+        actorCsuid: session.csuid,
+        targetWorkspaceId: workspace.workspaceId,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'NO_ACTIVE_SUBSCRIPTION',
+        details: 'Denied Teacher Suite workspace entry due to missing active individual subscription.'
+      });
+      throw new F0TeacherAccessError(
+        'F0_SUBSCRIPTION_REQUIRED',
+        'An active individual Teacher Suite subscription is required to access this workspace.',
+        402
+      );
+    }
+
+    if (entitlement.readOnlyExpiredMode && requireActive && !allowExpiredReadOnly) {
+      this.recordAudit({
+        eventType: 'f0_subscription_expired_read_only',
+        actorCsuid: session.csuid,
+        targetWorkspaceId: workspace.workspaceId,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'SUBSCRIPTION_EXPIRED_READ_ONLY',
+        details: 'Blocked active write/AI operation after subscription and grace expiry; personal read-only access remains available.'
+      });
+      throw new F0TeacherAccessError(
+        'F0_SUBSCRIPTION_EXPIRED_READ_ONLY',
+        'Your Teacher Suite subscription and grace period have expired. Renew to resume active editing and AI generation; your personal documents remain safely accessible in read-only mode.',
+        402
+      );
+    }
+
+    session.lastSeenAt = new Date(nowMs).toISOString();
+    this.recordAudit({
+      eventType: 'f0_owner_access_granted',
+      actorCsuid: session.csuid,
+      targetWorkspaceId: workspace.workspaceId,
+      targetTenantId: null,
+      outcome: 'allowed',
+      reasonCode: entitlement.readOnlyExpiredMode ? 'OWNER_VERIFIED_READ_ONLY' : 'OWNER_VERIFIED_ACTIVE',
+      details: `Verified exclusive owner access for ${session.csuid}.`
+    });
+
+    return {
+      csuid: session.csuid,
+      email: user.record.email,
+      fullName: user.record.fullName,
+      workspace: { ...workspace },
+      session: { ...session },
+      subscription,
+      entitlement,
+      trcnVerification: this.getTrcnVerification(session.csuid),
+      schoolAffiliations: this.listSchoolAffiliations(session.csuid)
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7. OWNERSHIP TRANSFER PROTECTION (DEFAULT-DENY UNLESS FORMALLY AUTHORIZED)
+  // ---------------------------------------------------------------------------
+
+  attemptWorkspaceOwnershipTransfer(input: {
+    workspaceId: string;
+    requestedByCsuid: string;
+    newOwnerCsuid: string;
+    reason: string;
+    formalApproval?: {
+      approvalReference: string;
+      approvedBy: string;
+      piamVerified: boolean;
+      ownerSignedConsent: boolean;
+    };
+  }): TeacherSuiteOwnershipTransferRecord {
+    const workspace = this.workspacesById.get(input.workspaceId);
+    if (!workspace) {
+      throw new F0TeacherAccessError('F0_WORKSPACE_NOT_FOUND', 'Workspace not found.', 404);
+    }
+    const targetUser = this.usersByCsuid.get(input.newOwnerCsuid);
+    if (!targetUser) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'Target CSUID not found.', 404);
+    }
+
+    const authorized = Boolean(
+      input.formalApproval &&
+        input.formalApproval.piamVerified &&
+        input.formalApproval.ownerSignedConsent &&
+        input.formalApproval.approvalReference.trim().length >= 8 &&
+        input.formalApproval.approvedBy.trim().length >= 3 &&
+        input.formalApproval.approvedBy.trim() !== input.requestedByCsuid
+    );
+
+    if (!authorized) {
+      this.recordAudit({
+        eventType: 'f0_ownership_transfer_denied',
+        actorCsuid: input.requestedByCsuid,
+        targetWorkspaceId: workspace.workspaceId,
+        targetTenantId: null,
+        outcome: 'denied',
+        reasonCode: 'UNAUTHORIZED_OWNERSHIP_TRANSFER',
+        details: 'Rejected unauthorized attempt to transfer Teacher Suite workspace ownership.'
+      });
+      throw new F0TeacherAccessError(
+        'F0_OWNERSHIP_TRANSFER_DENIED',
+        'Workspace ownership cannot be transferred without formal PIAM-verified authorization and explicit owner consent.',
+        403
+      );
+    }
+
+    const previousOwner = workspace.ownerCsuid;
+    this.workspaceIdByOwner.delete(previousOwner);
+    workspace.ownerCsuid = input.newOwnerCsuid;
+    workspace.updatedAt = new Date().toISOString();
+    this.workspaceIdByOwner.set(input.newOwnerCsuid, workspace.workspaceId);
+    this.revokeAllSessionsForCsuid(previousOwner, 'Authorized workspace ownership transfer completed');
+
+    const transferRecord: TeacherSuiteOwnershipTransferRecord = {
+      transferId: `trf_${randomUUID()}`,
+      workspaceId: workspace.workspaceId,
+      fromCsuid: previousOwner,
+      toCsuid: input.newOwnerCsuid,
+      reason: input.reason.trim(),
+      approvalReference: input.formalApproval!.approvalReference.trim(),
+      approvedBy: input.formalApproval!.approvedBy.trim(),
+      status: 'completed',
+      createdAt: new Date().toISOString()
+    };
+    this.ownershipTransfers.push(transferRecord);
+    this.recordAudit({
+      eventType: 'f0_ownership_transfer_completed',
+      actorCsuid: input.requestedByCsuid,
+      targetWorkspaceId: workspace.workspaceId,
+      targetTenantId: null,
+      outcome: 'allowed',
+      reasonCode: 'AUTHORIZED_OWNERSHIP_TRANSFER',
+      details: `Transferred workspace ${workspace.workspaceId} under approval ${transferRecord.approvalReference}.`
+    });
+    return { ...transferRecord };
+  }
+
+  listAuditEvents(filter?: { actorCsuid?: string; targetWorkspaceId?: string }): TeacherSuiteSecurityAuditEvent[] {
+    return this.auditEvents
+      .filter(e => (!filter?.actorCsuid || e.actorCsuid === filter.actorCsuid) && (!filter?.targetWorkspaceId || e.targetWorkspaceId === filter.targetWorkspaceId))
+      .map(e => ({ ...e }));
+  }
+
+  getOwnershipTransfers(): TeacherSuiteOwnershipTransferRecord[] {
+    return this.ownershipTransfers.map(t => ({ ...t }));
+  }
+}

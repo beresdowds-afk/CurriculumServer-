@@ -1,268 +1,146 @@
 import crypto from 'node:crypto';
+import type { DatabaseClient, DatabasePool } from '../db/postgres';
+import {
+  withControlPlaneTransaction,
+  withTenantTransaction,
+  type VerifiedTenantPrincipal
+} from '../db/tenantContext';
 import type {
   AiApplicationId,
   AiCapabilityId,
-  AiProviderId,
-  AiTaskType,
-  AiTokenUsageSummary
+  AiGatewayResponseEnvelope
 } from '../../packages/shared-types/src/aiGatewayContracts';
-import type { DatabaseClient, DatabasePool } from '../db/postgres';
-import { withControlPlaneTransaction, withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
-import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
-import { AiGatewayError, type AiUsageAggregateRecord, type TenantAiEntitlementRecord } from './types';
+import { MODEL_PRICING_VERSION } from './modelConfig';
+import type { PlatformRoutingGovernanceConfig } from './router';
+import type {
+  AiGatewayAuditEventRecord,
+  AiGatewayRequestRecord,
+  AiGatewayStore,
+  AiGatewayUsageRecord,
+  AiQuotaReservationResult,
+  ReleaseAiQuotaInput,
+  ReserveAiQuotaInput,
+  SchoolAiBudgetConfigRecord,
+  SettleAiQuotaInput,
+  TenantAiEntitlementRecord
+} from './types';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-export interface AiRequestStartInput {
-  id: string;
-  correlationId: string;
-  idempotencyKey?: string;
-  tenantId: string | null;
-  applicationInstanceId: string | null;
-  applicationId: AiApplicationId;
-  capability: AiCapabilityId;
-  taskType: AiTaskType;
-  actorUserId: string;
-  actorRole: string;
-  providerId: AiProviderId;
-  modelId: string;
-  routingStrategy: string;
-  requestMetadata?: Record<string, unknown>;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function asUuidOrNull(value?: string | null): string | null {
+  if (!value) return null;
+  return UUID_REGEX.test(value) ? value : null;
 }
 
-export interface AiRequestFinishInput {
-  requestId: string;
-  tenantId: string | null;
-  applicationInstanceId: string | null;
-  applicationId: AiApplicationId;
-  capability: AiCapabilityId;
-  actorUserId: string;
-  providerId: AiProviderId;
-  modelId: string;
-  status: 'completed' | 'rejected' | 'failed' | 'timed_out';
-  attemptCount: number;
-  latencyMs: number;
-  httpStatus: number;
-  usage: AiTokenUsageSummary;
-  errorCode?: string;
-  errorMessage?: string;
-  principal: VerifiedTenantPrincipal;
+export function getUtcBillingPeriod(date: Date = new Date()): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
 }
 
-export interface AiAuditRecordInput {
-  correlationId: string;
-  requestId?: string;
-  tenantId: string | null;
-  applicationInstanceId: string | null;
-  applicationId: AiApplicationId;
-  capability: AiCapabilityId;
-  actorUserId: string;
-  actorRole: string;
-  decision: 'allowed' | 'denied' | 'rate_limited' | 'quota_exceeded' | 'validation_failed' | 'provider_error';
-  reasonCode?: string;
-  details?: Record<string, unknown>;
-  principal?: VerifiedTenantPrincipal;
-}
-
-export interface AiGatewayPersistenceStore {
-  isCapabilityEnabled(
-    principal: VerifiedTenantPrincipal,
-    capability: AiCapabilityId
-  ): Promise<boolean>;
-  resolveApplicationInstance(
-    principal: VerifiedTenantPrincipal,
-    tenantId: string,
-    supportedApplicationIds: readonly string[],
-    requestedInstanceId?: string
-  ): Promise<string>;
-  getTenantEntitlement(
-    principal: VerifiedTenantPrincipal,
-    tenantId: string,
-    applicationId: AiApplicationId,
-    applicationInstanceId?: string | null
-  ): Promise<TenantAiEntitlementRecord | undefined>;
-  countTenantRequestsToday(principal: VerifiedTenantPrincipal, tenantId: string): Promise<number>;
-  countTenantRequestsThisMonth(principal: VerifiedTenantPrincipal, tenantId: string): Promise<number>;
-  recordRequestStart(principal: VerifiedTenantPrincipal, input: AiRequestStartInput): Promise<void>;
-  recordRequestFinish(input: AiRequestFinishInput): Promise<void>;
-  recordAudit(input: AiAuditRecordInput): Promise<void>;
-  getUsageAggregate(
-    principal: VerifiedTenantPrincipal,
-    filter: { tenantId: string | null; limit?: number }
-  ): Promise<AiUsageAggregateRecord>;
-}
-
-function runWithPrincipal<T>(
-  pool: DatabasePool,
-  principal: VerifiedTenantPrincipal,
-  fn: (client: DatabaseClient) => Promise<T>
-): Promise<T> {
-  if (principal.role === 'super_admin') {
-    return withControlPlaneTransaction(pool, principal, fn);
-  }
-  return withTenantTransaction(pool, principal, fn);
+export function getUtcBillingDay(date: Date = new Date()): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 /**
- * PostgreSQL-backed Central AI Gateway metering, entitlement & audit store with Forced RLS.
+ * Redacts sensitive tokens, credentials, and raw emails from audit/request metadata before persistence.
  */
-export class PostgresAiGatewayStore implements AiGatewayPersistenceStore {
-  constructor(private readonly pool: DatabasePool) {}
-
-  async isCapabilityEnabled(
-    principal: VerifiedTenantPrincipal,
-    capability: AiCapabilityId
-  ): Promise<boolean> {
-    return runWithPrincipal(this.pool, principal, async client => {
-      const { rows } = await client.query(
-        `SELECT is_enabled
-         FROM production.ai_gateway_capabilities
-         WHERE capability_id = $1`,
-        [capability]
-      );
-      return rows.length === 1 && rows[0].is_enabled === true;
-    });
-  }
-
-  async resolveApplicationInstance(
-    principal: VerifiedTenantPrincipal,
-    tenantId: string,
-    supportedApplicationIds: readonly string[],
-    requestedInstanceId?: string
-  ): Promise<string> {
-    if (!supportedApplicationIds.length) {
-      throw new AiGatewayError('FORBIDDEN', 'This AI capability is not available to school instances.', 403);
+export function sanitizeMetadataForPersistence(
+  input?: Record<string, unknown>
+): Record<string, unknown> {
+  if (!input) return {};
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (/secret|token|apikey|api_key|password|authorization|privatekey|credential/i.test(k)) {
+      result[k] = '[REDACTED]';
+    } else if (typeof v === 'string') {
+      result[k] = v
+        .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+        .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API_KEY]')
+        .replace(/ya29\.[0-9A-Za-z_-]+/g, '[REDACTED_ACCESS_TOKEN]');
+    } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+      result[k] = sanitizeMetadataForPersistence(v as Record<string, unknown>);
+    } else {
+      result[k] = v;
     }
-    if (requestedInstanceId && !UUID.test(requestedInstanceId)) {
-      throw new AiGatewayError('FORBIDDEN', 'The requested application instance is invalid.', 403);
+  }
+  return result;
+}
+
+/**
+ * PostgreSQL-backed durable store for Central AI Gateway requests, usage metrics,
+ * audit events, tenant entitlements, platform provider config, and concurrency-safe
+ * quota reservations. Executes strictly inside verified RLS transaction contexts.
+ */
+export class PostgresAiGatewayStore implements AiGatewayStore {
+  constructor(
+    private readonly pool: DatabasePool,
+    private readonly principal: VerifiedTenantPrincipal
+  ) {}
+
+  private async runScoped<T>(fn: (client: DatabaseClient) => Promise<T>): Promise<T> {
+    if (this.principal.role === 'super_admin' || this.principal.tenantId === 'platform-control-plane') {
+      return withControlPlaneTransaction(this.pool, this.principal, fn);
     }
-
-    return runWithPrincipal(this.pool, principal, async client => {
-      const { rows } = await client.query(
-        `SELECT id
-         FROM production.application_instances
-         WHERE tenant_id = $1
-           AND status = 'active'
-           AND application_id = ANY($2::text[])
-           AND ($3::uuid IS NULL OR id = $3::uuid)
-         ORDER BY created_at DESC
-         LIMIT 2`,
-        [tenantId, supportedApplicationIds, requestedInstanceId || null]
-      );
-      if (rows.length === 0) {
-        throw new AiGatewayError('FORBIDDEN', 'No active authorized application instance was found.', 403);
-      }
-      if (rows.length > 1) {
-        throw new AiGatewayError(
-          'VALIDATION_ERROR',
-          'An application-instance ID is required when multiple eligible instances exist.',
-          400
-        );
-      }
-      return rows[0].id;
-    });
+    return withTenantTransaction(this.pool, this.principal, fn);
   }
 
-  async getTenantEntitlement(
-    principal: VerifiedTenantPrincipal,
-    tenantId: string,
-    applicationId: AiApplicationId,
-    applicationInstanceId?: string | null
-  ): Promise<TenantAiEntitlementRecord | undefined> {
-    return runWithPrincipal(this.pool, principal, async client => {
-      const params: unknown[] = [tenantId, applicationId];
-      let instanceClause = '';
-      if (applicationInstanceId && UUID.test(applicationInstanceId)) {
-        params.push(applicationInstanceId);
-        instanceClause = `AND application_instance_id = $${params.length}`;
-      }
-      const { rows } = await client.query(
-        `SELECT id, tenant_id, application_instance_id, application_id, status,
-                allowed_capabilities, daily_request_limit, monthly_request_limit,
-                monthly_token_limit, max_concurrent_requests, expires_at
-         FROM production.tenant_ai_entitlements
-         WHERE tenant_id = $1
-           AND application_id = $2
-           ${instanceClause}
-         ORDER BY created_at DESC
-         LIMIT 1`,
-        params
-      );
-      if (rows.length === 0) return undefined;
-      const r = rows[0];
-      return {
-        id: r.id,
-        tenantId: r.tenant_id,
-        applicationInstanceId: r.application_instance_id,
-        applicationId: r.application_id,
-        status: r.status,
-        allowedCapabilities: Array.isArray(r.allowed_capabilities) ? r.allowed_capabilities : [],
-        dailyRequestLimit: Number(r.daily_request_limit),
-        monthlyRequestLimit: Number(r.monthly_request_limit),
-        monthlyTokenLimit: Number(r.monthly_token_limit),
-        maxConcurrentRequests: Number(r.max_concurrent_requests),
-        expiresAt: r.expires_at instanceof Date ? r.expires_at.toISOString() : String(r.expires_at)
-      };
-    });
-  }
-
-  async countTenantRequestsToday(principal: VerifiedTenantPrincipal, tenantId: string): Promise<number> {
-    return runWithPrincipal(this.pool, principal, async client => {
-      const { rows } = await client.query(
-        `SELECT count(*)::int AS cnt
-         FROM production.ai_gateway_requests
-         WHERE tenant_id = $1
-           AND created_at >= date_trunc('day', now())
-           AND status IN ('executing', 'completed')`,
-        [tenantId]
-      );
-      return Number(rows[0]?.cnt ?? 0);
-    });
-  }
-
-  async countTenantRequestsThisMonth(principal: VerifiedTenantPrincipal, tenantId: string): Promise<number> {
-    return runWithPrincipal(this.pool, principal, async client => {
-      const { rows } = await client.query(
-        `SELECT count(*)::int AS cnt
-         FROM production.ai_gateway_requests
-         WHERE tenant_id = $1
-           AND created_at >= date_trunc('month', now())`,
-        [tenantId]
-      );
-      return Number(rows[0]?.cnt ?? 0);
-    });
-  }
-
-  async recordRequestStart(principal: VerifiedTenantPrincipal, input: AiRequestStartInput): Promise<void> {
-    await runWithPrincipal(this.pool, principal, async client => {
-      await client.query(
+  async createRequest(record: Omit<AiGatewayRequestRecord, 'id'>): Promise<string> {
+    return this.runScoped(async client => {
+      const sanitizedMeta = sanitizeMetadataForPersistence(record.requestMetadata);
+      const res = await client.query<{ id: string }>(
         `INSERT INTO production.ai_gateway_requests (
-          id, correlation_id, idempotency_key, tenant_id, application_instance_id,
-          calling_application, capability_id, task_type, actor_user_id, actor_role,
-          provider_id, model_id, routing_strategy, status, request_metadata
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'executing', $14::jsonb)`,
+           correlation_id, idempotency_key, tenant_id, application_instance_id,
+           calling_application, capability_id, task_type, actor_user_id, actor_role,
+           provider_id, model_id, routing_strategy, status, attempt_count, latency_ms,
+           error_code, error_message, request_metadata
+         ) VALUES (
+           $1, $2, $3, $4,
+           $5, $6, $7, $8, $9,
+           $10, $11, $12, $13, $14, $15,
+           $16, $17, $18::jsonb
+         )
+         RETURNING id`,
         [
-          input.id,
-          input.correlationId,
-          input.idempotencyKey || null,
-          input.tenantId && UUID.test(input.tenantId) ? input.tenantId : null,
-          input.applicationInstanceId && UUID.test(input.applicationInstanceId) ? input.applicationInstanceId : null,
-          input.applicationId,
-          input.capability,
-          input.taskType,
-          input.actorUserId,
-          input.actorRole,
-          input.providerId,
-          input.modelId,
-          input.routingStrategy,
-          JSON.stringify(input.requestMetadata || {})
+          record.correlationId,
+          record.idempotencyKey ?? null,
+          asUuidOrNull(record.tenantId),
+          asUuidOrNull(record.applicationInstanceId),
+          record.callingApplication,
+          record.capabilityId,
+          record.taskType,
+          record.actorUserId,
+          record.actorRole,
+          record.providerId,
+          record.modelId,
+          record.routingStrategy,
+          record.status,
+          record.attemptCount,
+          record.latencyMs,
+          record.errorCode ?? null,
+          record.errorMessage ?? null,
+          JSON.stringify(sanitizedMeta)
         ]
       );
+      return res.rows[0].id;
     });
   }
 
-  async recordRequestFinish(input: AiRequestFinishInput): Promise<void> {
-    await runWithPrincipal(this.pool, input.principal, async client => {
+  async completeRequest(
+    requestId: string,
+    update: {
+      status: AiGatewayRequestRecord['status'];
+      attemptCount: number;
+      latencyMs: number;
+      errorCode?: string | null;
+      errorMessage?: string | null;
+      modelId?: string;
+      responseEnvelope?: AiGatewayResponseEnvelope<unknown>;
+    }
+  ): Promise<void> {
+    await this.runScoped(async client => {
       await client.query(
         `UPDATE production.ai_gateway_requests
          SET status = $2,
@@ -270,381 +148,861 @@ export class PostgresAiGatewayStore implements AiGatewayPersistenceStore {
              latency_ms = $4,
              error_code = $5,
              error_message = $6,
+             model_id = COALESCE($8, model_id),
+             request_metadata = CASE
+               WHEN $7::jsonb IS NOT NULL
+                 THEN jsonb_set(COALESCE(request_metadata, '{}'::jsonb), '{cachedResponseEnvelope}', $7::jsonb, true)
+               ELSE request_metadata
+             END,
              completed_at = now()
          WHERE id = $1`,
         [
-          input.requestId,
-          input.status,
-          input.attemptCount,
-          input.latencyMs,
-          input.errorCode || null,
-          input.errorMessage || null
+          requestId,
+          update.status,
+          update.attemptCount,
+          update.latencyMs,
+          update.errorCode ?? null,
+          update.errorMessage ?? null,
+          update.responseEnvelope ? JSON.stringify(update.responseEnvelope) : null,
+          update.modelId ?? null
         ]
       );
+    });
+  }
+
+  async findCompletedIdempotentRequest(
+    callingApplication: AiApplicationId,
+    capabilityId: AiCapabilityId,
+    idempotencyKey: string,
+    tenantId: string | null
+  ): Promise<AiGatewayResponseEnvelope<unknown> | null> {
+    return this.runScoped(async client => {
+      const tenantUuid = asUuidOrNull(tenantId);
+      const res = await client.query<{ request_metadata: Record<string, unknown> | null }>(
+        `SELECT request_metadata
+         FROM production.ai_gateway_requests
+         WHERE calling_application = $1
+           AND capability_id = $2
+           AND idempotency_key = $3
+           AND status = 'completed'
+           AND (($4::uuid IS NULL AND tenant_id IS NULL) OR tenant_id = $4::uuid)
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [callingApplication, capabilityId, idempotencyKey, tenantUuid]
+      );
+      const envelope = res.rows[0]?.request_metadata?.cachedResponseEnvelope;
+      if (envelope && typeof envelope === 'object') {
+        return envelope as AiGatewayResponseEnvelope<unknown>;
+      }
+      return null;
+    });
+  }
+
+  async recordUsage(record: AiGatewayUsageRecord): Promise<void> {
+    await this.runScoped(async client => {
+      const billingPeriodUtc = record.billingPeriodUtc || getUtcBillingPeriod();
+      const costBasis =
+        record.costBasis ||
+        (record.usage.costMetadataAvailable && record.usage.estimatedCostUsd !== null
+          ? 'estimated_from_model_pricing'
+          : 'unavailable');
+      const pricingVersion =
+        record.pricingVersion ?? (costBasis === 'estimated_from_model_pricing' ? MODEL_PRICING_VERSION : null);
+
       await client.query(
         `INSERT INTO production.ai_gateway_usage_metrics (
-          request_id, tenant_id, application_instance_id, calling_application,
-          capability_id, actor_user_id, provider_id, model_id,
-          prompt_tokens, candidates_tokens, total_tokens,
-          cost_metadata_available, estimated_cost_usd, http_status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+           request_id, tenant_id, application_instance_id, calling_application,
+           capability_id, actor_user_id, provider_id, model_id,
+           prompt_tokens, candidates_tokens, total_tokens,
+           cost_metadata_available, estimated_cost_usd, http_status,
+           billing_period_utc, cost_basis, pricing_version, verified_provider_cost_usd, reservation_id
+         ) VALUES (
+           $1, $2, $3, $4,
+           $5, $6, $7, $8,
+           $9, $10, $11,
+           $12, $13, $14,
+           $15, $16, $17, $18, $19
+         )
+         ON CONFLICT (request_id) DO NOTHING`,
         [
-          input.requestId,
-          input.tenantId && UUID.test(input.tenantId) ? input.tenantId : null,
-          input.applicationInstanceId && UUID.test(input.applicationInstanceId) ? input.applicationInstanceId : null,
-          input.applicationId,
-          input.capability,
-          input.actorUserId,
-          input.providerId,
-          input.modelId,
-          input.usage.promptTokens,
-          input.usage.candidatesTokens,
-          input.usage.totalTokens,
-          input.usage.costMetadataAvailable,
-          input.usage.estimatedCostUsd,
-          input.httpStatus
+          record.requestId,
+          asUuidOrNull(record.tenantId),
+          asUuidOrNull(record.applicationInstanceId),
+          record.callingApplication,
+          record.capabilityId,
+          record.actorUserId,
+          record.providerId,
+          record.modelId,
+          record.usage.promptTokens,
+          record.usage.candidatesTokens,
+          record.usage.totalTokens,
+          record.usage.costMetadataAvailable,
+          record.usage.estimatedCostUsd,
+          record.httpStatus,
+          billingPeriodUtc,
+          costBasis,
+          pricingVersion,
+          record.verifiedProviderCostUsd ?? null,
+          asUuidOrNull(record.reservationId)
         ]
       );
     });
   }
 
-  async recordAudit(input: AiAuditRecordInput): Promise<void> {
-    TamperEvidentAuditService.logPlatformAction({
-      actor: input.actorUserId,
-      actorRole: input.actorRole,
-      tenantId: input.tenantId || 'platform_control_plane',
-      action: `ai_gateway_${input.decision}`,
-      target: `${input.applicationId}:${input.capability}`,
-      result: input.decision === 'allowed' ? 'SUCCESS' : 'BLOCKED',
-      outcome: input.decision === 'allowed' ? 'SUCCESS' : 'BLOCKED',
-      reason: input.reasonCode,
-      resourceType: 'ai_gateway',
-      resourceId: input.requestId || input.correlationId,
-      details: JSON.stringify(input.details || {})
-    });
-
-    if (!input.principal) return;
-    await runWithPrincipal(this.pool, input.principal, async client => {
+  async recordAuditEvent(event: AiGatewayAuditEventRecord): Promise<void> {
+    await this.runScoped(async client => {
+      const sanitizedDetails = sanitizeMetadataForPersistence(event.details);
       await client.query(
         `INSERT INTO production.ai_gateway_audit_events (
-          correlation_id, request_id, tenant_id, application_instance_id,
-          calling_application, capability_id, actor_user_id, actor_role,
-          decision, reason_code, details
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)`,
+           correlation_id, request_id, tenant_id, application_instance_id,
+           calling_application, capability_id, actor_user_id, actor_role,
+           decision, reason_code, details
+         ) VALUES (
+           $1, $2, $3, $4,
+           $5, $6, $7, $8,
+           $9, $10, $11::jsonb
+         )`,
         [
-          input.correlationId,
-          input.requestId && UUID.test(input.requestId) ? input.requestId : null,
-          input.tenantId && UUID.test(input.tenantId) ? input.tenantId : null,
-          input.applicationInstanceId && UUID.test(input.applicationInstanceId) ? input.applicationInstanceId : null,
-          input.applicationId,
-          input.capability,
-          input.actorUserId,
-          input.actorRole,
-          input.decision,
-          input.reasonCode || null,
-          JSON.stringify(input.details || {})
+          event.correlationId,
+          asUuidOrNull(event.requestId),
+          asUuidOrNull(event.tenantId),
+          asUuidOrNull(event.applicationInstanceId),
+          event.callingApplication,
+          event.capabilityId,
+          event.actorUserId,
+          event.actorRole,
+          event.decision,
+          event.reasonCode ?? null,
+          JSON.stringify(sanitizedDetails)
         ]
       );
     });
   }
 
-  async getUsageAggregate(
-    principal: VerifiedTenantPrincipal,
-    filter: { tenantId: string | null; limit?: number }
-  ): Promise<AiUsageAggregateRecord> {
-    const limit = Math.max(1, Math.min(100, filter.limit || 25));
-    return runWithPrincipal(this.pool, principal, async client => {
-      const params: unknown[] = [];
-      let where = '';
-      if (filter.tenantId && UUID.test(filter.tenantId)) {
-        params.push(filter.tenantId);
-        where = `WHERE r.tenant_id = $1`;
-      }
+  async getActiveTenantEntitlement(
+    tenantId: string,
+    applicationInstanceId: string,
+    applicationId: AiApplicationId
+  ): Promise<TenantAiEntitlementRecord | null> {
+    const tenantUuid = asUuidOrNull(tenantId);
+    const instanceUuid = asUuidOrNull(applicationInstanceId);
+    if (!tenantUuid || !instanceUuid) return null;
 
-      const { rows } = await client.query(
-        `SELECT r.id AS request_id, r.correlation_id, r.calling_application, r.capability_id,
-                r.task_type, r.model_id, r.status, r.latency_ms, r.created_at,
-                u.prompt_tokens, u.candidates_tokens, u.total_tokens
-         FROM production.ai_gateway_requests r
-         LEFT JOIN production.ai_gateway_usage_metrics u ON u.request_id = r.id
-         ${where}
-         ORDER BY r.created_at DESC
-         LIMIT ${limit}`,
-        params
+    return this.runScoped(async client => {
+      const res = await client.query<{
+        id: string;
+        tenant_id: string;
+        application_instance_id: string;
+        application_id: AiApplicationId;
+        status: 'active' | 'suspended' | 'revoked';
+        allowed_capabilities: AiCapabilityId[];
+        allowed_models?: string[] | null;
+        daily_request_limit: number;
+        monthly_request_limit: number;
+        monthly_token_limit: number;
+        commercial_monthly_token_cap?: number | null;
+        commercial_subscription_id?: string | null;
+        commercial_subscription_status?: TenantAiEntitlementRecord['commercialSubscriptionStatus'];
+        activation_status?: TenantAiEntitlementRecord['activationStatus'];
+        max_concurrent_requests: number;
+        expires_at: string;
+      }>(
+        `SELECT id, tenant_id, application_instance_id, application_id, status,
+                allowed_capabilities, allowed_models, daily_request_limit, monthly_request_limit,
+                monthly_token_limit, commercial_monthly_token_cap, commercial_subscription_id,
+                commercial_subscription_status, activation_status, max_concurrent_requests, expires_at
+         FROM production.tenant_ai_entitlements
+         WHERE tenant_id = $1
+           AND application_instance_id = $2
+           AND application_id = $3
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [tenantUuid, instanceUuid, applicationId]
       );
 
-      const { rows: summaryRows } = await client.query(
-        `SELECT count(*)::int AS total_requests,
-                count(*) FILTER (WHERE r.status = 'completed')::int AS completed_requests,
-                count(*) FILTER (WHERE r.status IN ('failed', 'timed_out', 'rejected'))::int AS failed_requests,
-                sum(u.prompt_tokens)::bigint AS prompt_tokens,
-                sum(u.candidates_tokens)::bigint AS candidates_tokens,
-                sum(u.total_tokens)::bigint AS total_tokens
-         FROM production.ai_gateway_requests r
-         LEFT JOIN production.ai_gateway_usage_metrics u ON u.request_id = r.id
-         ${where}`,
-        params
-      );
-
-      const s = summaryRows[0] || {};
-      const byApplication: Record<string, number> = {};
-      const byCapability: Record<string, number> = {};
-      const byModel: Record<string, number> = {};
-      for (const r of rows) {
-        byApplication[r.calling_application] = (byApplication[r.calling_application] || 0) + 1;
-        byCapability[r.capability_id] = (byCapability[r.capability_id] || 0) + 1;
-        byModel[r.model_id] = (byModel[r.model_id] || 0) + 1;
-      }
-
+      if (res.rows.length === 0) return null;
+      const r = res.rows[0];
       return {
-        tenantId: filter.tenantId,
-        totalRequests: Number(s.total_requests ?? 0),
-        completedRequests: Number(s.completed_requests ?? 0),
-        failedRequests: Number(s.failed_requests ?? 0),
-        totalPromptTokens: s.prompt_tokens !== null && s.prompt_tokens !== undefined ? Number(s.prompt_tokens) : null,
-        totalCandidatesTokens: s.candidates_tokens !== null && s.candidates_tokens !== undefined ? Number(s.candidates_tokens) : null,
-        totalTokens: s.total_tokens !== null && s.total_tokens !== undefined ? Number(s.total_tokens) : null,
-        byApplication,
-        byCapability,
-        byModel,
-        recentRequests: rows.map((r: Record<string, unknown>) => ({
-          requestId: String(r.request_id),
-          correlationId: String(r.correlation_id),
-          applicationId: String(r.calling_application) as AiApplicationId,
-          capability: String(r.capability_id) as AiCapabilityId,
-          taskType: String(r.task_type) as AiTaskType,
-          modelId: String(r.model_id),
-          status: String(r.status) as AiUsageAggregateRecord['recentRequests'][number]['status'],
-          promptTokens: r.prompt_tokens !== null ? Number(r.prompt_tokens) : null,
-          candidatesTokens: r.candidates_tokens !== null ? Number(r.candidates_tokens) : null,
-          totalTokens: r.total_tokens !== null ? Number(r.total_tokens) : null,
-          latencyMs: r.latency_ms !== null ? Number(r.latency_ms) : null,
-          createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at)
-        }))
+        id: r.id,
+        tenantId: r.tenant_id,
+        applicationInstanceId: r.application_instance_id,
+        applicationId: r.application_id,
+        status: r.status,
+        allowedCapabilities: Array.isArray(r.allowed_capabilities) ? r.allowed_capabilities : [],
+        allowedModels: Array.isArray(r.allowed_models) ? r.allowed_models : undefined,
+        dailyRequestLimit: Number(r.daily_request_limit),
+        monthlyRequestLimit: Number(r.monthly_request_limit),
+        monthlyTokenLimit: Number(r.monthly_token_limit),
+        commercialMonthlyTokenCap:
+          r.commercial_monthly_token_cap != null ? Number(r.commercial_monthly_token_cap) : null,
+        commercialSubscriptionId: r.commercial_subscription_id ?? null,
+        commercialSubscriptionStatus: r.commercial_subscription_status ?? 'active',
+        activationStatus: r.activation_status ?? 'active',
+        maxConcurrentRequests: Number(r.max_concurrent_requests),
+        expiresAt: new Date(r.expires_at).toISOString()
+      };
+    });
+  }
+
+  async getPlatformProviderConfig(): Promise<PlatformRoutingGovernanceConfig | null> {
+    try {
+      return await withControlPlaneTransaction(
+        this.pool,
+        { ...this.principal, role: 'super_admin' },
+        async client => {
+          const res = await client.query<Record<string, unknown>>(
+            `SELECT enabled, emergency_shutdown, emergency_shutdown_reason,
+                    default_fast_model, default_standard_model, default_reasoning_model,
+                    fallback_model, fallback_enabled, disabled_models, disabled_capabilities,
+                    global_rate_limit_rpm, estimated_cost_per_1k_input_usd, estimated_cost_per_1k_output_usd
+             FROM control_plane.ai_platform_provider_configs
+             WHERE provider_id = 'GOOGLE_GEMINI'
+             LIMIT 1`
+          );
+          if (res.rows.length === 0) return null;
+          const r = res.rows[0];
+          return {
+            enabled: Boolean(r.enabled),
+            emergencyShutdown: Boolean(r.emergency_shutdown),
+            emergencyShutdownReason: r.emergency_shutdown_reason ? String(r.emergency_shutdown_reason) : null,
+            defaultFastModel: r.default_fast_model ? String(r.default_fast_model) : null,
+            defaultStandardModel: r.default_standard_model ? String(r.default_standard_model) : null,
+            defaultReasoningModel: r.default_reasoning_model ? String(r.default_reasoning_model) : null,
+            fallbackModel: r.fallback_model ? String(r.fallback_model) : null,
+            fallbackEnabled: Boolean(r.fallback_enabled),
+            disabledModels: Array.isArray(r.disabled_models) ? r.disabled_models.map(String) : [],
+            disabledCapabilities: Array.isArray(r.disabled_capabilities) ? r.disabled_capabilities.map(String) : [],
+            globalRateLimitRpm: r.global_rate_limit_rpm != null ? Number(r.global_rate_limit_rpm) : null,
+            estimatedCostPer1kInputUsd:
+              r.estimated_cost_per_1k_input_usd != null ? Number(r.estimated_cost_per_1k_input_usd) : null,
+            estimatedCostPer1kOutputUsd:
+              r.estimated_cost_per_1k_output_usd != null ? Number(r.estimated_cost_per_1k_output_usd) : null
+          };
+        }
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async getSchoolAiBudgetConfig(
+    tenantId: string,
+    applicationInstanceId: string
+  ): Promise<SchoolAiBudgetConfigRecord | null> {
+    const tenantUuid = asUuidOrNull(tenantId);
+    const instanceUuid = asUuidOrNull(applicationInstanceId);
+    if (!tenantUuid || !instanceUuid) return null;
+
+    return this.runScoped(async client => {
+      const res = await client.query<{
+        monthly_token_budget: number;
+        authorized_commercial_token_cap?: number | null;
+        soft_cap_percent: number;
+        activation_state?: string | null;
+      }>(
+        `SELECT monthly_token_budget, authorized_commercial_token_cap, soft_cap_percent, activation_state
+         FROM production.school_ai_configurations
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         LIMIT 1`,
+        [tenantUuid, instanceUuid]
+      );
+      if (res.rows.length === 0) return null;
+      const r = res.rows[0];
+      return {
+        monthlyTokenBudget: Number(r.monthly_token_budget),
+        authorizedCommercialTokenCap:
+          r.authorized_commercial_token_cap != null ? Number(r.authorized_commercial_token_cap) : null,
+        softCapPercent: Number(r.soft_cap_percent || 85),
+        activationState: (r.activation_state || 'active') as SchoolAiBudgetConfigRecord['activationState']
+      };
+    });
+  }
+
+  async countTenantRequestsToday(tenantId: string, applicationInstanceId?: string): Promise<number> {
+    const tenantUuid = asUuidOrNull(tenantId);
+    if (!tenantUuid) return 0;
+    const instanceUuid = asUuidOrNull(applicationInstanceId);
+
+    return this.runScoped(async client => {
+      const res = await client.query<{ total: string }>(
+        `SELECT COUNT(*)::text AS total
+         FROM production.ai_gateway_requests
+         WHERE tenant_id = $1
+           AND ($2::uuid IS NULL OR application_instance_id = $2)
+           AND status IN ('completed', 'executing', 'queued')
+           AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+        [tenantUuid, instanceUuid]
+      );
+      return Number(res.rows[0]?.total || 0);
+    });
+  }
+
+  async countTenantRequestsThisMonth(tenantId: string, applicationInstanceId?: string): Promise<number> {
+    const tenantUuid = asUuidOrNull(tenantId);
+    if (!tenantUuid) return 0;
+    const instanceUuid = asUuidOrNull(applicationInstanceId);
+
+    return this.runScoped(async client => {
+      const res = await client.query<{ total: string }>(
+        `SELECT COUNT(*)::text AS total
+         FROM production.ai_gateway_requests
+         WHERE tenant_id = $1
+           AND ($2::uuid IS NULL OR application_instance_id = $2)
+           AND status IN ('completed', 'executing', 'queued')
+           AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+        [tenantUuid, instanceUuid]
+      );
+      return Number(res.rows[0]?.total || 0);
+    });
+  }
+
+  async getTenantMonthlyTokenUsage(
+    tenantId: string,
+    applicationInstanceId: string,
+    billingPeriodUtc: string = getUtcBillingPeriod()
+  ): Promise<number> {
+    const tenantUuid = asUuidOrNull(tenantId);
+    const instanceUuid = asUuidOrNull(applicationInstanceId);
+    if (!tenantUuid || !instanceUuid) return 0;
+
+    return this.runScoped(async client => {
+      const res = await client.query<{ total: string }>(
+        `SELECT COALESCE(SUM(total_tokens), 0)::text AS total
+         FROM production.ai_gateway_usage_metrics
+         WHERE tenant_id = $1
+           AND application_instance_id = $2
+           AND billing_period_utc = $3`,
+        [tenantUuid, instanceUuid, billingPeriodUtc]
+      );
+      return Number(res.rows[0]?.total || 0);
+    });
+  }
+
+  async reserveQuota(input: ReserveAiQuotaInput): Promise<AiQuotaReservationResult> {
+    const billingPeriodUtc = getUtcBillingPeriod();
+    return this.runScoped(async client => {
+      const res = await client.query<{
+        reservation_id: string | null;
+        allowed: boolean;
+        denial_reason: AiQuotaReservationResult['denialReason'];
+        used_monthly_tokens: string;
+        used_daily_requests: number;
+        used_monthly_requests: number;
+      }>(
+        `SELECT reservation_id, allowed, denial_reason,
+                used_monthly_tokens::text, used_daily_requests, used_monthly_requests
+         FROM production.reserve_ai_quota(
+           $1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::text, $7::text,
+           $8::integer, $9::bigint, $10::integer, $11::integer
+         )`,
+        [
+          input.tenantId,
+          input.applicationInstanceId,
+          asUuidOrNull(input.entitlementId),
+          input.reservationKey,
+          input.callingApplication,
+          input.capabilityId,
+          input.modelId,
+          input.reservedTokens,
+          input.effectiveMonthlyTokenCap,
+          input.effectiveDailyRequestLimit,
+          input.effectiveMonthlyRequestLimit
+        ]
+      );
+      const row = res.rows[0];
+      return {
+        reservationId: row?.reservation_id ?? null,
+        allowed: Boolean(row?.allowed),
+        denialReason: row?.denial_reason ?? null,
+        usedMonthlyTokens: Number(row?.used_monthly_tokens || 0),
+        usedDailyRequests: Number(row?.used_daily_requests || 0),
+        usedMonthlyRequests: Number(row?.used_monthly_requests || 0),
+        billingPeriodUtc
+      };
+    });
+  }
+
+  async settleQuotaReservation(input: SettleAiQuotaInput): Promise<void> {
+    await this.runScoped(async client => {
+      await client.query(
+        `UPDATE production.ai_quota_reservations
+         SET status = 'settled',
+             request_id = $3::uuid,
+             settled_tokens = GREATEST(0, $4::integer),
+             settled_requests = 1,
+             settled_at = now(),
+             updated_at = now()
+         WHERE id = $1::uuid AND tenant_id = $2::uuid AND status = 'reserved'`,
+        [input.reservationId, input.tenantId, asUuidOrNull(input.requestId), Math.floor(input.actualTotalTokens)]
+      );
+    });
+  }
+
+  async releaseQuotaReservation(input: ReleaseAiQuotaInput): Promise<void> {
+    await this.runScoped(async client => {
+      await client.query(
+        `UPDATE production.ai_quota_reservations
+         SET status = 'released',
+             settled_tokens = 0,
+             settled_requests = 0,
+             release_reason = $3,
+             released_at = now(),
+             updated_at = now()
+         WHERE id = $1::uuid AND tenant_id = $2::uuid AND status = 'reserved'`,
+        [input.reservationId, input.tenantId, input.reason]
+      );
+    });
+  }
+  async isCapabilityEnabled(capabilityId: AiCapabilityId): Promise<boolean> {
+    try {
+      return await this.runScoped(async client => {
+        const res = await client.query<{ is_enabled: boolean }>(
+          `SELECT is_enabled FROM production.ai_gateway_capabilities WHERE capability_id = $1 LIMIT 1`,
+          [capabilityId]
+        );
+        if (res.rows.length === 0) return true;
+        return Boolean(res.rows[0].is_enabled);
+      });
+    } catch {
+      return true;
+    }
+  }
+
+  async getApplicationInstance(
+    tenantId: string,
+    applicationInstanceId: string
+  ): Promise<{ id: string; tenantId: string; applicationId: string; status?: string } | null> {
+    const tenantUuid = asUuidOrNull(tenantId);
+    const instanceUuid = asUuidOrNull(applicationInstanceId);
+    if (!tenantUuid || !instanceUuid) return null;
+    return this.runScoped(async client => {
+      const res = await client.query<{
+        id: string;
+        tenant_id: string;
+        application_id: string;
+        status: string;
+      }>(
+        `SELECT id, tenant_id, application_id, status
+         FROM production.application_instances
+         WHERE tenant_id = $1 AND id = $2
+         LIMIT 1`,
+        [tenantUuid, instanceUuid]
+      );
+      if (res.rows.length === 0) return null;
+      return {
+        id: res.rows[0].id,
+        tenantId: res.rows[0].tenant_id,
+        applicationId: res.rows[0].application_id,
+        status: res.rows[0].status
       };
     });
   }
 }
 
-/**
- * In-process AI Gateway metering & audit store for isolated unit tests and non-DB preview mode.
- */
-export class InMemoryAiGatewayStore implements AiGatewayPersistenceStore {
-  readonly entitlements = new Map<string, TenantAiEntitlementRecord>();
-  readonly applicationInstances = new Map<string, { tenantId: string; applicationId: string; status: string }>();
-  readonly capabilityEnabled = new Map<AiCapabilityId, boolean>();
-  readonly requests = new Map<string, AiRequestStartInput & {
-    status: string;
-    attemptCount: number;
-    latencyMs: number | null;
-    usage?: AiTokenUsageSummary;
-    createdAt: string;
-  }>();
-  readonly audits: Array<AiAuditRecordInput & { id: string; createdAt: string }> = [];
+interface InMemoryQuotaReservation {
+  id: string;
+  tenantId: string;
+  applicationInstanceId: string;
+  entitlementId: string;
+  reservationKey: string;
+  callingApplication: AiApplicationId;
+  capabilityId: AiCapabilityId;
+  modelId: string;
+  billingPeriodUtc: string;
+  billingDayUtc: string;
+  reservedTokens: number;
+  settledTokens: number | null;
+  reservedRequests: number;
+  settledRequests: number | null;
+  status: 'reserved' | 'settled' | 'released' | 'expired';
+  releaseReason?: string;
+  expiresAtMs: number;
+}
 
-  async isCapabilityEnabled(
-    _principal: VerifiedTenantPrincipal,
-    capability: AiCapabilityId
-  ): Promise<boolean> {
-    return this.capabilityEnabled.get(capability) ?? true;
+/**
+ * Deterministic in-memory store used exclusively in automated test suites.
+ * Mirrors PostgreSQL atomic reservation, settlement, rollback, retry-deduplication,
+ * UTC billing-period boundaries, and live platform governance configuration.
+ */
+export class InMemoryAiGatewayStore implements AiGatewayStore {
+  public readonly requests = new Map<
+    string,
+    AiGatewayRequestRecord & { createdAt: number; cachedResponseEnvelope?: AiGatewayResponseEnvelope<unknown> }
+  >();
+  public readonly usageRecords: AiGatewayUsageRecord[] = [];
+  public readonly auditEvents: AiGatewayAuditEventRecord[] = [];
+  public readonly entitlements = new Map<string, TenantAiEntitlementRecord>();
+  public readonly schoolBudgetConfigs = new Map<string, SchoolAiBudgetConfigRecord>();
+  public readonly reservations: InMemoryQuotaReservation[] = [];
+  public readonly capabilityEnabled = new Map<string, boolean>();
+  public readonly applicationInstances = new Map<
+    string,
+    { id: string; tenantId: string; applicationId: string; status: string }
+  >();
+  public platformProviderConfig: PlatformRoutingGovernanceConfig | null = null;
+  private nowFn: () => Date = () => new Date();
+
+  get audits(): AiGatewayAuditEventRecord[] {
+    return this.auditEvents;
   }
 
-  registerApplicationInstance(input: {
+  setClock(fn: () => Date): void {
+    this.nowFn = fn;
+  }
+
+  setPlatformProviderConfig(config: PlatformRoutingGovernanceConfig | null): void {
+    this.platformProviderConfig = config;
+  }
+
+  registerApplicationInstance(instance: {
     id: string;
     tenantId: string;
     applicationId: string;
     status?: string;
   }): void {
-    this.applicationInstances.set(input.id, {
-      tenantId: input.tenantId,
-      applicationId: input.applicationId,
-      status: input.status || 'active'
+    this.applicationInstances.set(`${instance.tenantId}:${instance.id}`, {
+      id: instance.id,
+      tenantId: instance.tenantId,
+      applicationId: instance.applicationId,
+      status: instance.status || 'active'
     });
   }
 
-  async resolveApplicationInstance(
-    _principal: VerifiedTenantPrincipal,
+  async getApplicationInstance(
     tenantId: string,
-    supportedApplicationIds: readonly string[],
-    requestedInstanceId?: string
-  ): Promise<string> {
-    const matches = [...this.applicationInstances.entries()]
-      .filter(([id, instance]) =>
-        instance.tenantId === tenantId &&
-        instance.status === 'active' &&
-        supportedApplicationIds.includes(instance.applicationId) &&
-        (!requestedInstanceId || id === requestedInstanceId)
-      );
-    if (matches.length === 0) {
-      throw new AiGatewayError('FORBIDDEN', 'No active authorized application instance was found.', 403);
-    }
-    if (matches.length > 1) {
-      throw new AiGatewayError(
-        'VALIDATION_ERROR',
-        'An application-instance ID is required when multiple eligible instances exist.',
-        400
-      );
-    }
-    return matches[0][0];
+    applicationInstanceId: string
+  ): Promise<{ id: string; tenantId: string; applicationId: string; status?: string } | null> {
+    return this.applicationInstances.get(`${tenantId}:${applicationInstanceId}`) || null;
+  }
+
+  async isCapabilityEnabled(capabilityId: AiCapabilityId): Promise<boolean> {
+    if (!this.capabilityEnabled.has(capabilityId)) return true;
+    return Boolean(this.capabilityEnabled.get(capabilityId));
   }
 
   setEntitlement(entitlement: TenantAiEntitlementRecord): void {
-    this.entitlements.set(
-      `${entitlement.tenantId}:${entitlement.applicationId}:${entitlement.applicationInstanceId}`,
-      entitlement
-    );
+    const key = `${entitlement.tenantId}:${entitlement.applicationInstanceId}:${entitlement.applicationId}`;
+    this.entitlements.set(key, entitlement);
   }
 
-  async getTenantEntitlement(
-    _principal: VerifiedTenantPrincipal,
+  saveEntitlement(entitlement: TenantAiEntitlementRecord): void {
+    this.setEntitlement(entitlement);
+  }
+
+  setSchoolBudgetConfig(
     tenantId: string,
-    applicationId: AiApplicationId,
-    applicationInstanceId?: string | null
-  ): Promise<TenantAiEntitlementRecord | undefined> {
-    return this.entitlements.get(`${tenantId}:${applicationId}:${applicationInstanceId || ''}`) ||
-      [...this.entitlements.values()].find(entitlement =>
-        entitlement.tenantId === tenantId &&
-        entitlement.applicationId === applicationId &&
-        (!applicationInstanceId || entitlement.applicationInstanceId === applicationInstanceId)
-      );
+    applicationInstanceId: string,
+    config: SchoolAiBudgetConfigRecord
+  ): void {
+    this.schoolBudgetConfigs.set(`${tenantId}:${applicationInstanceId}`, config);
   }
 
-  async countTenantRequestsToday(_principal: VerifiedTenantPrincipal, tenantId: string): Promise<number> {
-    const startOfDay = new Date();
-    startOfDay.setUTCHours(0, 0, 0, 0);
-    let count = 0;
-    for (const req of this.requests.values()) {
+  async getPlatformProviderConfig(): Promise<PlatformRoutingGovernanceConfig | null> {
+    return this.platformProviderConfig;
+  }
+
+  async getSchoolAiBudgetConfig(
+    tenantId: string,
+    applicationInstanceId: string
+  ): Promise<SchoolAiBudgetConfigRecord | null> {
+    return this.schoolBudgetConfigs.get(`${tenantId}:${applicationInstanceId}`) || null;
+  }
+
+  async createRequest(record: Omit<AiGatewayRequestRecord, 'id'>): Promise<string> {
+    const id = crypto.randomUUID();
+    this.requests.set(id, {
+      ...record,
+      id,
+      requestMetadata: sanitizeMetadataForPersistence(record.requestMetadata),
+      createdAt: this.nowFn().getTime()
+    });
+    return id;
+  }
+
+  async completeRequest(
+    requestId: string,
+    update: {
+      status: AiGatewayRequestRecord['status'];
+      attemptCount: number;
+      latencyMs: number;
+      errorCode?: string | null;
+      errorMessage?: string | null;
+      modelId?: string;
+      responseEnvelope?: AiGatewayResponseEnvelope<unknown>;
+    }
+  ): Promise<void> {
+    const item = this.requests.get(requestId);
+    if (!item) return;
+    item.status = update.status;
+    item.attemptCount = update.attemptCount;
+    item.latencyMs = update.latencyMs;
+    item.errorCode = update.errorCode ?? null;
+    item.errorMessage = update.errorMessage ?? null;
+    if (update.modelId) item.modelId = update.modelId;
+    if (update.responseEnvelope) item.cachedResponseEnvelope = update.responseEnvelope;
+  }
+
+  async findCompletedIdempotentRequest(
+    callingApplication: AiApplicationId,
+    capabilityId: AiCapabilityId,
+    idempotencyKey: string,
+    tenantId: string | null
+  ): Promise<AiGatewayResponseEnvelope<unknown> | null> {
+    for (const r of this.requests.values()) {
       if (
-        req.tenantId === tenantId &&
-        new Date(req.createdAt).getTime() >= startOfDay.getTime() &&
-        (req.status === 'executing' || req.status === 'completed')
+        r.callingApplication === callingApplication &&
+        r.capabilityId === capabilityId &&
+        r.idempotencyKey === idempotencyKey &&
+        r.tenantId === tenantId &&
+        r.status === 'completed' &&
+        r.cachedResponseEnvelope
       ) {
-        count += 1;
+        return r.cachedResponseEnvelope;
       }
     }
-    return count;
+    return null;
   }
 
-  async countTenantRequestsThisMonth(_principal: VerifiedTenantPrincipal, tenantId: string): Promise<number> {
-    const now = new Date();
-    const startOfMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
-    let count = 0;
-    for (const req of this.requests.values()) {
-      if (req.tenantId === tenantId && new Date(req.createdAt).getTime() >= startOfMonth) {
-        count += 1;
-      }
+  async recordUsage(record: AiGatewayUsageRecord): Promise<void> {
+    if (this.usageRecords.some(existing => existing.requestId === record.requestId)) {
+      return;
     }
-    return count;
-  }
-
-  async recordRequestStart(_principal: VerifiedTenantPrincipal, input: AiRequestStartInput): Promise<void> {
-    if (input.idempotencyKey && [...this.requests.values()].some(request =>
-      request.applicationId === input.applicationId &&
-      request.capability === input.capability &&
-      request.idempotencyKey === input.idempotencyKey
-    )) {
-      throw Object.assign(new Error('Duplicate AI request idempotency key.'), { code: '23505' });
-    }
-    this.requests.set(input.id, {
-      ...input,
-      status: 'executing',
-      attemptCount: 1,
-      latencyMs: null,
-      createdAt: new Date().toISOString()
+    this.usageRecords.push({
+      ...record,
+      billingPeriodUtc: record.billingPeriodUtc || getUtcBillingPeriod(this.nowFn()),
+      costBasis:
+        record.costBasis ||
+        (record.usage.costMetadataAvailable && record.usage.estimatedCostUsd !== null
+          ? 'estimated_from_model_pricing'
+          : 'unavailable'),
+      verifiedProviderCostUsd: record.verifiedProviderCostUsd ?? null
     });
   }
 
-  async recordRequestFinish(input: AiRequestFinishInput): Promise<void> {
-    const existing = this.requests.get(input.requestId);
+  async recordAuditEvent(event: AiGatewayAuditEventRecord): Promise<void> {
+    this.auditEvents.push({
+      ...event,
+      details: sanitizeMetadataForPersistence(event.details)
+    });
+  }
+
+  async getActiveTenantEntitlement(
+    tenantId: string,
+    applicationInstanceId: string,
+    applicationId: AiApplicationId
+  ): Promise<TenantAiEntitlementRecord | null> {
+    if (applicationInstanceId) {
+      return this.entitlements.get(`${tenantId}:${applicationInstanceId}:${applicationId}`) || null;
+    }
+    for (const ent of this.entitlements.values()) {
+      if (ent.tenantId === tenantId && ent.applicationId === applicationId) {
+        return ent;
+      }
+    }
+    return null;
+  }
+
+  async countTenantRequestsToday(tenantId: string, applicationInstanceId?: string): Promise<number> {
+    const dayUtc = getUtcBillingDay(this.nowFn());
+    return [...this.requests.values()].filter(
+      r =>
+        r.tenantId === tenantId &&
+        (!applicationInstanceId || r.applicationInstanceId === applicationInstanceId) &&
+        (r.status === 'completed' || r.status === 'executing' || r.status === 'queued') &&
+        getUtcBillingDay(new Date(r.createdAt)) === dayUtc
+    ).length;
+  }
+
+  async countTenantRequestsThisMonth(tenantId: string, applicationInstanceId?: string): Promise<number> {
+    const periodUtc = getUtcBillingPeriod(this.nowFn());
+    return [...this.requests.values()].filter(
+      r =>
+        r.tenantId === tenantId &&
+        (!applicationInstanceId || r.applicationInstanceId === applicationInstanceId) &&
+        (r.status === 'completed' || r.status === 'executing' || r.status === 'queued') &&
+        getUtcBillingPeriod(new Date(r.createdAt)) === periodUtc
+    ).length;
+  }
+
+  async getTenantMonthlyTokenUsage(
+    tenantId: string,
+    applicationInstanceId: string,
+    billingPeriodUtc?: string
+  ): Promise<number> {
+    const period = billingPeriodUtc || getUtcBillingPeriod(this.nowFn());
+    return this.usageRecords
+      .filter(
+        u =>
+          u.tenantId === tenantId &&
+          u.applicationInstanceId === applicationInstanceId &&
+          (u.billingPeriodUtc || period) === period
+      )
+      .reduce((acc, u) => acc + (u.usage.totalTokens || 0), 0);
+  }
+
+  async reserveQuota(input: ReserveAiQuotaInput): Promise<AiQuotaReservationResult> {
+    const now = this.nowFn();
+    const nowMs = now.getTime();
+    const periodUtc = getUtcBillingPeriod(now);
+    const dayUtc = getUtcBillingDay(now);
+
+    for (const r of this.reservations) {
+      if (
+        r.tenantId === input.tenantId &&
+        r.applicationInstanceId === input.applicationInstanceId &&
+        r.status === 'reserved' &&
+        r.expiresAtMs <= nowMs
+      ) {
+        r.status = 'expired';
+        r.releaseReason = r.releaseReason || 'reservation_ttl_expired';
+      }
+    }
+
+    const computeTotals = () => {
+      const periodRows = this.reservations.filter(
+        r =>
+          r.tenantId === input.tenantId &&
+          r.applicationInstanceId === input.applicationInstanceId &&
+          r.billingPeriodUtc === periodUtc
+      );
+      const usedTokens = periodRows.reduce((sum, r) => {
+        if (r.status === 'settled') return sum + (r.settledTokens ?? 0);
+        if (r.status === 'reserved') return sum + r.reservedTokens;
+        return sum;
+      }, 0);
+      const usedDaily = periodRows
+        .filter(r => r.billingDayUtc === dayUtc && (r.status === 'reserved' || r.status === 'settled'))
+        .reduce((sum, r) => sum + (r.settledRequests ?? r.reservedRequests), 0);
+      const usedMonthly = periodRows
+        .filter(r => r.status === 'reserved' || r.status === 'settled')
+        .reduce((sum, r) => sum + (r.settledRequests ?? r.reservedRequests), 0);
+      return { usedTokens, usedDaily, usedMonthly };
+    };
+
+    const existing = this.reservations.find(
+      r =>
+        r.tenantId === input.tenantId &&
+        r.applicationInstanceId === input.applicationInstanceId &&
+        r.reservationKey === input.reservationKey &&
+        (r.status === 'reserved' || r.status === 'settled')
+    );
     if (existing) {
-      existing.status = input.status;
-      existing.attemptCount = input.attemptCount;
-      existing.latencyMs = input.latencyMs;
-      existing.usage = input.usage;
+      const totals = computeTotals();
+      return {
+        reservationId: existing.id,
+        allowed: true,
+        denialReason: null,
+        usedMonthlyTokens: totals.usedTokens,
+        usedDailyRequests: totals.usedDaily,
+        usedMonthlyRequests: totals.usedMonthly,
+        billingPeriodUtc: periodUtc
+      };
     }
-  }
 
-  async recordAudit(input: AiAuditRecordInput): Promise<void> {
-    TamperEvidentAuditService.logPlatformAction({
-      actor: input.actorUserId,
-      actorRole: input.actorRole,
-      tenantId: input.tenantId || 'platform_control_plane',
-      action: `ai_gateway_${input.decision}`,
-      target: `${input.applicationId}:${input.capability}`,
-      result: input.decision === 'allowed' ? 'SUCCESS' : 'BLOCKED',
-      outcome: input.decision === 'allowed' ? 'SUCCESS' : 'BLOCKED',
-      reason: input.reasonCode,
-      resourceType: 'ai_gateway',
-      resourceId: input.requestId || input.correlationId,
-      details: JSON.stringify(input.details || {})
-    });
-    this.audits.push({
-      ...input,
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString()
-    });
-  }
+    const { usedTokens, usedDaily, usedMonthly } = computeTotals();
 
-  async getUsageAggregate(
-    _principal: VerifiedTenantPrincipal,
-    filter: { tenantId: string | null; limit?: number }
-  ): Promise<AiUsageAggregateRecord> {
-    const all = Array.from(this.requests.values())
-      .filter(r => !filter.tenantId || r.tenantId === filter.tenantId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const sliced = all.slice(0, filter.limit || 25);
+    // Also include legacy direct requests not tracked via reservations (computed synchronously to stay atomic!)
+    const legacyDaily = [...this.requests.values()].filter(
+      r =>
+        r.tenantId === input.tenantId &&
+        r.applicationInstanceId === input.applicationInstanceId &&
+        (r.status === 'completed' || r.status === 'executing' || r.status === 'queued') &&
+        getUtcBillingDay(new Date(r.createdAt)) === dayUtc
+    ).length;
+    const legacyMonthly = [...this.requests.values()].filter(
+      r =>
+        r.tenantId === input.tenantId &&
+        r.applicationInstanceId === input.applicationInstanceId &&
+        (r.status === 'completed' || r.status === 'executing' || r.status === 'queued') &&
+        getUtcBillingPeriod(new Date(r.createdAt)) === periodUtc
+    ).length;
+    const effectiveDailyUsed = Math.max(usedDaily, legacyDaily);
+    const effectiveMonthlyUsed = Math.max(usedMonthly, legacyMonthly);
 
-    let promptSum = 0;
-    let candSum = 0;
-    let totalSum = 0;
-    let hasTokens = false;
-    const byApplication: Record<string, number> = {};
-    const byCapability: Record<string, number> = {};
-    const byModel: Record<string, number> = {};
-
-    for (const r of all) {
-      byApplication[r.applicationId] = (byApplication[r.applicationId] || 0) + 1;
-      byCapability[r.capability] = (byCapability[r.capability] || 0) + 1;
-      byModel[r.modelId] = (byModel[r.modelId] || 0) + 1;
-      if (r.usage?.promptTokens !== null && r.usage?.promptTokens !== undefined) {
-        promptSum += r.usage.promptTokens;
-        hasTokens = true;
-      }
-      if (r.usage?.candidatesTokens !== null && r.usage?.candidatesTokens !== undefined) {
-        candSum += r.usage.candidatesTokens;
-        hasTokens = true;
-      }
-      if (r.usage?.totalTokens !== null && r.usage?.totalTokens !== undefined) {
-        totalSum += r.usage.totalTokens;
-        hasTokens = true;
-      }
+    if (effectiveDailyUsed >= input.effectiveDailyRequestLimit) {
+      return {
+        reservationId: null,
+        allowed: false,
+        denialReason: 'DAILY_REQUEST_QUOTA_EXCEEDED',
+        usedMonthlyTokens: usedTokens,
+        usedDailyRequests: effectiveDailyUsed,
+        usedMonthlyRequests: effectiveMonthlyUsed,
+        billingPeriodUtc: periodUtc
+      };
     }
+    if (effectiveMonthlyUsed >= input.effectiveMonthlyRequestLimit) {
+      return {
+        reservationId: null,
+        allowed: false,
+        denialReason: 'MONTHLY_REQUEST_QUOTA_EXCEEDED',
+        usedMonthlyTokens: usedTokens,
+        usedDailyRequests: effectiveDailyUsed,
+        usedMonthlyRequests: effectiveMonthlyUsed,
+        billingPeriodUtc: periodUtc
+      };
+    }
+    const reserveAmt = Math.max(0, Math.floor(input.reservedTokens));
+    if (usedTokens + reserveAmt > input.effectiveMonthlyTokenCap) {
+      return {
+        reservationId: null,
+        allowed: false,
+        denialReason: 'MONTHLY_TOKEN_BUDGET_EXCEEDED',
+        usedMonthlyTokens: usedTokens,
+        usedDailyRequests: effectiveDailyUsed,
+        usedMonthlyRequests: effectiveMonthlyUsed,
+        billingPeriodUtc: periodUtc
+      };
+    }
+
+    const id = crypto.randomUUID();
+    this.reservations.push({
+      id,
+      tenantId: input.tenantId,
+      applicationInstanceId: input.applicationInstanceId,
+      entitlementId: input.entitlementId,
+      reservationKey: input.reservationKey,
+      callingApplication: input.callingApplication,
+      capabilityId: input.capabilityId,
+      modelId: input.modelId,
+      billingPeriodUtc: periodUtc,
+      billingDayUtc: dayUtc,
+      reservedTokens: reserveAmt,
+      settledTokens: null,
+      reservedRequests: 1,
+      settledRequests: null,
+      status: 'reserved',
+      expiresAtMs: nowMs + 15 * 60_000
+    });
 
     return {
-      tenantId: filter.tenantId,
-      totalRequests: all.length,
-      completedRequests: all.filter(r => r.status === 'completed').length,
-      failedRequests: all.filter(r => ['failed', 'timed_out', 'rejected'].includes(r.status)).length,
-      totalPromptTokens: hasTokens ? promptSum : null,
-      totalCandidatesTokens: hasTokens ? candSum : null,
-      totalTokens: hasTokens ? totalSum : null,
-      byApplication,
-      byCapability,
-      byModel,
-      recentRequests: sliced.map(r => ({
-        requestId: r.id,
-        correlationId: r.correlationId,
-        applicationId: r.applicationId,
-        capability: r.capability,
-        taskType: r.taskType,
-        modelId: r.modelId,
-        status: r.status,
-        promptTokens: r.usage?.promptTokens ?? null,
-        candidatesTokens: r.usage?.candidatesTokens ?? null,
-        totalTokens: r.usage?.totalTokens ?? null,
-        latencyMs: r.latencyMs,
-        createdAt: r.createdAt
-      }))
+      reservationId: id,
+      allowed: true,
+      denialReason: null,
+      usedMonthlyTokens: usedTokens + reserveAmt,
+      usedDailyRequests: effectiveDailyUsed + 1,
+      usedMonthlyRequests: effectiveMonthlyUsed + 1,
+      billingPeriodUtc: periodUtc
     };
+  }
+
+  async settleQuotaReservation(input: SettleAiQuotaInput): Promise<void> {
+    const rec = this.reservations.find(
+      r => r.id === input.reservationId && r.tenantId === input.tenantId && r.status === 'reserved'
+    );
+    if (!rec) return;
+    rec.status = 'settled';
+    rec.settledTokens = Math.max(0, Math.floor(input.actualTotalTokens));
+    rec.settledRequests = 1;
+  }
+
+  async releaseQuotaReservation(input: ReleaseAiQuotaInput): Promise<void> {
+    const rec = this.reservations.find(
+      r => r.id === input.reservationId && r.tenantId === input.tenantId && r.status === 'reserved'
+    );
+    if (!rec) return;
+    rec.status = 'released';
+    rec.settledTokens = 0;
+    rec.settledRequests = 0;
+    rec.releaseReason = input.reason;
   }
 }

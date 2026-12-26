@@ -214,6 +214,10 @@ export interface UnifiedLifecycleExecutionAdapters {
     run: UnifiedLifecycleRunRecord;
   }) => Promise<UnifiedExecutionStepOutcome>;
 
+  commissionF0ScmeSecurityBoundary?: (input: {
+    run: UnifiedLifecycleRunRecord;
+  }) => Promise<UnifiedExecutionStepOutcome>;
+
   provisionDatabaseStorageAndServices?: (input: {
     run: UnifiedLifecycleRunRecord;
   }) => Promise<UnifiedExecutionStepOutcome>;
@@ -363,6 +367,12 @@ function buildInitialActivationGates(params: {
       params.isModeB,
       params.isModeB ? 'existing_instance_sirat_iam_preserved' : null,
       params.isModeB ? null : 'SIRAT & Central IAM bootstrap pending.'
+    ),
+    f0ScmeSecurityBoundaryVerified: makeGate(
+      !params.isModeB,
+      params.isModeB,
+      params.isModeB ? 'existing_instance_f0_scme_boundary_preserved' : null,
+      params.isModeB ? null : 'F0/SIRAT and SCME security boundary commissioning pending.'
     ),
     cloudBuildDeploymentVerified: makeGate(
       params.cloudBuildRequired,
@@ -1864,16 +1874,41 @@ export class UnifiedSchoolLifecycleCoordinator {
         );
         if (!regOk) return (await this.store.getRunById(principal, run.runId))!;
 
-        // Mode A Stage 3: SIRAT F0 & Central IAM ownership
+        // Mode A Stage 3: F0/SCME security boundary commissioning + SIRAT F0 & Central IAM ownership
+        let f0ScmeEvidence = 'sirat_f0_scme_boundary_verified';
         const siratOk = await executeStage(
           'sirat_and_central_iam',
           async () => {
+            if (adapters.commissionF0ScmeSecurityBoundary) {
+              const scmeOutcome = await adapters.commissionF0ScmeSecurityBoundary({ run });
+              if (!scmeOutcome.ok) {
+                run.activationGates.f0ScmeSecurityBoundaryVerified = makeGate(
+                  true,
+                  false,
+                  null,
+                  scmeOutcome.errorMessage || 'F0/SIRAT and SCME security boundary commissioning failed.'
+                );
+                return scmeOutcome;
+              }
+              if (scmeOutcome.evidenceSummary) {
+                f0ScmeEvidence = scmeOutcome.evidenceSummary;
+              }
+            }
             if (adapters.provisionSiratAndCentralIam) {
-              return adapters.provisionSiratAndCentralIam({ run });
+              const siratOutcome = await adapters.provisionSiratAndCentralIam({ run });
+              if (!siratOutcome.ok) return siratOutcome;
+              return {
+                ...siratOutcome,
+                evidenceSummary: adapters.commissionF0ScmeSecurityBoundary
+                  ? `${f0ScmeEvidence}; ${siratOutcome.evidenceSummary || 'SIRAT F0 verified.'}`
+                  : siratOutcome.evidenceSummary
+              };
             }
             return {
               ok: true,
-              evidenceSummary: 'SIRAT F0 authentication foundation and Central IAM boundary verified.'
+              evidenceSummary: adapters.commissionF0ScmeSecurityBoundary
+                ? `${f0ScmeEvidence}; SIRAT F0 authentication foundation and Central IAM boundary verified.`
+                : 'SIRAT F0 authentication foundation and Central IAM boundary verified.'
             };
           },
           () => {
@@ -1881,6 +1916,11 @@ export class UnifiedSchoolLifecycleCoordinator {
               true,
               true,
               'sirat_f0_central_iam_verified'
+            );
+            run.activationGates.f0ScmeSecurityBoundaryVerified = makeGate(
+              true,
+              true,
+              f0ScmeEvidence
             );
           }
         );

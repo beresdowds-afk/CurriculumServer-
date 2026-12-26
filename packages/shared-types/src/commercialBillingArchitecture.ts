@@ -57,6 +57,7 @@ export type BillingFrequencyKind =
   | 'one_time'
   | 'annual'
   | 'three_terms'
+  | 'per_term'
   | 'monthly_instalment_4_per_term'
   | 'monthly'
   | 'per_unit'

@@ -570,11 +570,14 @@ export function createMockReusableFeaturesPool(): {
       else state.schoolAiConfigs.push(rec);
       return qr<R>([rec as unknown as R], 'INSERT', 1);
     }
-    if (sql.includes('FROM production.ai_gateway_requests WHERE tenant_id = $1')) {
+    if (
+      sql.includes('FROM production.ai_gateway_requests') &&
+      (sql.includes('WHERE r.tenant_id = $1') || sql.includes('WHERE tenant_id = $1'))
+    ) {
       const rows = state.aiGatewayRequests.filter(r => r.tenant_id === values[0]);
       const tokens = rows.reduce((s, r) => s + Number(r.total_tokens || 0), 0);
-      const fails = rows.filter(r => r.status !== 'succeeded').length;
-      return qr<R>([{ tokens: String(tokens), reqs: String(rows.length), fails: String(fails) } as unknown as R]);
+      const fails = rows.filter(r => r.status !== 'completed' && r.status !== 'succeeded').length;
+      return qr<R>([{ tokens: String(tokens), reqs: String(rows.length), fails: String(fails), est_cost: '0', ver_cost: null } as unknown as R]);
     }
     if (sql.includes('FROM control_plane.ai_platform_provider_configs')) {
       return qr<R>([state.platformAiProvider as unknown as R]);
@@ -590,9 +593,12 @@ export function createMockReusableFeaturesPool(): {
       state.platformAiProvider.updated_at = new Date();
       return qr<R>([state.platformAiProvider as unknown as R], 'UPDATE', 1);
     }
+    if (sql.startsWith('INSERT INTO control_plane.ai_platform_admin_audit_logs')) {
+      return qr<R>([], 'INSERT', 1);
+    }
     if (sql.includes('FROM production.ai_gateway_requests') && sql.includes('total_requests')) {
       const rows = state.aiGatewayRequests;
-      const succ = rows.filter(r => r.status === 'succeeded').length;
+      const succ = rows.filter(r => r.status === 'completed' || r.status === 'succeeded').length;
       return qr<R>([{
         total_requests: String(rows.length),
         succeeded_requests: String(succ),
@@ -600,11 +606,16 @@ export function createMockReusableFeaturesPool(): {
         prompt_tokens: String(rows.reduce((s, r) => s + Number(r.prompt_tokens || 0), 0)),
         candidates_tokens: String(rows.reduce((s, r) => s + Number(r.candidates_tokens || 0), 0)),
         total_tokens: String(rows.reduce((s, r) => s + Number(r.total_tokens || 0), 0)),
-        avg_latency_ms: '120.00'
+        avg_latency_ms: '120.00',
+        recorded_estimated_cost_usd: '0',
+        verified_provider_cost_usd: null
       } as unknown as R]);
     }
-    if (sql.includes('FROM production.ai_gateway_requests') && sql.includes("WHERE status <> 'succeeded'")) {
-      return qr<R>(state.aiGatewayRequests.filter(r => r.status !== 'succeeded') as unknown as R[]);
+    if (
+      sql.includes('FROM production.ai_gateway_requests') &&
+      (sql.includes("WHERE status NOT IN ('completed', 'succeeded')") || sql.includes("WHERE status <> 'succeeded'"))
+    ) {
+      return qr<R>(state.aiGatewayRequests.filter(r => r.status !== 'completed' && r.status !== 'succeeded') as unknown as R[]);
     }
 
     // ---- Secure CBT Lockdown ----

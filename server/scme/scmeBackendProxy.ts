@@ -318,6 +318,41 @@ const SCME_HUMAN_ADMIN_ROUTE_RULES: readonly ScmeProxyRouteRule[] = [
   },
   {
     method: 'GET',
+    path: '/workload-bindings',
+    permissions: [PLATFORM_PERMISSIONS.scmeIntegrationsManage, PLATFORM_PERMISSIONS.scmeCredentialsRead],
+    operation: 'scme_workload_bindings_list',
+    resourceType: 'scme_workload_binding'
+  },
+  {
+    method: 'POST',
+    path: '/workload-bindings',
+    permissions: PLATFORM_PERMISSIONS.scmeIntegrationsManage,
+    operation: 'scme_workload_binding_register',
+    resourceType: 'scme_workload_binding'
+  },
+  {
+    method: 'POST',
+    path: '/workload-bindings/:id/suspend',
+    permissions: PLATFORM_PERMISSIONS.scmeCredentialsRevoke,
+    operation: 'scme_workload_binding_suspend',
+    resourceType: 'scme_workload_binding'
+  },
+  {
+    method: 'POST',
+    path: '/workload-bindings/:id/resume',
+    permissions: PLATFORM_PERMISSIONS.scmeCredentialsManage,
+    operation: 'scme_workload_binding_resume',
+    resourceType: 'scme_workload_binding'
+  },
+  {
+    method: 'POST',
+    path: '/workload-bindings/:id/revoke',
+    permissions: PLATFORM_PERMISSIONS.scmeCredentialsRevoke,
+    operation: 'scme_workload_binding_revoke',
+    resourceType: 'scme_workload_binding'
+  },
+  {
+    method: 'GET',
     path: '/access-policies',
     permissions: [PLATFORM_PERMISSIONS.scmePoliciesManage, PLATFORM_PERMISSIONS.scmeCredentialsRead],
     operation: 'scme_access_policies_list',

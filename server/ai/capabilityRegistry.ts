@@ -6,7 +6,8 @@ export const REGISTERED_AI_APPLICATIONS: readonly AiApplicationId[] = [
   'CURRICULUM_SERVER',
   'CURRICULUM_FLOW',
   'SCHOOL_INSTANCE',
-  'PROVISIONING_AGENT'
+  'PROVISIONING_AGENT',
+  'TEACHERS_SUITE'
 ];
 
 export const AI_CAPABILITY_POLICIES: readonly AiCapabilityPolicy[] = [
@@ -14,7 +15,7 @@ export const AI_CAPABILITY_POLICIES: readonly AiCapabilityPolicy[] = [
   {
     capability: 'LESSON_GENERATION',
     applicationId: 'CURRICULUM_SERVER',
-    allowedApplications: ['CURRICULUM_SERVER', 'CURRICULUM_FLOW', 'SCHOOL_INSTANCE'],
+    allowedApplications: ['CURRICULUM_SERVER', 'CURRICULUM_FLOW', 'SCHOOL_INSTANCE', 'TEACHERS_SUITE'],
     description: 'NERDC-aligned lesson notes, schemes of work, and adaptive remedial design',
     supportedTasks: ['lesson_note', 'scheme_of_work', 'adaptive_remedial'],
     defaultTask: 'lesson_note',
@@ -154,11 +155,31 @@ export const AI_CAPABILITY_POLICIES: readonly AiCapabilityPolicy[] = [
     enabled: true
   },
   {
+    capability: 'ASSIGNMENT_GENERATION',
+    applicationId: 'CURRICULUM_FLOW',
+    allowedApplications: ['CURRICULUM_FLOW', 'SCHOOL_INSTANCE'],
+    description: 'F19 curriculum-aware school assignment & homework generation (retrospective, prospective, remediation)',
+    supportedTasks: ['f19_assignment_generation'],
+    defaultTask: 'f19_assignment_generation',
+    defaultModelTier: 'standard',
+    defaultModelId: 'gemini-4-hydrogen',
+    temperature: 0.35,
+    requiresTenantContext: true,
+    requiresTeacherReview: true,
+    readOnlyAdvisory: false,
+    allowPlatformAdminOverride: false,
+    requiresEntitlementCheck: true,
+    requiredPermissions: [PERMISSIONS.aiAssessmentsGenerate],
+    rateLimitPerMinute: 60,
+    maxConcurrency: 10,
+    enabled: true
+  },
+  {
     capability: 'MARKING_ASSISTANCE',
     applicationId: 'CURRICULUM_FLOW',
     allowedApplications: ['CURRICULUM_FLOW', 'SCHOOL_INSTANCE'],
-    description: 'Confidential marking schemes, rubrics, and examiner scoring guides',
-    supportedTasks: ['marking_scheme'],
+    description: 'Confidential marking schemes, rubrics, and teacher-reviewed F19 subjective marking drafts',
+    supportedTasks: ['marking_scheme', 'f19_subjective_grading_assist'],
     defaultTask: 'marking_scheme',
     defaultModelTier: 'reasoning',
     defaultModelId: 'gemini-4-hydrogen',
@@ -333,6 +354,48 @@ export const AI_CAPABILITY_POLICIES: readonly AiCapabilityPolicy[] = [
     allowPlatformAdminOverride: true,
     requiresEntitlementCheck: false,
     requiredPermissions: [],
+    rateLimitPerMinute: 30,
+    maxConcurrency: 5,
+    enabled: true
+  },
+
+  // 5. TEACHERS_SUITE (F16 Lecture Notes & F17 Teaching Guide — strictly bound to Teacher's Suite)
+  {
+    capability: 'LECTURE_NOTES_GENERATION',
+    applicationId: 'TEACHERS_SUITE',
+    allowedApplications: ['TEACHERS_SUITE'],
+    description: 'F16 comprehensive curriculum-grounded teacher lecture notes for entitled Teacher Suite owners',
+    supportedTasks: ['f16_lecture_notes'],
+    defaultTask: 'f16_lecture_notes',
+    defaultModelTier: 'standard',
+    defaultModelId: 'gemini-4-hydrogen',
+    temperature: 0.35,
+    requiresTenantContext: false,
+    requiresTeacherReview: true,
+    readOnlyAdvisory: false,
+    allowPlatformAdminOverride: false,
+    requiresEntitlementCheck: true,
+    requiredPermissions: [PERMISSIONS.aiCurriculumGenerate],
+    rateLimitPerMinute: 30,
+    maxConcurrency: 5,
+    enabled: true
+  },
+  {
+    capability: 'TEACHING_GUIDE_GENERATION',
+    applicationId: 'TEACHERS_SUITE',
+    allowedApplications: ['TEACHERS_SUITE'],
+    description: 'F17 classroom-ready teaching delivery guidance synthesized from approved lesson notes and F16 lecture notes',
+    supportedTasks: ['f17_teaching_guide'],
+    defaultTask: 'f17_teaching_guide',
+    defaultModelTier: 'standard',
+    defaultModelId: 'gemini-4-hydrogen',
+    temperature: 0.35,
+    requiresTenantContext: false,
+    requiresTeacherReview: true,
+    readOnlyAdvisory: false,
+    allowPlatformAdminOverride: false,
+    requiresEntitlementCheck: true,
+    requiredPermissions: [PERMISSIONS.aiCurriculumGenerate],
     rateLimitPerMinute: 30,
     maxConcurrency: 5,
     enabled: true

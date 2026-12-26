@@ -1,0 +1,52 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: teachers-suite-pwa
+  labels:
+    app.kubernetes.io/part-of: curriculum-server-ecosystem
+    curriculum.server/product: teachers-suite
+    curriculum.server/deployment-plane: cloud-build-authoritative
+  annotations:
+    run.googleapis.com/ingress: all
+    curriculum.server/approval-status: APPROVAL_GATED_NOT_DEPLOYED
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "10"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/cpu-throttling: "true"
+    spec:
+      # Least-privilege frontend runtime identity: ZERO Cloud SQL, ZERO Vertex AI, ZERO Secret Manager access.
+      serviceAccountName: teachers-suite-frontend@curious-subject-477114-e4.iam.gserviceaccount.com
+      containerConcurrency: 80
+      timeoutSeconds: 60
+      containers:
+        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-server/teachers-suite-pwa:REPLACE_WITH_COMMIT_SHA
+          ports:
+            - name: http1
+              containerPort: 8080
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: VITE_APP_IDENTITY
+              value: "teachers_suite"
+            - name: UNIFIED_BACKEND_URL
+              value: "https://unified-backend-europe-west1.a.run.app"
+          resources:
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          startupProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 30

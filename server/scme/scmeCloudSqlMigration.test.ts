@@ -201,16 +201,17 @@ class InMemoryScmePgPool implements DatabasePool {
 // =========================================================================
 // 1. STANDALONE SCME MIGRATION CHAIN STATIC & RUNNER TESTS
 // =========================================================================
-test('SCME standalone migration chain passes static PG17 validation with 14 tables, Forced RLS, immutability trigger, and zero Supabase dependencies', () => {
+test('SCME standalone migration chain passes static PG17 validation with Forced RLS, workload bindings, immutability trigger, and zero Supabase dependencies', () => {
   const result = validateScmeMigrationChainStatic();
   assert.equal(result.valid, true, `Expected valid chain, got errors: ${result.errors.join('; ')}`);
   assert.deepEqual(result.versions, [...REQUIRED_STANDALONE_SCME_MIGRATIONS]);
-  assert.equal(result.count, 3);
+  assert.equal(result.count, 4);
 
   const files = loadScmeMigrations();
   const combined = files.map((f) => f.sql).join('\n');
   assert.match(combined, /FORCE ROW LEVEL SECURITY/);
   assert.match(combined, /scme_access_events_immutable/);
+  assert.match(combined, /scme_school_workload_bindings/);
   assert.match(combined, /envelope_ciphertext LIKE 'kms-v1\.%'/);
   assert.match(combined, /SCME_RUNTIME_ROLE_OVERPRIVILEGED/);
   assert.match(combined, /GRANT SELECT, INSERT ON TABLE control_plane\.scme_access_events TO scme_runtime_user/);
@@ -226,14 +227,14 @@ test('SCME standalone migration runner: fresh apply, idempotent re-run, checksum
     releaseCommitSha: '0123456789abcdef0123456789abcdef01234567',
     authorizationContextSecret: 'test-control-plane-hmac-secret-at-least-32-chars!!'
   });
-  assert.deepEqual(firstRun.newlyAppliedVersions, [1, 2, 3]);
+  assert.deepEqual(firstRun.newlyAppliedVersions, [1, 2, 3, 4]);
   assert.deepEqual(firstRun.skippedAlreadyAppliedVersions, []);
   assert.equal(firstRun.authorizationContextKeyBootstrapped, true);
-  assert.equal(firstRun.ledgerEntries.length, 3);
+  assert.equal(firstRun.ledgerEntries.length, 4);
 
   const statusAfter = await inspectScmeMigrationStatus(pool);
   assert.equal(statusAfter.completeAndValid, true);
-  assert.deepEqual(statusAfter.appliedVersions, [1, 2, 3]);
+  assert.deepEqual(statusAfter.appliedVersions, [1, 2, 3, 4]);
 
   // Idempotent re-run skips all applied migrations without re-running DDL
   const secondRun = await applyScmeMigrations(pool, {
@@ -241,7 +242,7 @@ test('SCME standalone migration runner: fresh apply, idempotent re-run, checksum
     releaseCommitSha: '0123456789abcdef0123456789abcdef01234567'
   });
   assert.deepEqual(secondRun.newlyAppliedVersions, []);
-  assert.deepEqual(secondRun.skippedAlreadyAppliedVersions, [1, 2, 3]);
+  assert.deepEqual(secondRun.skippedAlreadyAppliedVersions, [1, 2, 3, 4]);
 
   // Tamper recorded checksum -> must fail closed with SCME_MIGRATION_CHECKSUM_MISMATCH
   const existing2 = pool.ledger.get(2)!;

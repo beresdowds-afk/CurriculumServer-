@@ -2,18 +2,23 @@ export type AiApplicationId =
   | 'CURRICULUM_SERVER'
   | 'CURRICULUM_FLOW'
   | 'SCHOOL_INSTANCE'
-  | 'PROVISIONING_AGENT';
+  | 'PROVISIONING_AGENT'
+  | 'TEACHERS_SUITE';
 
 export type AiCapabilityId =
   // Curriculum Server
   | 'LESSON_GENERATION'
   | 'TEXTBOOK_GENERATION'
   | 'CURRICULUM_CONTENT_GENERATION'
+  // Teacher's Suite (exclusive to entitled individual teachers)
+  | 'LECTURE_NOTES_GENERATION'
+  | 'TEACHING_GUIDE_GENERATION'
   // Curriculum Flow
   | 'EXAMINATION_GENERATION'
   | 'CBT_GENERATION'
   | 'QUESTION_BANK_GENERATION'
   | 'ASSESSMENT_SUPPORT'
+  | 'ASSIGNMENT_GENERATION'
   | 'MARKING_ASSISTANCE'
   // School Instance
   | 'SCHOOL_EXAMINATION_GENERATION'
@@ -28,6 +33,8 @@ export type AiCapabilityId =
 
 export type AiTaskType =
   | 'lesson_note'
+  | 'f16_lecture_notes'
+  | 'f17_teaching_guide'
   | 'scheme_of_work'
   | 'adaptive_remedial'
   | 'curriculum_tutor'
@@ -40,6 +47,8 @@ export type AiTaskType =
   | 'exam_builder'
   | 'cbt_paper'
   | 'question_bank_items'
+  | 'f19_assignment_generation'
+  | 'f19_subjective_grading_assist'
   | 'provisioning_recommend';
 
 export type AiProviderId = 'GOOGLE_GEMINI';
@@ -127,6 +136,11 @@ export interface AiGatewayHealthStatus {
   registeredApplications: AiApplicationId[];
   registeredCapabilitiesCount: number;
   databasePersistenceConfigured: boolean;
+  circuitBreaker?: {
+    state: 'closed' | 'open';
+    consecutiveFailures: number;
+    resetMs: number;
+  };
   timestamp: string;
 }
 

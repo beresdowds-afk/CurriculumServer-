@@ -1,0 +1,1438 @@
+CURRICULUM SERVER
+
+UNIFIED TEACHER'S SUITE IMPLEMENTATION PROGRAMME
+
+F0 – TEACHER IDENTITY, AUTHENTICATION AND EXCLUSIVE ACCESS
+
+F16 – LECTURE NOTES
+
+F17 – TEACHING GUIDE
+
+F18 – STUDENT LECTURE NOTES
+
+INTEGRATED TEACHER'S SUITE
+
+EIGHT-STAGE PRODUCTION IMPLEMENTATION MASTER PROMPT
+
+---
+
+SECTION A: MASTER IMPLEMENTATION DIRECTIVE
+
+You are acting as the Principal Software Architect, Senior Full-Stack Engineer, Identity and Security Architect, AI Systems Engineer, Database Architect, Product Engineer and DevOps Engineer responsible for completing the production implementation of the Curriculum Server Teacher's Suite ecosystem.
+
+Your assignment is to inspect, architect, implement, integrate, test and prepare the following interconnected features and product capabilities:
+
+1. F0 – Teacher Identity, Authentication and Exclusive Owner Access.
+2. F16 – Lecture Notes.
+3. F17 – Teaching Guide.
+4. F18 – Student Lecture Notes.
+5. Teacher's Suite – Independent teacher productivity PWA.
+6. Existing Lesson Notes functionality.
+7. Curriculum Server AI and Vertex AI integration.
+8. Subscription, payment and entitlement integration.
+9. Curriculum Flow school-instance interoperability.
+10. Secure document management and distribution.
+
+This is an implementation assignment, not a greenfield application development exercise.
+
+You MUST work against the existing Curriculum Server repository.
+
+Preserve existing working functionality, architecture, security boundaries, infrastructure and previously implemented features.
+
+Do not create duplicate identity systems, databases, payment platforms, AI orchestration services or document-management infrastructure where suitable existing implementations already exist.
+
+The objective is to deliver a unified, independently usable, secure and production-ready teacher productivity ecosystem.
+
+A1. FEATURE IDENTITIES
+
+F1–F15 are existing Curriculum Server features.
+
+They must remain operational.
+
+The following feature identities are authoritative:
+
+- F0: Teacher identity, authentication and exclusive access to Teacher's Suite.
+- F16: Lecture Notes.
+- F17: Teaching Guide.
+- F18: Student Lecture Notes.
+
+Teacher's Suite is the independent teacher-facing product integrating the relevant capabilities.
+
+It is not another feature number and must not be confused with F17.
+
+A2. PRODUCT RESPONSIBILITIES
+
+Maintain the following distinctions:
+
+F0 authenticates and authorizes the subscribed teacher-owner to access Teacher's Suite.
+
+F16 creates comprehensive teacher lecture notes.
+
+F17 transforms the teacher's approved preparation into classroom-ready delivery guidance.
+
+F18 publishes and distributes approved lecture notes to authorized students.
+
+Teacher's Suite provides the independent teacher workspace integrating the appropriate capabilities.
+
+These responsibilities must remain distinct while sharing authorized backend services and data contracts.
+
+---
+
+SECTION B: NON-NEGOTIABLE ARCHITECTURAL REQUIREMENTS
+
+B1. F0 – EXCLUSIVE TEACHER IDENTITY AND ACCESS CONTROL
+
+F0 is the foundational identity and access-control feature for Teacher's Suite.
+
+Its primary responsibility is to ensure that only the authenticated individual teacher who owns the applicable Teacher's Suite subscription can enter and use that teacher's private workspace.
+
+The PWA must reject every other person.
+
+B1.1 Universal Curriculum Server Identity
+
+Every human user of Curriculum Server must have one portable universal identity, identified as CSUID.
+
+The same identity may be used for:
+
+- School-instance user access.
+- School authority access.
+- Independent Teacher's Suite access.
+- Other authorized Curriculum Server applications.
+
+Identity must not be duplicated merely because an individual uses multiple Curriculum Server products.
+
+School membership and independent Teacher's Suite ownership must remain separate.
+
+Joining or leaving a school is a membership-linking or membership-revocation operation, not an identity migration.
+
+B1.2 Authentication
+
+Implement secure individual authentication using the approved existing Curriculum Server identity infrastructure.
+
+The authenticated identity must resolve to one authoritative CSUID.
+
+Authentication must establish who the person is.
+
+It must not automatically grant access to Teacher's Suite.
+
+B1.3 Owner Verification
+
+Following authentication, F0 must verify:
+
+1. The authenticated CSUID.
+2. The Teacher's Suite account associated with that CSUID.
+3. The ownership relationship.
+4. The applicable subscription record.
+5. The subscription's verified payment and entitlement status.
+6. The permissions associated with the Teacher's Suite account.
+7. The validity of the current session.
+
+Only the verified owner may enter the associated Teacher's Suite workspace.
+
+B1.4 Exclusive Owner Enforcement
+
+Implement strict owner-only access.
+
+For every access request:
+
+- Resolve the authenticated CSUID server-side.
+- Resolve the Teacher's Suite owner.
+- Verify that both identities match.
+- Verify the applicable subscription entitlement.
+- Verify that the session remains valid.
+- Enforce resource-level ownership.
+
+If any check fails, deny access.
+
+The system must reject:
+
+- Another teacher attempting to use the subscription.
+- A friend or relative using the owner's credentials or session.
+- A school administrator attempting to enter the teacher's personal workspace.
+- A school account attempting to inherit personal Teacher's Suite access.
+- An authenticated Curriculum Server user without the applicable Teacher's Suite ownership and entitlement.
+- A person attempting to manipulate account identifiers or subscription references.
+- An expired or revoked session.
+- An account whose subscription is not entitled to active product use.
+
+Do not use frontend-only checks.
+
+Enforce owner verification on every protected backend operation.
+
+B1.5 Authentication Versus Authorization
+
+Maintain a strict distinction:
+
+Authentication establishes identity.
+
+Authorization establishes permission.
+
+CSUID identifies the person.
+
+F0/SIRAT consumes the authoritative school and Teacher's Suite roles and permissions.
+
+PIAM remains authoritative for applicable privileged roles.
+
+SCME administers central policy with embedded CS-IAM.
+
+Do not create competing or contradictory authorization authorities.
+
+B1.6 TRCN Verification
+
+TRCN registration number/code verification establishes professional teacher identity or credentials.
+
+It is not a substitute for application authentication.
+
+A valid TRCN registration number alone must not grant access to Teacher's Suite.
+
+Teacher's Suite access requires individual authentication, verified ownership and the applicable subscription entitlement.
+
+B1.7 School Independence
+
+School affiliation must never automatically grant Teacher's Suite access.
+
+Likewise:
+
+- School administrators must not automatically gain access to personal teacher workspaces.
+- School subscriptions must not automatically pay for personal Teacher's Suite subscriptions.
+- A teacher's departure from a school must not terminate personal workspace ownership.
+- Joining a participating school must not transfer ownership of personal content.
+
+Teacher's Suite must remain independently accessible to individual public- and private-school teachers, including teachers whose schools do not participate in Curriculum Server.
+
+B1.8 Session and Account Security
+
+Inspect and implement appropriate controls for:
+
+- Secure session issuance.
+- Session validation.
+- Session expiration.
+- Session revocation.
+- Logout.
+- Password and account recovery.
+- Account suspension and reactivation.
+- Multi-device access.
+- Device/session management.
+- Authentication abuse protection.
+- Rate limiting.
+- Audit logging.
+
+Do not assume that possession of a previously issued token is sufficient authorization.
+
+A revoked or expired session must not continue accessing protected resources.
+
+Implement appropriate protections against account sharing and session theft without introducing unsupported restrictions on legitimate owner access across devices.
+
+B1.9 Subscription Expiration
+
+Subscription entitlement must be checked server-side.
+
+Use the existing Curriculum Server Control Plane, payment and entitlement infrastructure.
+
+The established commercial model includes:
+
+- Term subscription: four months.
+- Academic-session subscription: twelve months.
+- Three terms per academic session.
+
+The Control Plane Price Book is authoritative for configurable prices.
+
+Previously discussed sample prices are:
+
+- ₦13,000 per term.
+- ₦35,000 per academic session.
+
+These are configurable seed values, not hardcoded permanent prices.
+
+The previously discussed seven-day grace period must remain configurable through the approved billing policy.
+
+After the applicable entitlement and grace period expire:
+
+- Deny new protected AI generation and active product operations.
+- Preserve the teacher's ownership of personal content.
+- Permit the approved read-only access to personal documents.
+- Never transfer the workspace to another user.
+- Never make personal documents available to school administrators merely because the subscription expired.
+
+B1.10 Security Principle
+
+The governing principle of F0 is:
+
+One individual identity. One individually owned Teacher's Suite workspace. One verified subscription owner. No unauthorized access by another person.
+
+---
+
+B2. TEACHER'S SUITE INDEPENDENCE
+
+Teacher's Suite is an individually owned teacher productivity product.
+
+It must:
+
+- Operate independently of school-instance subscriptions.
+- Be delivered as an installable/downloadable PWA.
+- Support individual registration.
+- Use Curriculum Server identity and authentication.
+- Enforce F0 owner verification.
+- Have independent subscription and entitlement management.
+- Integrate with the existing payment infrastructure.
+- Provide a unified teacher workspace.
+- Support teachers whose schools do not participate in Curriculum Server.
+
+Do not require school registration, school approval, school administrator approval or school membership for personal Teacher's Suite access.
+
+B3. LESSON NOTES
+
+The existing Lesson Notes capability must remain available through:
+
+1. School-instance workflows.
+2. Independent Teacher's Suite workflows.
+
+Both must preserve their respective ownership and authorization contexts.
+
+B4. F16 AND F17 ACCESS
+
+F16 Lecture Notes and F17 Teaching Guide are Teacher's Suite capabilities.
+
+They must be accessible through the authenticated and entitled Teacher's Suite environment.
+
+Do not make them unrestricted school-instance capabilities.
+
+B5. F18 ACCESS
+
+F18 is the student-facing publication and distribution capability within Curriculum Flow.
+
+It consumes authorized, approved and publishable F16 content.
+
+Enforce:
+
+- School ownership.
+- Class boundaries.
+- Subject boundaries.
+- Academic-session boundaries.
+- Student identity.
+- Publication authorization.
+- Content version.
+- Teacher authorization.
+
+Students must never access unpublished, withdrawn or unauthorized materials.
+
+B6. CONTENT OWNERSHIP AND PROVENANCE
+
+Every content object must have an identifiable origin.
+
+At minimum:
+
+- independent_personal
+- school_instance
+
+Personal Teacher's Suite content belongs to its individual teacher-owner.
+
+School-instance content remains subject to the school's applicable ownership and authorization arrangements.
+
+Employment status must not automatically transfer ownership.
+
+Any permitted content transfer must require an explicit, auditable authorization process.
+
+B7. SHARED CURRICULUM SERVER INFRASTRUCTURE
+
+Reuse existing:
+
+- CSUID identity infrastructure.
+- CS-IAM.
+- PIAM.
+- F0/SIRAT.
+- SCME.
+- Curriculum APIs.
+- Curriculum repositories.
+- Textbook services.
+- Lesson Notes services.
+- AI orchestration.
+- Vertex AI.
+- Control Plane.
+- Payment and subscription services.
+- Document-generation services.
+- Storage infrastructure.
+- Cloud Build.
+- Monitoring and observability.
+
+Do not create duplicate platform infrastructure.
+
+The PWA must never directly access Cloud SQL, privileged AI providers or secret-management infrastructure.
+
+All privileged operations must pass through authorized backend services.
+
+B8. DATABASE ARCHITECTURE
+
+Implement the approved dedicated Teacher's Suite Cloud SQL PostgreSQL architecture.
+
+Preserve existing Supabase allocations and their existing responsibilities.
+
+The Teacher's Suite database must provide:
+
+- Independent workspace ownership.
+- CSUID relationships.
+- Teacher-specific data isolation.
+- Subscription references.
+- Entitlement references.
+- Content provenance.
+- Versioning.
+- Auditability.
+- Publication records.
+- Secure document references.
+
+Do not provision the database or other billable infrastructure without explicit human approval.
+
+Do not introduce Firebase Auth or another identity provider without an approved architectural decision.
+
+---
+
+STAGE 1: REPOSITORY AUDIT AND BASELINE VERIFICATION
+
+Objective
+
+Establish the actual implementation state of F0, F16, F17, F18 and Teacher's Suite.
+
+Inspect the existing repository before modifying anything.
+
+Required investigations
+
+1. Inspect the complete application architecture.
+2. Identify frontend applications and routing structures.
+3. Inspect CSUID and identity services.
+4. Inspect CS-IAM.
+5. Inspect F0/SIRAT.
+6. Inspect PIAM.
+7. Inspect SCME and central policy integration.
+8. Inspect authentication and session management.
+9. Inspect existing Teacher's Suite implementations.
+10. Inspect Lesson Notes.
+11. Inspect F16.
+12. Inspect F17.
+13. Inspect F18.
+14. Inspect curriculum retrieval.
+15. Inspect textbook-generation services.
+16. Inspect AI orchestration and Vertex AI.
+17. Inspect payment, subscription and entitlement services.
+18. Inspect database schemas and migrations.
+19. Inspect Cloud SQL architecture.
+20. Inspect document generation and storage.
+21. Inspect PDF generation.
+22. Inspect WhatsApp integration.
+23. Inspect school-instance isolation.
+24. Inspect student access and publication.
+25. Inspect existing tests and Cloud Build configurations.
+
+Required deliverables
+
+Produce:
+
+- Repository architecture map.
+- Identity architecture assessment.
+- F0 readiness assessment.
+- F16 readiness assessment.
+- F17 readiness assessment.
+- F18 readiness assessment.
+- Teacher's Suite readiness assessment.
+- Database readiness report.
+- AI infrastructure readiness report.
+- Authentication and authorization gap analysis.
+- Subscription and entitlement gap analysis.
+- Security assessment.
+- Integration dependency map.
+- Production-readiness baseline.
+
+Classify each capability as:
+
+- Implemented and verified.
+- Partially implemented.
+- Implemented but not integrated.
+- Missing.
+- Broken.
+- Requires additional evidence.
+
+Reference actual source files, APIs, database schemas, services and tests.
+
+Stage 1 completion gate
+
+Produce a repository-grounded implementation specification.
+
+Do not claim that documentation proves implementation.
+
+---
+
+STAGE 2: UNIFIED ARCHITECTURE AND PRODUCT INTEGRATION
+
+Objective
+
+Design the integrated architecture for F0, F16, F17, F18 and Teacher's Suite.
+
+Required architecture
+
+Define:
+
+1. Curriculum Server.
+2. Curriculum Flow.
+3. CSUID.
+4. CS-IAM.
+5. F0/SIRAT.
+6. PIAM.
+7. SCME.
+8. Teacher's Suite.
+9. Lesson Notes.
+10. F16.
+11. F17.
+12. F18.
+13. Curriculum retrieval.
+14. Textbook services.
+15. AI orchestration.
+16. Document management.
+17. Student access.
+18. Subscription and entitlement management.
+
+Identity architecture
+
+Establish the authoritative identity flow:
+
+Human user → Authentication → CSUID resolution → F0/SIRAT policy evaluation → Teacher's Suite ownership verification → Subscription entitlement verification → Authorized workspace access.
+
+Ensure that identity, school membership, professional verification and product entitlement remain distinct concepts.
+
+Feature integration contracts
+
+Lesson Notes → F16
+
+F16 retrieves relevant teacher-prepared lesson notes.
+
+Lesson Notes + F16 → F17
+
+F17 consumes approved lesson notes and relevant lecture-note content.
+
+F16 → F18
+
+F18 receives only authorized and publishable F16 content.
+
+F0 → Teacher's Suite
+
+F0 establishes the identity and exclusive owner authorization required to enter the PWA.
+
+Teacher's Suite → Curriculum Server
+
+All operations pass through authorized backend services.
+
+Required deliverables
+
+Produce:
+
+- System architecture.
+- Component architecture.
+- Identity-flow diagrams.
+- Authentication and authorization sequence diagrams.
+- API contracts.
+- Data-flow diagrams.
+- Feature integration contracts.
+- Authorization matrix.
+- Content ownership matrix.
+- Database design.
+- PWA architecture.
+- Security architecture.
+
+Stage 2 completion gate
+
+All feature boundaries, identity relationships, ownership rules, interfaces and authorization contracts must be established.
+
+---
+
+STAGE 3: CURRICULUM INTELLIGENCE AND AI ORCHESTRATION
+
+Objective
+
+Establish the unified curriculum-grounded intelligence layer supporting Lesson Notes, F16 and F17.
+
+Use existing Curriculum Server AI orchestration and approved Vertex AI services.
+
+Do not expose provider credentials to the frontend.
+
+Curriculum authority hierarchy
+
+Implement controlled source resolution:
+
+1. Approved official curriculum requirements.
+2. Approved learning objectives.
+3. Relevant approved textbooks.
+4. Teacher-approved lesson notes.
+5. Teacher-prepared lecture notes.
+6. Teacher-provided contextual preferences.
+
+The appropriate precedence must be enforced for each generation workflow.
+
+Teacher preferences cannot override authoritative curriculum requirements.
+
+Curriculum retrieval
+
+Support retrieval by:
+
+- Country.
+- Education authority.
+- Curriculum.
+- Academic level.
+- Class.
+- Subject.
+- Topic.
+- Subtopic.
+- Learning objectives.
+- Competencies.
+- Textbook sections.
+- Related learning materials.
+
+Accommodate the NERDC curriculum corpus, including primary classes 1–6.
+
+Do not fabricate missing curriculum information.
+
+F16 intelligence
+
+Generate comprehensive, structured lecture notes using:
+
+- Curriculum requirements.
+- Learning objectives.
+- Lesson notes.
+- Relevant textbooks.
+- Subject knowledge.
+- Class level.
+- Learning needs.
+- Explanations.
+- Examples.
+- Exercises.
+- Learning activities.
+- Assessment questions.
+
+Support iterative generation, editing, refinement and regeneration.
+
+F17 intelligence
+
+Generate practical classroom teaching guidance covering:
+
+- Lesson introduction.
+- Learning objectives.
+- Prior knowledge.
+- Teaching sequence.
+- Teacher explanations.
+- Instructional methods.
+- Classroom activities.
+- Teaching resources.
+- Examples.
+- Demonstrations.
+- Student participation.
+- Formative assessment.
+- Differentiated instruction.
+- Misconceptions.
+- Corrective guidance.
+- Lesson conclusion.
+- Homework.
+- Learning-outcome evaluation.
+
+F17 must remain consistent with approved curriculum, lesson notes and lecture notes.
+
+AI quality controls
+
+Implement:
+
+- Structured output schemas.
+- Source provenance.
+- Curriculum alignment validation.
+- Conflict detection.
+- Missing-source detection.
+- Hallucination mitigation.
+- Content-quality evaluation.
+- Regeneration controls.
+- AI usage metering.
+- Fair-use enforcement.
+- Error handling.
+- Retry and timeout controls.
+
+Stage 3 completion gate
+
+Demonstrate curriculum-grounded F16 and F17 generation through actual Curriculum Server backend services.
+
+---
+
+STAGE 4: BACKEND, DATABASE, IDENTITY AND AUTHORIZATION
+
+Objective
+
+Implement the backend foundations for F0, F16, F17, F18 and Teacher's Suite.
+
+Required data domains
+
+Implement or integrate appropriate schemas for:
+
+- CSUID relationships.
+- Teacher profiles.
+- Teacher identity verification.
+- Teacher's Suite ownership.
+- Authentication references.
+- Session records or session references.
+- Subscription records.
+- Entitlements.
+- Personal workspaces.
+- School affiliations.
+- Content ownership.
+- Lesson Notes.
+- Lecture Notes.
+- Teaching Guides.
+- Publication records.
+- Student access.
+- Content versions.
+- Document references.
+- AI generation jobs.
+- AI usage records.
+- Approval workflows.
+- Audit logs.
+
+Avoid duplicating existing authoritative identity or billing records.
+
+F0 backend implementation
+
+Implement:
+
+1. Individual authentication integration.
+2. CSUID resolution.
+3. Teacher's Suite owner registration.
+4. Ownership verification.
+5. Subscription ownership verification.
+6. Entitlement validation.
+7. F0/SIRAT policy evaluation.
+8. Session validation.
+9. Session revocation.
+10. Account suspension and reactivation.
+11. Recovery workflows.
+12. Unauthorized access rejection.
+13. Security event logging.
+
+Every protected request must independently enforce the applicable identity, ownership, session and entitlement requirements.
+
+Never accept a client-supplied CSUID, teacher ID or subscription ID as proof of ownership.
+
+Resolve authoritative identity and ownership server-side.
+
+F16 backend
+
+Implement:
+
+- Creation.
+- Retrieval.
+- Editing.
+- Draft saving.
+- Versioning.
+- Review.
+- Approval.
+- Regeneration.
+- Export.
+- Provenance tracking.
+
+F17 backend
+
+Implement:
+
+- Teaching Guide generation.
+- Source-content resolution.
+- Curriculum validation.
+- Version management.
+- Lesson association.
+- Lecture-note association.
+- Regeneration.
+- Export.
+- Approval status.
+
+F18 backend
+
+Implement:
+
+- Publication eligibility.
+- Teacher authorization.
+- School authorization.
+- Class and subject assignment.
+- Academic-session association.
+- Student access provisioning.
+- Publication versioning.
+- Withdrawal.
+- Republishing.
+- Access auditing.
+
+Security requirements
+
+Implement:
+
+- Authentication.
+- Role-based authorization.
+- Resource-level authorization.
+- Teacher ownership verification.
+- Tenant isolation.
+- Subscription validation.
+- Student authorization.
+- Secure file access.
+- Rate limiting.
+- Audit logging.
+
+Stage 4 completion gate
+
+Demonstrate:
+
+- Successful identity resolution.
+- Successful owner verification.
+- Rejection of non-owner access.
+- Subscription entitlement enforcement.
+- Database integrity.
+- Backend authorization.
+- Automated security tests.
+
+---
+
+STAGE 5: TEACHER EXPERIENCE AND CONTENT GENERATION
+
+Objective
+
+Deliver the complete teacher-facing preparation and content-generation experience.
+
+Teacher's Suite workspace
+
+Implement a unified teacher dashboard integrating:
+
+1. Lesson Notes.
+2. F16 Lecture Notes.
+3. F17 Teaching Guide.
+4. Personal document library.
+5. Content history.
+6. Subscription information.
+7. Account management.
+
+F0 entry gate
+
+Every entry into the protected Teacher's Suite workspace must pass the F0 authorization process.
+
+The interface must not expose another teacher's workspace through:
+
+- URL manipulation.
+- Browser history.
+- Cached application state.
+- Shared device sessions.
+- API identifier manipulation.
+- Direct document URLs.
+
+Ensure that logout clears the appropriate local authenticated state and that protected resources remain inaccessible without fresh server-side authorization.
+
+Lesson Notes
+
+Integrate existing Lesson Notes.
+
+Preserve school-instance functionality.
+
+Add the independent Teacher's Suite workflow without merging ownership contexts.
+
+F16 interface
+
+Implement the complete lecture-note authoring workflow:
+
+1. Select academic context.
+2. Select subject.
+3. Select class.
+4. Select topic and subtopic.
+5. Retrieve curriculum requirements.
+6. Select relevant lesson notes.
+7. Retrieve textbooks.
+8. Configure generation preferences.
+9. Generate lecture notes.
+10. Review and edit.
+11. Validate curriculum alignment.
+12. Save and version.
+13. Approve.
+14. Export or prepare for authorized publication.
+
+Support autosaving where appropriate.
+
+Preserve teacher control over final content.
+
+F17 interface
+
+Implement:
+
+1. Select relevant lesson.
+2. Retrieve approved lesson note.
+3. Retrieve associated lecture notes.
+4. Resolve curriculum sources.
+5. Generate Teaching Guide.
+6. Review delivery sequence.
+7. Edit and refine.
+8. Validate consistency.
+9. Save and version.
+10. Export or print.
+
+Clearly distinguish teacher-authored content from AI-generated suggestions.
+
+Stage 5 completion gate
+
+Demonstrate complete authenticated teacher journeys through Lesson Notes, F16 and F17.
+
+---
+
+STAGE 6: DOCUMENT MANAGEMENT AND STUDENT PUBLICATION
+
+Objective
+
+Complete document management and implement F18.
+
+Document management
+
+Support:
+
+- Creation.
+- Saving.
+- Retrieval.
+- Editing.
+- Versioning.
+- PDF generation.
+- Export.
+- Printing.
+- Secure storage.
+- Metadata.
+- Provenance.
+
+Every personal document must remain associated with its authenticated teacher-owner.
+
+PDF generation
+
+Generate professionally formatted educational documents with:
+
+- Document title.
+- Subject.
+- Class.
+- Topic.
+- Learning objectives.
+- Content sections.
+- Examples.
+- Activities.
+- Assessment sections.
+- Source references.
+- Version information.
+
+F18 Student Lecture Notes
+
+Implement F18 as the authorized publication and distribution layer.
+
+Workflow:
+
+1. Teacher selects approved F16 content.
+2. Backend verifies the authenticated teacher-owner.
+3. Backend verifies content ownership.
+4. Publication eligibility is checked.
+5. School, class and subject are identified.
+6. Required school authorization is verified.
+7. Publication version is created.
+8. Authorized students receive access.
+9. Students retrieve published content.
+10. Teachers monitor publication status.
+11. Authorized withdrawal and replacement are supported.
+
+Student library
+
+Students must be able to:
+
+- View authorized lecture notes.
+- Retrieve relevant documents.
+- Navigate by subject.
+- Navigate by class.
+- Navigate by topic.
+- Access academic-session content.
+
+Never expose another school's documents or unauthorized personal Teacher's Suite materials.
+
+WhatsApp distribution
+
+Reuse existing authorized WhatsApp integration where available.
+
+WhatsApp is a distribution channel, not the system of record.
+
+Record distribution outcomes and preserve publication authorization.
+
+Do not expose private storage locations or enable unauthorized bulk distribution.
+
+Stage 6 completion gate
+
+Demonstrate document generation, secure storage, authorized publication, student retrieval and distribution auditing.
+
+---
+
+STAGE 7: TEACHER'S SUITE PWA, F0 GATING AND CURRICULUM FLOW INTEGRATION
+
+Objective
+
+Complete the independent Teacher's Suite PWA and integrate F0 with subscription, payment and Curriculum Flow services.
+
+PWA requirements
+
+Deliver:
+
+- Installable PWA.
+- Responsive mobile-first interface.
+- Secure authentication.
+- Persistent authorized workspace.
+- Appropriate offline capabilities.
+- Reliable navigation.
+- Accessible interface.
+- Error handling.
+- Session management.
+
+F0 authentication and owner-access workflow
+
+Implement this authoritative sequence:
+
+Step 1: PWA entry
+
+The user opens Teacher's Suite.
+
+Only the public authentication interface may be accessible without authentication.
+
+Step 2: Authentication
+
+The user authenticates through the approved Curriculum Server identity infrastructure.
+
+Step 3: CSUID resolution
+
+The backend resolves the authenticated user's authoritative CSUID.
+
+Step 4: Owner verification
+
+F0 verifies that the CSUID matches the registered Teacher's Suite owner.
+
+Step 5: Subscription verification
+
+The backend verifies the owner's applicable subscription and entitlement.
+
+Step 6: Authorization
+
+F0/SIRAT evaluates the relevant permissions using the authoritative policy infrastructure.
+
+Step 7: Workspace access
+
+Only the verified subscribed teacher-owner receives access to their personal workspace.
+
+Step 8: Continuous enforcement
+
+Protected API requests and document operations continue to enforce identity, ownership, session and entitlement checks.
+
+Rejection behaviour
+
+If another person attempts to enter:
+
+- Reject access.
+- Do not reveal the owner's private account information.
+- Do not disclose subscription details.
+- Do not expose personal documents.
+- Do not reveal whether a particular CSUID owns another person's workspace.
+- Record appropriate security events.
+- Apply rate limiting and abuse protection.
+
+Never automatically transfer ownership or allow an administrator to override the owner check.
+
+TRCN verification
+
+Implement the approved TRCN registration number/code verification workflow.
+
+TRCN verification establishes professional identity, not application authentication.
+
+School activation
+
+Where applicable, allow a teacher to initiate Teacher's Suite activation through an employer's school Teachers Portal.
+
+However:
+
+- School affiliation does not grant personal access.
+- School subscription does not replace personal subscription.
+- School administrators cannot access personal workspaces.
+- Personal content remains personally owned.
+- Employment changes do not migrate or terminate the teacher's identity.
+
+Subscription and payment
+
+Integrate with the existing Curriculum Server Control Plane.
+
+Support:
+
+- Per-term subscription.
+- Per-academic-session subscription.
+- Three terms per academic session.
+- Four months per term.
+- Twelve months per academic session.
+- Editable Price Book.
+- Verified payment.
+- Entitlement creation.
+- Renewal.
+- Expiration.
+- Configurable grace period.
+- AI usage metering.
+- Fair-use controls.
+
+Use the existing payment and billing infrastructure.
+
+Do not create a separate billing system.
+
+School interoperability
+
+Ensure school instances can:
+
+- Retain existing Lesson Notes.
+- Identify authorized teachers.
+- Verify teacher activation where appropriate.
+- Enforce school-content approval.
+- Consume F18 publication services.
+- Enforce student permissions.
+
+F16 and F17 must not become unrestricted school-instance capabilities.
+
+Stage 7 completion gate
+
+Demonstrate:
+
+- Successful installation of the PWA.
+- Successful individual teacher authentication.
+- Successful owner-only access.
+- Rejection of a different authenticated person.
+- Rejection of an unentitled user.
+- Successful subscription verification.
+- Successful independent workspace access.
+- Successful Curriculum Flow interoperability.
+
+---
+
+STAGE 8: PRODUCTION VALIDATION AND PROVISIONING READINESS
+
+Objective
+
+Verify the entire ecosystem, including F0's exclusive owner-access security, before production activation.
+
+Functional testing
+
+Test:
+
+- Teacher registration.
+- CSUID assignment/resolution.
+- Authentication.
+- TRCN verification.
+- Teacher ownership registration.
+- Subscription purchase.
+- Payment verification.
+- Entitlement creation.
+- F0 access.
+- Lesson Notes.
+- F16 generation.
+- F17 generation.
+- Document editing.
+- Versioning.
+- PDF export.
+- F18 publication.
+- Student access.
+- Publication withdrawal.
+- Subscription expiry.
+- Read-only personal document access after expiry, as authorized.
+
+Mandatory F0 negative security tests
+
+The following tests are mandatory.
+
+Test 1: Correct owner
+
+The subscribed teacher authenticates with their own identity.
+
+Expected result: Access granted.
+
+Test 2: Different authenticated teacher
+
+Another teacher authenticates using their own CSUID and attempts to access the first teacher's workspace.
+
+Expected result: Access denied.
+
+Test 3: School administrator
+
+A school administrator attempts to access the teacher's personal workspace.
+
+Expected result: Access denied unless that administrator independently owns an appropriately entitled Teacher's Suite account.
+
+Test 4: Unsubscribed teacher
+
+An authenticated teacher without the required subscription entitlement attempts access.
+
+Expected result: Active workspace access denied.
+
+Test 5: Subscription expiry
+
+The owner attempts access after subscription expiry and the applicable grace period.
+
+Expected result: Protected active functionality denied; approved read-only personal document access preserved.
+
+Test 6: Manipulated identifiers
+
+A user modifies teacher IDs, CSUID references or subscription identifiers in frontend requests.
+
+Expected result: Access denied.
+
+Test 7: Session theft or revocation
+
+A revoked or invalid session attempts to access protected resources.
+
+Expected result: Access denied.
+
+Test 8: Direct document access
+
+A different authenticated person attempts to retrieve a private document using its URL or identifier.
+
+Expected result: Access denied.
+
+Test 9: School membership changes
+
+A teacher joins or leaves a school.
+
+Expected result: Personal Teacher's Suite identity, workspace ownership and valid subscription remain independent of the school membership change.
+
+Test 10: Unauthorized ownership transfer
+
+A person attempts to change the owner of a Teacher's Suite workspace.
+
+Expected result: Access denied unless an explicitly authorized and audited ownership-transfer process permits the operation.
+
+Integration testing
+
+Verify:
+
+- F0 to CSUID.
+- F0/SIRAT to CS-IAM.
+- F0/SIRAT to PIAM and applicable role sources.
+- SCME central policy integration.
+- Teacher's Suite to Curriculum Server.
+- Lesson Notes to F16.
+- Lesson Notes and F16 to F17.
+- F16 to F18.
+- F18 to student-facing Curriculum Flow.
+- Subscription to entitlement services.
+- AI requests to shared orchestration.
+- Documents to secure storage.
+
+Performance and reliability
+
+Test:
+
+- Concurrent generation.
+- Long-running AI operations.
+- Timeouts.
+- Retries.
+- Database connection management.
+- Storage failures.
+- Document-generation failures.
+- Session expiration.
+- Session revocation.
+- Rate limiting.
+- Recovery from interrupted operations.
+
+Deployment readiness
+
+Integrate with the established Curriculum Server deployment architecture.
+
+Cloud Build remains the authoritative production deployment mechanism.
+
+GitHub remains the source repository.
+
+Prepare:
+
+- Build configurations.
+- Environment variables.
+- Secret references.
+- Service-account requirements.
+- IAM requirements.
+- Database migrations.
+- Health checks.
+- Observability.
+- Rollback procedures.
+- Deployment verification.
+
+Do not deploy production services, provision billable infrastructure, expand IAM privileges or execute destructive operations without explicit human approval.
+
+Final production-readiness report
+
+Produce:
+
+1. Implemented capabilities.
+2. Verified capabilities.
+3. F0 security test results.
+4. F16 readiness.
+5. F17 readiness.
+6. F18 readiness.
+7. Teacher's Suite readiness.
+8. Database readiness.
+9. AI infrastructure readiness.
+10. Subscription readiness.
+11. Security findings.
+12. Deployment readiness.
+13. Outstanding approvals.
+14. Operational risks.
+15. Recommended activation sequence.
+
+Classify every capability as:
+
+- Production-ready.
+- Production-ready with outstanding external dependency.
+- Partially implemented.
+- Not implemented.
+- Blocked.
+
+Do not declare production readiness when critical identity, ownership, subscription or authorization controls remain incomplete.
+
+---
+
+SECTION C: GLOBAL IMPLEMENTATION RULES
+
+These rules apply to all eight stages.
+
+1. Repository-first implementation
+
+Inspect before modifying.
+
+Use actual repository structures, services, APIs and database schemas.
+
+2. Preserve existing functionality
+
+Do not break F1–F15.
+
+Do not unnecessarily replace existing infrastructure.
+
+3. No fabricated implementation evidence
+
+Distinguish requirements, proposals, implementation, tests and verified deployment.
+
+4. Minimal and reversible changes
+
+Prefer small, controlled and reversible changes.
+
+Avoid unrelated refactoring.
+
+5. Database safety
+
+Inspect migrations.
+
+Use reversible migrations where practical.
+
+Do not perform destructive migrations without approval.
+
+6. Security-first implementation
+
+All identity, ownership, authorization and subscription checks must be enforced server-side.
+
+7. Exclusive owner principle
+
+No person other than the authenticated and entitled teacher-owner may access that teacher's personal Teacher's Suite workspace.
+
+This restriction must apply to interfaces, APIs, documents and stored resources.
+
+8. AI governance
+
+Use shared Curriculum Server AI orchestration.
+
+Preserve source provenance.
+
+Protect credentials.
+
+Enforce fair-use controls.
+
+9. Testing requirements
+
+Every implementation must include appropriate:
+
+- Unit tests.
+- Integration tests.
+- Authorization tests.
+- Security tests.
+- Regression tests.
+- End-to-end tests.
+
+10. Deployment governance
+
+Cloud Build remains authoritative.
+
+No unapproved production deployment.
+
+No unapproved IAM expansion.
+
+No unapproved infrastructure provisioning.
+
+11. Stage independence
+
+Each stage must be independently executable.
+
+At the beginning of each stage:
+
+- Inspect the current repository.
+- Verify previous-stage deliverables.
+- Identify deviations.
+- Preserve completed work.
+- Continue from actual evidence.
+
+Do not blindly repeat previous stages.
+
+---
+
+SECTION D: EXECUTION PROTOCOL
+
+Execute the programme in eight independent stages.
+
+For each stage:
+
+1. Read the complete master specification.
+2. Inspect the current repository.
+3. Verify relevant previous-stage deliverables.
+4. Identify the stage-specific implementation scope.
+5. Produce an implementation plan.
+6. Identify dependencies and risks.
+7. Implement the approved scope.
+8. Run appropriate tests.
+9. Inspect actual changes.
+10. Correct discovered defects.
+11. Produce a stage-completion report.
+
+Each report must include:
+
+- Work completed.
+- Files created.
+- Files modified.
+- Database changes.
+- APIs implemented.
+- Tests executed.
+- Test results.
+- Security implications.
+- Outstanding dependencies.
+- Unresolved issues.
+- Evidence of completion.
+- Readiness assessment for the next stage.
+
+If human approval is required, stop that particular operation and document the dependency.
+
+Continue with independent work that does not violate the approval boundary.
+
+---
+
+FINAL MISSION
+
+Deliver a unified Curriculum Server Teacher's Suite ecosystem in which:
+
+1. F0 guarantees that only the authenticated, subscribed individual teacher-owner can access their personal Teacher's Suite PWA.
+2. Every human uses one portable Curriculum Server universal identity.
+3. School membership and personal Teacher's Suite ownership remain independent.
+4. Lesson Notes operate through both school-instance and individual Teacher's Suite workflows.
+5. F16 generates comprehensive curriculum-grounded lecture notes.
+6. F17 transforms approved teacher preparation into classroom-ready teaching guidance.
+7. F18 publishes authorized lecture notes to the appropriate students.
+8. Teacher's Suite operates as an independently subscribable, installable PWA.
+9. Shared Curriculum Server identity, AI, database, payment, document and deployment infrastructure is reused appropriately.
+10. Personal and school-owned content remain properly separated.
+11. All access is authenticated, authorized, auditable and protected.
+12. The complete ecosystem is tested and ready for controlled production provisioning.
+
+The final outcome must be one coherent production software ecosystem, not a collection of disconnected demonstrations.
+
+F0 protects the teacher's identity and private workspace. F16 creates the lecture notes. F17 prepares the teacher for classroom delivery. F18 delivers authorized lecture notes to students. Teacher's Suite brings the individual teacher experience together.

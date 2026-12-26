@@ -146,7 +146,11 @@ export class VertexAiCfipreIntelligenceAdapter implements CfipreAilGeminiClient 
         merged = mergeAndValidateExtractedRequirements(merged, parsed);
         // Re-apply explicit deterministic constraints for safety (e.g. explicit removal / target switch)
         merged = mergeAndValidateExtractedRequirements(merged, deterministicPatch);
-        return { requirements: merged, source: 'gemini_vertex_ai', modelId: response.modelId };
+        return {
+          requirements: merged,
+          source: 'gemini_vertex_ai',
+          modelId: response.modelId ?? response.effectiveModelId ?? null
+        };
       }
     } catch {
       // Fail gracefully back to deterministic extraction — never fabricate policy or pricing

@@ -64,6 +64,11 @@ import {
   type ScmePersistenceReliabilityOptions
 } from './persistenceReliability';
 import { evaluateStorageBackendPolicy } from './storagePolicy';
+import {
+  F0_SIRAT_CONSUMING_SERVICE,
+  computeWorkloadBindingFingerprint,
+  verifyTenantWorkloadAssertion
+} from './f0WorkloadBinding';
 import type {
   ScmeAccessAuthorizationRequest,
   ScmeAccessAuthorizationResult,
@@ -96,11 +101,13 @@ import type {
   ScmeRotationPolicyRecord,
   ScmeRotationStrategy,
   ScmeRotationTrigger,
+  ScmeSchoolWorkloadBindingRecord,
   ScmeSecurityAlertRecord,
   ScmeSecurityAlertSeverity,
   ScmeSecurityAlertType,
   ScmeStorageBackend,
-  ScmeStoragePolicyException
+  ScmeStoragePolicyException,
+  ScmeWorkloadBindingStatus
 } from './scmeTypes';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -258,6 +265,19 @@ export class ScmeService {
   private initializationState: ScmeInitializationState = 'uninitialized';
   private initializationReport: ScmeInitializationReport;
   private readonly iamVerificationCache = new Map<string, SecretManagerIamVerificationReport>();
+  private readonly workloadBindings = new Map<string, ScmeSchoolWorkloadBindingRecord>();
+  private readonly revocationListeners = new Set<
+    (payload: {
+      credentialId: string;
+      credentialName: string;
+      consumingServices: string[];
+      tenantId: string | null;
+      applicationInstanceId?: string | null;
+      bindingId?: string | null;
+      action: 'suspended' | 'resumed' | 'revoked' | 'emergency_replaced';
+      reason: string;
+    }) => Promise<void> | void
+  >();
   private readonly revocationNotifications: Array<{
     credentialId: string;
     credentialName: string;
@@ -1046,6 +1066,22 @@ export class ScmeService {
           status: 'active',
           adapterMode: 'server_secret_vault_reference_bridge',
           notes: 'Governs control_plane.cmag_provider_configs encrypted credentials via ServerSecretVault.',
+          createdAt: now,
+          updatedAt: now
+        },
+        {
+          id: 'int_f0_sirat',
+          serviceName: F0_SIRAT_CONSUMING_SERVICE,
+          displayName: 'F0 / SIRAT School Instance IAM & Authentication Engine',
+          workloadIdentity: backendSa,
+          allowedEnvironments: ['DEVELOPMENT', 'STAGING', 'PRODUCTION'],
+          allowedClassifications: ['TENANT'],
+          credentialTypes: ['database_password', 'encryption_key', 'internal_signing_key'],
+          keylessOnly: false,
+          status: 'active',
+          adapterMode: 'tenant_bound_workload_assertion',
+          notes:
+            'Strictly tenant-scoped school-instance security consumer. Requires cryptographically verified tenant workload assertion and explicit active access policy.',
           createdAt: now,
           updatedAt: now
         },
@@ -2875,6 +2911,52 @@ export class ScmeService {
 
     const cred = this.requireCredential(request.credentialId);
 
+    // Enforce integration classification boundary (e.g. f0-sirat can NEVER access PLATFORM master secrets)
+    if (!integration.allowedClassifications.includes(cred.ownerClassification)) {
+      await this.recordAccessEventDurable({
+        credentialId: cred.id,
+        credentialName: cred.credentialName,
+        actorIdentity: actor.actorId,
+        workloadIdentity: request.workloadIdentity,
+        consumingService: request.consumingService,
+        operation: 'CREDENTIAL_ACCESS',
+        outcome: 'DENIED',
+        denialReason: 'SCME_CLASSIFICATION_BOUNDARY_DENIED',
+        environment: cred.environment,
+        tenantId: request.tenantId ?? cred.tenantId,
+        correlationId
+      });
+      await this.emitSecurityAlertDurable({
+        alertType: 'unauthorized_access_attempt',
+        severity: 'critical',
+        credentialId: cred.id,
+        credentialName: cred.credentialName,
+        tenantId: request.tenantId ?? cred.tenantId,
+        environment: cred.environment,
+        actorOrWorkload: request.workloadIdentity,
+        message: `Service '${request.consumingService}' attempted to access '${cred.ownerClassification}' credential '${cred.credentialName}' outside its allowed classifications.`,
+        correlationId
+      });
+      this.recordAuditEvent({
+        actor: request.workloadIdentity,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType || 'internal_service',
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        action: 'SCME_ACCESS_DENIED_CLASSIFICATION_BOUNDARY',
+        target: cred.id,
+        outcome: 'BLOCKED',
+        tenantId: request.tenantId ?? cred.tenantId,
+        correlationId,
+        details: `Blocked '${request.consumingService}' from accessing '${cred.ownerClassification}' credential '${cred.credentialName}'.`
+      });
+      throw new ScmeError(
+        'SCME_PERMISSION_DENIED',
+        `Service '${request.consumingService}' is not permitted to access '${cred.ownerClassification}' credentials.`,
+        403
+      );
+    }
+
     if (cred.environment !== request.environment) {
       await this.recordAccessEventDurable({
         credentialId: cred.id,
@@ -2920,8 +3002,181 @@ export class ScmeService {
       );
     }
 
-    if (cred.ownerClassification === 'TENANT' || cred.tenantId) {
-      if (!request.tenantId || request.tenantId.toLowerCase() !== (cred.tenantId || '').toLowerCase()) {
+    // Tenant-bound workload assertion enforcement for F0/SIRAT and school-instance security credentials
+    const isSchoolSecurityCredential =
+      cred.ownerClassification === 'TENANT' &&
+      (cred.credentialType === 'database_password' ||
+        cred.credentialType === 'encryption_key' ||
+        cred.credentialType === 'internal_signing_key');
+    const requiresTenantWorkloadBinding =
+      request.consumingService === F0_SIRAT_CONSUMING_SERVICE ||
+      Boolean(request.workloadAssertion) ||
+      isSchoolSecurityCredential;
+
+    let verifiedBinding: ScmeSchoolWorkloadBindingRecord | null = null;
+    let verifiedTenantId: string | null = request.tenantId ?? null;
+    let verifiedApplicationInstanceId: string | null = request.applicationInstanceId ?? null;
+
+    if (requiresTenantWorkloadBinding) {
+      if (!request.workloadAssertion) {
+        await this.recordAccessEventDurable({
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          actorIdentity: actor.actorId,
+          workloadIdentity: request.workloadIdentity,
+          consumingService: request.consumingService,
+          operation: 'CREDENTIAL_ACCESS',
+          outcome: 'DENIED',
+          denialReason: 'SCME_TENANT_BINDING_REQUIRED',
+          environment: cred.environment,
+          tenantId: request.tenantId ?? cred.tenantId,
+          correlationId
+        });
+        await this.emitSecurityAlertDurable({
+          alertType: 'workload_binding_violation',
+          severity: 'critical',
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          tenantId: request.tenantId ?? cred.tenantId,
+          environment: cred.environment,
+          actorOrWorkload: request.workloadIdentity,
+          message: `Blocked unverified tenant access to '${cred.credentialName}' without a signed tenant-bound workload assertion.`,
+          correlationId
+        });
+        throw new ScmeError(
+          'SCME_TENANT_BINDING_REQUIRED',
+          'Access to school-instance security credentials requires a cryptographically verified tenant-bound workload assertion.',
+          403
+        );
+      }
+
+      let assertion;
+      try {
+        assertion = verifyTenantWorkloadAssertion({
+          assertionToken: request.workloadAssertion,
+          expectedWorkloadIdentity: request.workloadIdentity,
+          expectedConsumingService: request.consumingService,
+          expectedEnvironment: request.environment,
+          expectedPurpose: request.purpose
+        });
+      } catch (err) {
+        const errCode = err instanceof ScmeError ? err.code : 'SCME_TENANT_BINDING_REQUIRED';
+        await this.recordAccessEventDurable({
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          actorIdentity: actor.actorId,
+          workloadIdentity: request.workloadIdentity,
+          consumingService: request.consumingService,
+          operation: 'CREDENTIAL_ACCESS',
+          outcome: 'DENIED',
+          denialReason: errCode,
+          environment: cred.environment,
+          tenantId: request.tenantId ?? cred.tenantId,
+          correlationId
+        });
+        await this.emitSecurityAlertDurable({
+          alertType: 'workload_binding_violation',
+          severity: 'critical',
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          tenantId: request.tenantId ?? cred.tenantId,
+          environment: cred.environment,
+          actorOrWorkload: request.workloadIdentity,
+          message: `Rejected invalid or forged tenant workload assertion for '${cred.credentialName}'.`,
+          correlationId
+        });
+        throw err;
+      }
+
+      const binding = this.workloadBindings.get(assertion.bindingId);
+      if (
+        !binding ||
+        binding.workloadIdentity.toLowerCase() !== request.workloadIdentity.trim().toLowerCase() ||
+        binding.consumingService !== request.consumingService ||
+        binding.environment !== request.environment ||
+        binding.tenantId.toLowerCase() !== assertion.tenantId.toLowerCase() ||
+        binding.schoolId.toLowerCase() !== assertion.schoolId.toLowerCase() ||
+        binding.applicationInstanceId !== assertion.applicationInstanceId
+      ) {
+        await this.recordAccessEventDurable({
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          actorIdentity: actor.actorId,
+          workloadIdentity: request.workloadIdentity,
+          consumingService: request.consumingService,
+          operation: 'CREDENTIAL_ACCESS',
+          outcome: 'DENIED',
+          denialReason: 'SCME_TENANT_BINDING_MISMATCH',
+          environment: cred.environment,
+          tenantId: assertion.tenantId,
+          correlationId
+        });
+        await this.emitSecurityAlertDurable({
+          alertType: 'workload_binding_violation',
+          severity: 'critical',
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          tenantId: assertion.tenantId,
+          environment: cred.environment,
+          actorOrWorkload: request.workloadIdentity,
+          message: `Workload binding '${assertion.bindingId}' is missing or does not match verified school context.`,
+          correlationId
+        });
+        throw new ScmeError(
+          'SCME_TENANT_BINDING_REQUIRED',
+          'Verified workload assertion does not match an authorized SCME school workload binding.',
+          403
+        );
+      }
+
+      if (binding.status === 'suspended') {
+        await this.recordAccessEventDurable({
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          actorIdentity: actor.actorId,
+          workloadIdentity: request.workloadIdentity,
+          consumingService: request.consumingService,
+          operation: 'CREDENTIAL_ACCESS',
+          outcome: 'DENIED',
+          denialReason: 'SCME_WORKLOAD_BINDING_SUSPENDED',
+          environment: cred.environment,
+          tenantId: binding.tenantId,
+          correlationId
+        });
+        throw new ScmeError(
+          'SCME_WORKLOAD_BINDING_SUSPENDED',
+          `School workload binding '${binding.id}' is suspended.`,
+          403
+        );
+      }
+
+      if (binding.status === 'revoked') {
+        await this.recordAccessEventDurable({
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          actorIdentity: actor.actorId,
+          workloadIdentity: request.workloadIdentity,
+          consumingService: request.consumingService,
+          operation: 'CREDENTIAL_ACCESS',
+          outcome: 'DENIED',
+          denialReason: 'SCME_WORKLOAD_BINDING_REVOKED',
+          environment: cred.environment,
+          tenantId: binding.tenantId,
+          correlationId
+        });
+        throw new ScmeError(
+          'SCME_WORKLOAD_BINDING_REVOKED',
+          `School workload binding '${binding.id}' has been revoked.`,
+          403
+        );
+      }
+
+      // Never trust client-supplied request.tenantId or applicationInstanceId if it conflicts with the signed binding
+      if (
+        (request.tenantId && request.tenantId.toLowerCase() !== binding.tenantId.toLowerCase()) ||
+        (request.schoolId && request.schoolId.toLowerCase() !== binding.schoolId.toLowerCase()) ||
+        (request.applicationInstanceId && request.applicationInstanceId !== binding.applicationInstanceId)
+      ) {
         await this.recordAccessEventDurable({
           credentialId: cred.id,
           credentialName: cred.credentialName,
@@ -2932,7 +3187,77 @@ export class ScmeService {
           outcome: 'DENIED',
           denialReason: 'SCME_CROSS_TENANT_DENIED',
           environment: cred.environment,
-          tenantId: request.tenantId ?? null,
+          tenantId: binding.tenantId,
+          correlationId
+        });
+        await this.emitSecurityAlertDurable({
+          alertType: 'cross_tenant_access_violation',
+          severity: 'critical',
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          tenantId: cred.tenantId,
+          environment: cred.environment,
+          actorOrWorkload: request.workloadIdentity,
+          message: `Blocked forged tenant/school parameter mismatch against verified workload binding '${binding.id}'.`,
+          correlationId
+        });
+        throw new ScmeError(
+          'SCME_CROSS_TENANT_DENIED',
+          'Requested tenant or school instance does not match cryptographically verified workload binding.',
+          403
+        );
+      }
+
+      if (binding.allowedCredentialIds.length > 0 && !binding.allowedCredentialIds.includes(cred.id)) {
+        await this.recordAccessEventDurable({
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          actorIdentity: actor.actorId,
+          workloadIdentity: request.workloadIdentity,
+          consumingService: request.consumingService,
+          operation: 'CREDENTIAL_ACCESS',
+          outcome: 'DENIED',
+          denialReason: 'SCME_CROSS_TENANT_DENIED',
+          environment: cred.environment,
+          tenantId: binding.tenantId,
+          correlationId
+        });
+        await this.emitSecurityAlertDurable({
+          alertType: 'cross_tenant_access_violation',
+          severity: 'critical',
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          tenantId: cred.tenantId,
+          environment: cred.environment,
+          actorOrWorkload: request.workloadIdentity,
+          message: `Credential '${cred.credentialName}' is outside allowed credential scope of school workload binding '${binding.id}'.`,
+          correlationId
+        });
+        throw new ScmeError(
+          'SCME_CROSS_TENANT_DENIED',
+          'Credential is not authorized for the verified school workload binding.',
+          403
+        );
+      }
+
+      verifiedBinding = binding;
+      verifiedTenantId = binding.tenantId;
+      verifiedApplicationInstanceId = binding.applicationInstanceId;
+    }
+
+    if (cred.ownerClassification === 'TENANT' || cred.tenantId) {
+      if (!verifiedTenantId || verifiedTenantId.toLowerCase() !== (cred.tenantId || '').toLowerCase()) {
+        await this.recordAccessEventDurable({
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          actorIdentity: actor.actorId,
+          workloadIdentity: request.workloadIdentity,
+          consumingService: request.consumingService,
+          operation: 'CREDENTIAL_ACCESS',
+          outcome: 'DENIED',
+          denialReason: 'SCME_CROSS_TENANT_DENIED',
+          environment: cred.environment,
+          tenantId: verifiedTenantId,
           correlationId
         });
         await this.emitSecurityAlertDurable({
@@ -2955,7 +3280,7 @@ export class ScmeService {
           action: 'SCME_ACCESS_DENIED_CROSS_TENANT',
           target: cred.id,
           outcome: 'BLOCKED',
-          tenantId: request.tenantId || 'mismatch',
+          tenantId: verifiedTenantId || 'mismatch',
           correlationId,
           details: `Cross-tenant access attempt blocked for credential '${cred.credentialName}'.`
         });
@@ -3062,46 +3387,134 @@ export class ScmeService {
       throw new ScmeError('SCME_CREDENTIAL_EXPIRED', `Credential '${cred.credentialName}' is expired.`, 403);
     }
 
-    const matchingPolicies = Array.from(this.accessPolicies.values()).filter(
-      p =>
-        p.active &&
-        p.consumingService === request.consumingService &&
-        p.workloadIdentity.toLowerCase() === request.workloadIdentity.toLowerCase() &&
-        p.environment === request.environment &&
-        (p.credentialId === null || p.credentialId === cred.id) &&
-        (p.tenantId === null || p.tenantId === cred.tenantId)
-    );
-    let leaseSeconds = this.config.defaultLeaseSeconds;
-    let validatedPolicyApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
-    if (matchingPolicies.length > 0) {
-      const policy = matchingPolicies.find(
-        p => p.allowedPurposes.length === 0 || p.allowedPurposes.includes(request.purpose)
+    // Mandatory explicit active access policy enforcement (fail closed on missing, mismatched, or ambiguous policies)
+    const isTenantScopedCredential = cred.ownerClassification === 'TENANT' || Boolean(cred.tenantId);
+    const matchingPolicies = Array.from(this.accessPolicies.values()).filter(p => {
+      if (!p.active) return false;
+      if (p.consumingService !== request.consumingService) return false;
+      if (p.workloadIdentity.toLowerCase() !== request.workloadIdentity.toLowerCase()) return false;
+      if (p.environment !== request.environment) return false;
+      if (p.credentialId !== null && p.credentialId !== cred.id) return false;
+      if (p.credentialType !== null && p.credentialType !== cred.credentialType) return false;
+      if (p.ownerClassification !== null && p.ownerClassification !== cred.ownerClassification) return false;
+      if (isTenantScopedCredential) {
+        // TENANT credentials NEVER accept wildcard tenantId: null policies
+        if (!p.tenantId || p.tenantId.toLowerCase() !== (cred.tenantId || '').toLowerCase()) {
+          return false;
+        }
+      } else if (p.tenantId !== null) {
+        return false;
+      }
+      return true;
+    });
+
+    if (matchingPolicies.length === 0) {
+      await this.recordAccessEventDurable({
+        credentialId: cred.id,
+        credentialName: cred.credentialName,
+        actorIdentity: actor.actorId,
+        workloadIdentity: request.workloadIdentity,
+        consumingService: request.consumingService,
+        operation: 'CREDENTIAL_ACCESS',
+        outcome: 'DENIED',
+        denialReason: 'SCME_ACCESS_POLICY_REQUIRED',
+        environment: cred.environment,
+        tenantId: cred.tenantId,
+        correlationId
+      });
+      await this.emitSecurityAlertDurable({
+        alertType: 'missing_access_policy_attempt',
+        severity: 'high',
+        credentialId: cred.id,
+        credentialName: cred.credentialName,
+        tenantId: cred.tenantId,
+        environment: cred.environment,
+        actorOrWorkload: request.workloadIdentity,
+        message: `Fail-closed denial: no active explicit CS-SCME access policy authorizes '${request.consumingService}' for '${cred.credentialName}'.`,
+        correlationId
+      });
+      this.recordAuditEvent({
+        actor: request.workloadIdentity,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType || 'internal_service',
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        action: 'SCME_ACCESS_DENIED_POLICY_REQUIRED',
+        target: cred.id,
+        outcome: 'BLOCKED',
+        tenantId: cred.tenantId,
+        correlationId,
+        details: `No explicit active access policy matched '${request.consumingService}' on '${cred.credentialName}'.`
+      });
+      throw new ScmeError(
+        'SCME_ACCESS_POLICY_REQUIRED',
+        `Explicit active CS-SCME access policy is required for service '${request.consumingService}' to access '${cred.credentialName}'.`,
+        403
       );
-      if (!policy) {
-        await this.recordAccessEventDurable({
-          credentialId: cred.id,
-          credentialName: cred.credentialName,
-          actorIdentity: actor.actorId,
-          workloadIdentity: request.workloadIdentity,
-          consumingService: request.consumingService,
-          operation: 'CREDENTIAL_ACCESS',
-          outcome: 'DENIED',
-          denialReason: 'ACCESS_POLICY_PURPOSE_DENIED',
-          environment: cred.environment,
-          tenantId: cred.tenantId,
-          correlationId
-        });
-        throw new ScmeError(
-          'SCME_PERMISSION_DENIED',
-          `Access purpose '${request.purpose}' is not permitted by CS-SCME access policy.`,
-          403
-        );
-      }
-      if (policy.requirePiam) {
-        validatedPolicyApproval = this.validatePiamApproval(actor, 'scme_policy_mutation', request.piamApproval, cred.id);
-      }
-      leaseSeconds = Math.min(this.config.maxLeaseSeconds, Math.max(30, policy.maxLeaseSeconds));
     }
+
+    const strictPurposeRequired =
+      isTenantScopedCredential || request.consumingService === F0_SIRAT_CONSUMING_SERVICE;
+    const purposeMatchingPolicies = matchingPolicies.filter(p =>
+      strictPurposeRequired
+        ? p.allowedPurposes.length > 0 && p.allowedPurposes.includes(request.purpose)
+        : p.allowedPurposes.length === 0 || p.allowedPurposes.includes(request.purpose)
+    );
+
+    if (purposeMatchingPolicies.length === 0) {
+      await this.recordAccessEventDurable({
+        credentialId: cred.id,
+        credentialName: cred.credentialName,
+        actorIdentity: actor.actorId,
+        workloadIdentity: request.workloadIdentity,
+        consumingService: request.consumingService,
+        operation: 'CREDENTIAL_ACCESS',
+        outcome: 'DENIED',
+        denialReason: 'ACCESS_POLICY_PURPOSE_DENIED',
+        environment: cred.environment,
+        tenantId: cred.tenantId,
+        correlationId
+      });
+      throw new ScmeError(
+        'SCME_PERMISSION_DENIED',
+        `Access purpose '${request.purpose}' is not permitted by CS-SCME access policy.`,
+        403
+      );
+    }
+
+    // Prefer exact credentialId-scoped policy when present; reject conflicting policies (fail closed)
+    const exactCredentialPolicies = purposeMatchingPolicies.filter(p => p.credentialId === cred.id);
+    const candidatePolicies =
+      exactCredentialPolicies.length > 0 ? exactCredentialPolicies : purposeMatchingPolicies;
+    const distinctPiamFlags = new Set(candidatePolicies.map(p => p.requirePiam));
+    if (distinctPiamFlags.size > 1) {
+      await this.recordAccessEventDurable({
+        credentialId: cred.id,
+        credentialName: cred.credentialName,
+        actorIdentity: actor.actorId,
+        workloadIdentity: request.workloadIdentity,
+        consumingService: request.consumingService,
+        operation: 'CREDENTIAL_ACCESS',
+        outcome: 'DENIED',
+        denialReason: 'SCME_ACCESS_POLICY_AMBIGUOUS',
+        environment: cred.environment,
+        tenantId: cred.tenantId,
+        correlationId
+      });
+      throw new ScmeError(
+        'SCME_ACCESS_POLICY_AMBIGUOUS',
+        `Ambiguous conflicting active access policies matched '${cred.credentialName}'; failing closed.`,
+        403
+      );
+    }
+
+    // Choose strictest (shortest lease) policy deterministically
+    const policy = [...candidatePolicies].sort((a, b) => a.maxLeaseSeconds - b.maxLeaseSeconds)[0];
+    let validatedPolicyApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
+    if (policy.requirePiam) {
+      validatedPolicyApproval = this.validatePiamApproval(actor, 'scme_policy_mutation', request.piamApproval, cred.id);
+    }
+    const leaseSeconds = Math.min(this.config.maxLeaseSeconds, Math.max(30, policy.maxLeaseSeconds));
 
     const versions = this.versions.get(cred.id) || [];
     const activeVersion = versions.find(v => v.id === cred.activeVersionId) || versions[versions.length - 1];
@@ -3136,7 +3549,10 @@ export class ScmeService {
       redactedMetadata: {
         versionNumber: activeVersion.versionNumber,
         leaseId,
-        purpose: request.purpose
+        purpose: request.purpose,
+        matchedPolicyId: policy.id,
+        verifiedBindingId: verifiedBinding?.id ?? null,
+        verifiedApplicationInstanceId
       }
     });
 
@@ -3162,6 +3578,10 @@ export class ScmeService {
 
     cred.lastAccessedAt = nowIso;
     cred.updatedAt = nowIso;
+    if (verifiedBinding) {
+      verifiedBinding.lastVerifiedAt = nowIso;
+      verifiedBinding.updatedAt = nowIso;
+    }
     for (const dep of this.dependencies.values()) {
       if (dep.credentialId === cred.id && dep.consumingService === request.consumingService) {
         dep.accessCount += 1;
@@ -3187,10 +3607,14 @@ export class ScmeService {
         versionNumber: activeVersion.versionNumber,
         consumingService: request.consumingService,
         environment: cred.environment,
+        matchedPolicyId: policy.id,
+        verifiedBindingId: verifiedBinding?.id ?? null,
+        verifiedApplicationInstanceId,
         leaseExpiresAt
       }
     });
 
+    const boundRecordId = verifiedBinding?.id ?? null;
     let resolvedOnce = false;
     return {
       authorized: true,
@@ -3202,6 +3626,10 @@ export class ScmeService {
       backendVersionRef: activeVersion.backendVersionRef,
       leaseId,
       leaseExpiresAt,
+      matchedPolicyId: policy.id,
+      verifiedTenantId: cred.tenantId,
+      verifiedApplicationInstanceId,
+      verifiedBindingId: boundRecordId,
       resolveSecretValue:
         activeVersion.storageBackend === 'keyless_workload_identity'
           ? undefined
@@ -3213,8 +3641,35 @@ export class ScmeService {
                   410
                 );
               }
+              const liveCred = this.credentials.get(cred.id);
+              if (!liveCred || (liveCred.status !== 'active' && liveCred.status !== 'rotating')) {
+                throw new ScmeError(
+                  liveCred?.status === 'revoked' ? 'SCME_CREDENTIAL_REVOKED' : 'SCME_CREDENTIAL_SUSPENDED',
+                  `Credential '${cred.credentialName}' is no longer active at lease resolution time.`,
+                  403
+                );
+              }
+              if (liveCred.expiresAt && Date.parse(liveCred.expiresAt) <= Date.now()) {
+                throw new ScmeError(
+                  'SCME_CREDENTIAL_EXPIRED',
+                  `Credential '${cred.credentialName}' expired prior to lease resolution.`,
+                  403
+                );
+              }
+              if (boundRecordId) {
+                const liveBinding = this.workloadBindings.get(boundRecordId);
+                if (!liveBinding || liveBinding.status !== 'active') {
+                  throw new ScmeError(
+                    liveBinding?.status === 'revoked'
+                      ? 'SCME_WORKLOAD_BINDING_REVOKED'
+                      : 'SCME_WORKLOAD_BINDING_SUSPENDED',
+                    `School workload binding '${boundRecordId}' is no longer active.`,
+                    403
+                  );
+                }
+              }
               resolvedOnce = true;
-              return this.resolveStoredSecretMaterial(cred, activeVersion);
+              return this.resolveStoredSecretMaterial(liveCred, activeVersion);
             }
     };
   }
@@ -4144,15 +4599,37 @@ export class ScmeService {
     return { credential: this.cloneCredential(cred), operation: { ...op } };
   }
 
+  subscribeRevocationEvents(
+    listener: (payload: {
+      credentialId: string;
+      credentialName: string;
+      consumingServices: string[];
+      tenantId: string | null;
+      applicationInstanceId?: string | null;
+      bindingId?: string | null;
+      action: 'suspended' | 'resumed' | 'revoked' | 'emergency_replaced';
+      reason: string;
+    }) => Promise<void> | void
+  ): () => void {
+    this.revocationListeners.add(listener);
+    return () => {
+      this.revocationListeners.delete(listener);
+    };
+  }
+
   private async notifyConsumers(
     cred: ScmeCredentialRecord,
     action: 'suspended' | 'resumed' | 'revoked' | 'emergency_replaced',
-    reason: string
+    reason: string,
+    extra?: { applicationInstanceId?: string | null; bindingId?: string | null }
   ): Promise<void> {
     const payload = {
       credentialId: cred.id,
       credentialName: cred.credentialName,
       consumingServices: [...cred.consumingServices],
+      tenantId: cred.tenantId,
+      applicationInstanceId: extra?.applicationInstanceId ?? null,
+      bindingId: extra?.bindingId ?? null,
       action,
       reason
     };
@@ -4160,6 +4637,393 @@ export class ScmeService {
     if (this.onConsumerRevocationNotify) {
       await this.onConsumerRevocationNotify(payload);
     }
+    for (const listener of this.revocationListeners) {
+      await listener(payload);
+    }
+  }
+
+  private async notifyBindingRevocation(
+    binding: ScmeSchoolWorkloadBindingRecord,
+    action: 'suspended' | 'resumed' | 'revoked',
+    reason: string
+  ): Promise<void> {
+    const payload = {
+      credentialId: binding.allowedCredentialIds[0] || `binding:${binding.id}`,
+      credentialName: `workload_binding:${binding.applicationInstanceId}`,
+      consumingServices: [binding.consumingService],
+      tenantId: binding.tenantId,
+      applicationInstanceId: binding.applicationInstanceId,
+      bindingId: binding.id,
+      action,
+      reason
+    };
+    this.revocationNotifications.unshift({ ...payload, timestamp: new Date().toISOString() });
+    if (this.onConsumerRevocationNotify) {
+      await this.onConsumerRevocationNotify(payload);
+    }
+    for (const listener of this.revocationListeners) {
+      await listener(payload);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5B. TENANT-BOUND SCHOOL WORKLOAD BINDINGS (F0/SIRAT <-> SCME BOUNDARY)
+  // ---------------------------------------------------------------------------
+
+  async registerSchoolWorkloadBinding(
+    input: {
+      bindingId?: string;
+      tenantId: string;
+      schoolId: string;
+      applicationInstanceId: string;
+      consumingService?: string;
+      workloadIdentity?: string;
+      environment: ScmeEnvironment;
+      allowedCredentialIds: string[];
+      allowedPurposes: string[];
+      maxLeaseSeconds?: number;
+      piamApproval?: ScmePiamApprovalContext;
+    },
+    actor: ScmeActorContext
+  ): Promise<ScmeSchoolWorkloadBindingRecord> {
+    this.assertRegistryOperational('registerSchoolWorkloadBinding');
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeIntegrationsManage);
+
+    const tenantId = String(input.tenantId || '').trim();
+    const schoolId = String(input.schoolId || '').trim();
+    const applicationInstanceId = String(input.applicationInstanceId || '').trim();
+    const consumingService = String(input.consumingService || F0_SIRAT_CONSUMING_SERVICE).trim();
+    if (!tenantId || !schoolId || !applicationInstanceId) {
+      throw new ScmeError(
+        'SCME_INVALID_INPUT',
+        'tenantId, schoolId, and applicationInstanceId are required to register a school workload binding.',
+        400
+      );
+    }
+
+    const integration = this.integrations.get(consumingService);
+    if (!integration || integration.status !== 'active') {
+      throw new ScmeError(
+        'SCME_UNREGISTERED_WORKLOAD',
+        `Consuming service '${consumingService}' is not an active SCME integration.`,
+        400
+      );
+    }
+    const workloadIdentity = String(input.workloadIdentity || integration.workloadIdentity).trim();
+    if (workloadIdentity.toLowerCase() !== integration.workloadIdentity.toLowerCase()) {
+      throw new ScmeError(
+        'SCME_UNREGISTERED_WORKLOAD',
+        `Workload identity '${workloadIdentity}' does not match registered identity for '${consumingService}'.`,
+        403
+      );
+    }
+
+    const uniqueCredIds = Array.from(new Set(input.allowedCredentialIds.map(v => v.trim()).filter(Boolean)));
+    for (const credId of uniqueCredIds) {
+      const cred = this.requireCredential(credId);
+      if (cred.ownerClassification !== 'TENANT' || (cred.tenantId || '').toLowerCase() !== tenantId.toLowerCase()) {
+        throw new ScmeError(
+          'SCME_CROSS_TENANT_DENIED',
+          `Credential '${cred.credentialName}' does not belong to tenant '${tenantId}' and cannot be bound to this school workload.`,
+          403
+        );
+      }
+      if (cred.environment !== input.environment) {
+        throw new ScmeError(
+          'SCME_ENVIRONMENT_MISMATCH',
+          `Credential '${cred.credentialName}' environment '${cred.environment}' does not match binding environment '${input.environment}'.`,
+          403
+        );
+      }
+    }
+
+    const allowedPurposes = Array.from(new Set(input.allowedPurposes.map(p => p.trim()).filter(Boolean)));
+    if (allowedPurposes.length === 0) {
+      throw new ScmeError('SCME_INVALID_INPUT', 'At least one explicit allowed purpose is required.', 400);
+    }
+
+    const existing = Array.from(this.workloadBindings.values()).find(
+      b =>
+        b.tenantId.toLowerCase() === tenantId.toLowerCase() &&
+        b.applicationInstanceId === applicationInstanceId &&
+        b.consumingService === consumingService &&
+        b.environment === input.environment &&
+        b.status !== 'revoked'
+    );
+
+    const now = new Date().toISOString();
+    const correlationId = actor.correlationId || `scme_bind_${randomUUID()}`;
+    const bindingId = existing?.id || input.bindingId?.trim() || `scme_wb_${randomUUID()}`;
+    const fingerprint = computeWorkloadBindingFingerprint({
+      bindingId,
+      workloadIdentity,
+      consumingService,
+      tenantId,
+      schoolId,
+      applicationInstanceId,
+      environment: input.environment
+    });
+
+    const record: ScmeSchoolWorkloadBindingRecord = existing
+      ? {
+          ...existing,
+          schoolId,
+          allowedCredentialIds: Array.from(new Set([...existing.allowedCredentialIds, ...uniqueCredIds])),
+          allowedPurposes: Array.from(new Set([...existing.allowedPurposes, ...allowedPurposes])),
+          maxLeaseSeconds: Math.min(
+            this.config.maxLeaseSeconds,
+            Math.max(30, input.maxLeaseSeconds ?? existing.maxLeaseSeconds)
+          ),
+          bindingFingerprint: fingerprint,
+          updatedAt: now
+        }
+      : {
+          id: bindingId,
+          tenantId,
+          schoolId,
+          applicationInstanceId,
+          consumingService,
+          workloadIdentity,
+          environment: input.environment,
+          status: 'active',
+          allowedCredentialIds: uniqueCredIds,
+          allowedPurposes,
+          maxLeaseSeconds: Math.min(this.config.maxLeaseSeconds, Math.max(30, input.maxLeaseSeconds ?? 900)),
+          bindingFingerprint: fingerprint,
+          createdBy: actor.actorId,
+          createdAt: now,
+          updatedAt: now,
+          lastVerifiedAt: null,
+          suspendedAt: null,
+          revokedAt: null,
+          suspensionReason: null,
+          revocationReason: null
+        };
+
+    this.workloadBindings.set(record.id, record);
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_workload_binding',
+      action: existing ? 'SCME_SCHOOL_WORKLOAD_BINDING_UPDATED' : 'SCME_SCHOOL_WORKLOAD_BINDING_REGISTERED',
+      target: record.id,
+      outcome: 'SUCCESS',
+      tenantId: record.tenantId,
+      correlationId,
+      details: `Bound '${record.consumingService}' workload for school '${record.schoolId}' (${record.applicationInstanceId}) to ${record.allowedCredentialIds.length} tenant credential(s).`,
+      metadata: {
+        bindingId: record.id,
+        schoolId: record.schoolId,
+        applicationInstanceId: record.applicationInstanceId,
+        environment: record.environment,
+        allowedCredentialCount: record.allowedCredentialIds.length
+      }
+    });
+
+    return {
+      ...record,
+      allowedCredentialIds: [...record.allowedCredentialIds],
+      allowedPurposes: [...record.allowedPurposes]
+    };
+  }
+
+  listSchoolWorkloadBindings(
+    actor: ScmeActorContext,
+    filter?: { tenantId?: string; applicationInstanceId?: string; status?: ScmeWorkloadBindingStatus }
+  ): ScmeSchoolWorkloadBindingRecord[] {
+    this.assertRegistryOperational('listSchoolWorkloadBindings');
+    if (
+      !actor.permissions.includes('*') &&
+      !actor.permissions.includes(PERMISSIONS.scmeIntegrationsManage)
+    ) {
+      this.assertPermission(actor, PERMISSIONS.scmeCredentialsRead);
+    }
+    let list = Array.from(this.workloadBindings.values());
+    if (filter?.tenantId) {
+      list = list.filter(b => b.tenantId.toLowerCase() === filter.tenantId!.toLowerCase());
+    }
+    if (filter?.applicationInstanceId) {
+      list = list.filter(b => b.applicationInstanceId === filter.applicationInstanceId);
+    }
+    if (filter?.status) {
+      list = list.filter(b => b.status === filter.status);
+    }
+    return list.map(b => ({
+      ...b,
+      allowedCredentialIds: [...b.allowedCredentialIds],
+      allowedPurposes: [...b.allowedPurposes]
+    }));
+  }
+
+  getSchoolWorkloadBinding(
+    bindingId: string,
+    actor: ScmeActorContext
+  ): ScmeSchoolWorkloadBindingRecord {
+    this.assertRegistryOperational('getSchoolWorkloadBinding');
+    if (
+      !actor.permissions.includes('*') &&
+      !actor.permissions.includes(PERMISSIONS.scmeIntegrationsManage)
+    ) {
+      this.assertPermission(actor, PERMISSIONS.scmeCredentialsRead);
+    }
+    const binding = this.workloadBindings.get(bindingId);
+    if (!binding) {
+      throw new ScmeError('SCME_CREDENTIAL_NOT_FOUND', `School workload binding '${bindingId}' was not found.`, 404);
+    }
+    return {
+      ...binding,
+      allowedCredentialIds: [...binding.allowedCredentialIds],
+      allowedPurposes: [...binding.allowedPurposes]
+    };
+  }
+
+  async suspendSchoolWorkloadBinding(
+    bindingId: string,
+    reason: string,
+    actor: ScmeActorContext
+  ): Promise<ScmeSchoolWorkloadBindingRecord> {
+    this.assertRegistryOperational('suspendSchoolWorkloadBinding');
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRevoke);
+    const binding = this.workloadBindings.get(bindingId);
+    if (!binding) {
+      throw new ScmeError('SCME_CREDENTIAL_NOT_FOUND', `School workload binding '${bindingId}' was not found.`, 404);
+    }
+    if (!reason?.trim()) {
+      throw new ScmeError('SCME_INVALID_INPUT', 'Suspension reason is required.', 400);
+    }
+    if (binding.status === 'revoked') {
+      throw new ScmeError('SCME_WORKLOAD_BINDING_REVOKED', `Binding '${bindingId}' is already revoked.`, 409);
+    }
+    const now = new Date().toISOString();
+    binding.status = 'suspended';
+    binding.suspendedAt = now;
+    binding.suspensionReason = reason.trim();
+    binding.updatedAt = now;
+    await this.notifyBindingRevocation(binding, 'suspended', reason.trim());
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_workload_binding',
+      action: 'SCME_SCHOOL_WORKLOAD_BINDING_SUSPENDED',
+      target: binding.id,
+      outcome: 'SUCCESS',
+      tenantId: binding.tenantId,
+      correlationId: actor.correlationId || `scme_bind_susp_${randomUUID()}`,
+      details: `Suspended school workload binding '${binding.id}' (${binding.applicationInstanceId}): ${reason.trim()}`
+    });
+    return {
+      ...binding,
+      allowedCredentialIds: [...binding.allowedCredentialIds],
+      allowedPurposes: [...binding.allowedPurposes]
+    };
+  }
+
+  async resumeSchoolWorkloadBinding(
+    bindingId: string,
+    reason: string,
+    actor: ScmeActorContext,
+    piamApproval?: ScmePiamApprovalContext
+  ): Promise<ScmeSchoolWorkloadBindingRecord> {
+    this.assertRegistryOperational('resumeSchoolWorkloadBinding');
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsManage);
+    const binding = this.workloadBindings.get(bindingId);
+    if (!binding) {
+      throw new ScmeError('SCME_CREDENTIAL_NOT_FOUND', `School workload binding '${bindingId}' was not found.`, 404);
+    }
+    if (binding.status !== 'suspended') {
+      throw new ScmeError(
+        'SCME_INVALID_STATE_TRANSITION',
+        `Only suspended school workload bindings can be resumed (current status: '${binding.status}').`,
+        409
+      );
+    }
+    let validatedApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
+    if (binding.environment === 'PRODUCTION' && piamApproval) {
+      validatedApproval = this.validatePiamApproval(actor, 'scme_policy_mutation', piamApproval, binding.id);
+      await this.consumePiamApprovalDurable(validatedApproval);
+    }
+    const now = new Date().toISOString();
+    binding.status = 'active';
+    binding.suspendedAt = null;
+    binding.suspensionReason = null;
+    binding.updatedAt = now;
+    await this.notifyBindingRevocation(binding, 'resumed', reason?.trim() || 'Binding resumed');
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_workload_binding',
+      action: 'SCME_SCHOOL_WORKLOAD_BINDING_RESUMED',
+      target: binding.id,
+      outcome: 'SUCCESS',
+      tenantId: binding.tenantId,
+      correlationId: actor.correlationId || `scme_bind_res_${randomUUID()}`,
+      details: `Resumed school workload binding '${binding.id}' (${binding.applicationInstanceId}): ${reason?.trim() || 'Authorized reactivation'}`
+    });
+    return {
+      ...binding,
+      allowedCredentialIds: [...binding.allowedCredentialIds],
+      allowedPurposes: [...binding.allowedPurposes]
+    };
+  }
+
+  async revokeSchoolWorkloadBinding(
+    bindingId: string,
+    reason: string,
+    actor: ScmeActorContext,
+    piamApproval?: ScmePiamApprovalContext
+  ): Promise<ScmeSchoolWorkloadBindingRecord> {
+    this.assertRegistryOperational('revokeSchoolWorkloadBinding');
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRevoke);
+    const binding = this.workloadBindings.get(bindingId);
+    if (!binding) {
+      throw new ScmeError('SCME_CREDENTIAL_NOT_FOUND', `School workload binding '${bindingId}' was not found.`, 404);
+    }
+    if (!reason?.trim()) {
+      throw new ScmeError('SCME_INVALID_INPUT', 'Revocation reason is required.', 400);
+    }
+    if (binding.environment === 'PRODUCTION') {
+      const validated = this.validatePiamApproval(
+        actor,
+        'scme_secret_revocation_emergency',
+        piamApproval,
+        binding.id
+      );
+      await this.consumePiamApprovalDurable(validated);
+    }
+    const now = new Date().toISOString();
+    binding.status = 'revoked';
+    binding.revokedAt = now;
+    binding.revocationReason = reason.trim();
+    binding.updatedAt = now;
+    await this.notifyBindingRevocation(binding, 'revoked', reason.trim());
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_workload_binding',
+      action: 'SCME_SCHOOL_WORKLOAD_BINDING_REVOKED',
+      target: binding.id,
+      outcome: 'SUCCESS',
+      tenantId: binding.tenantId,
+      correlationId: actor.correlationId || `scme_bind_rev_${randomUUID()}`,
+      details: `Revoked school workload binding '${binding.id}' (${binding.applicationInstanceId}): ${reason.trim()}`
+    });
+    return {
+      ...binding,
+      allowedCredentialIds: [...binding.allowedCredentialIds],
+      allowedPurposes: [...binding.allowedPurposes]
+    };
   }
 
   // ---------------------------------------------------------------------------

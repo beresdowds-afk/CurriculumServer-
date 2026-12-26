@@ -24,6 +24,8 @@ import {
   AssignmentSubmissionModal,
   AskTeacherModal
 } from './StudentParentModals';
+import { StudentF18LectureNotesLibrary } from './StudentF18LectureNotesLibrary';
+import { StudentF19AssignmentCentre } from './StudentF19AssignmentCentre';
 import {
   LayoutDashboard,
   Calendar,
@@ -514,6 +516,23 @@ export const StudentDashboardTab: React.FC<StudentDashboardTabProps> = ({
               </div>
             </div>
 
+          </div>
+
+          <div className="mt-6">
+            <StudentF19AssignmentCentre
+              schoolName={brandProfile.schoolName || 'Greenfield Academy'}
+              studentName={_currentUser.name || 'David K. Eze'}
+            />
+          </div>
+
+          <div className="mt-6">
+            <StudentF18LectureNotesLibrary
+              studentId={_currentUser.id || 'student-demo-01'}
+              tenantId={_activeTenant?.id || 'tenant-greenfield'}
+              schoolId={_activeTenant?.id || 'school-greenfield'}
+              classGrade="Primary 5"
+              academicSession="2025/2026"
+            />
           </div>
 
         </div>
