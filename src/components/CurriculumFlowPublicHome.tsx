@@ -4,7 +4,7 @@ import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
 import { homepageClient } from '../services/homepageClient';
 import type { SchoolInstitutionalIdentity } from '../../packages/shared-types/src/apiContracts';
 import { unifiedApiClient } from '../services/unifiedApiClient';
-import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
+import { CANONICAL_LANDING_URLS, setActiveApplication } from '../services/domainRouter';
 import { LandingFooter } from './LandingFooter';
 
 export type CurriculumFlowPublicTab =
@@ -120,7 +120,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
   onEnterSchoolWorkspace,
   onAuthenticatedSchool,
   onOpenSchoolSignIn,
-  onOpenUniversalOnboarding,
+  onOpenUniversalOnboarding: _onOpenUniversalOnboarding,
   onSwitchToServer,
   initialFooter
 }) => {
@@ -161,11 +161,11 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
   const activeDemo = DEMO_TABS.find(tab => tab.id === activeDemoTab) || DEMO_TABS[0];
 
   const handleStartOnboarding = () => {
-    if (onOpenUniversalOnboarding) {
-      onOpenUniversalOnboarding();
+    if (onSwitchToServer) {
+      onSwitchToServer();
       return;
     }
-    onSwitchToServer();
+    setActiveApplication('curriculum_server');
   };
 
   const openSchoolSignInPortal = (tenantId?: string) => {
@@ -290,6 +290,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
             </button>
             <button
               type="button"
+              data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
               onClick={handleStartOnboarding}
               className="rounded-lg bg-[#10b981] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.35)] transition hover:bg-[#059669] sm:text-sm"
             >
@@ -348,6 +349,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
               <div className="mt-8 flex flex-wrap items-center gap-4">
                 <button
                   type="button"
+                  data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
                   onClick={handleStartOnboarding}
                   className="rounded-xl bg-[#10b981] px-6 py-3.5 text-sm font-semibold text-white shadow-[0_0_28px_rgba(16,185,129,0.5)] transition hover:bg-[#059669]"
                 >
@@ -779,6 +781,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3.5">
               <button
                 type="button"
+                data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
                 onClick={handleStartOnboarding}
                 className="rounded-xl bg-[#059669] px-7 py-3.5 text-sm font-semibold text-white shadow-lg shadow-[#059669]/25 transition hover:bg-[#10b981]"
               >

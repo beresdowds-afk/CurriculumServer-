@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, RefreshCw, ShieldCheck } from 'lucide-react';
+import { BookOpen, CheckCircle2, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { F18StudentPublicationRecord } from '../../packages/shared-types/src/teachersSuite';
 import { teachersSuiteClient } from '../services/teachersSuiteClient';
 
@@ -21,6 +21,19 @@ export const StudentF18LectureNotesLibrary: React.FC<StudentF18LectureNotesLibra
   const [publications, setPublications] = useState<F18StudentPublicationRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // WhatsApp Destination & NDPA Consent state (student vs authorized guardian)
+  const [showConsentPanel, setShowConsentPanel] = useState(false);
+  const [ownerType, setOwnerType] = useState<'student' | 'guardian'>('guardian');
+  const [guardianId, setGuardianId] = useState('');
+  const [guardianName, setGuardianName] = useState('');
+  const [guardianRelationship, setGuardianRelationship] = useState<'mother' | 'father' | 'legal_guardian' | 'self'>('mother');
+  const [phoneE164, setPhoneE164] = useState('');
+  const [pendingDestId, setPendingDestId] = useState<string | null>(null);
+  const [verificationCode, setVerificationCode] = useState('');
+  const [consentNotice, setConsentNotice] = useState('');
+  const [consentError, setConsentError] = useState('');
+  const [submittingConsent, setSubmittingConsent] = useState(false);
 
   const loadLibrary = async () => {
     setLoading(true);
@@ -47,6 +60,63 @@ export const StudentF18LectureNotesLibrary: React.FC<StudentF18LectureNotesLibra
     void loadLibrary();
   }, [studentId, tenantId, schoolId, classGrade, academicSession]);
 
+  const handleRegisterDestination = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittingConsent(true);
+    setConsentError('');
+    setConsentNotice('');
+    try {
+      const res = await teachersSuiteClient.registerEcdDestination({
+        tenantId,
+        schoolId,
+        studentId,
+        destinationOwnerType: ownerType,
+        guardianId: ownerType === 'guardian' ? guardianId.trim() : null,
+        guardianRelationship: ownerType === 'guardian' ? guardianRelationship : null,
+        phoneE164: phoneE164.trim()
+      });
+      setPendingDestId(res.destination.id);
+      setConsentNotice(`Verification code requested for ${res.destination.phoneMasked}. Enter the OTP code to confirm ownership.`);
+    } catch (err) {
+      setConsentError(err instanceof Error ? err.message : 'Could not register WhatsApp destination.');
+    } finally {
+      setSubmittingConsent(false);
+    }
+  };
+
+  const handleVerifyAndConsent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingDestId) return;
+    setSubmittingConsent(true);
+    setConsentError('');
+    setConsentNotice('');
+    try {
+      await teachersSuiteClient.verifyEcdDestination({
+        tenantId,
+        destinationId: pendingDestId,
+        verificationCode: verificationCode.trim()
+      });
+      await teachersSuiteClient.recordEcdConsent({
+        tenantId,
+        schoolId,
+        studentId,
+        consentingPersonId: ownerType === 'guardian' ? guardianId.trim() : studentId,
+        consentingPersonName: ownerType === 'guardian' ? (guardianName.trim() || 'Authorized Guardian') : `Student ${studentId}`,
+        relationshipToStudent: ownerType === 'guardian' ? (guardianRelationship === 'self' ? 'legal_guardian' : guardianRelationship) : 'self',
+        destinationId: pendingDestId,
+        channel: 'whatsapp',
+        consentSource: ownerType === 'guardian' ? 'guardian_portal' : 'student_portal'
+      });
+      setConsentNotice('WhatsApp destination verified and explicit NDPA educational consent recorded.');
+      setPendingDestId(null);
+      setVerificationCode('');
+    } catch (err) {
+      setConsentError(err instanceof Error ? err.message : 'Verification or consent update failed.');
+    } finally {
+      setSubmittingConsent(false);
+    }
+  };
+
   const activePub = publications.find(p => p.publicationId === selectedId) || publications[0] || null;
 
   return (
@@ -62,16 +132,124 @@ export const StudentF18LectureNotesLibrary: React.FC<StudentF18LectureNotesLibra
             and class.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadLibrary()}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowConsentPanel(v => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-200 bg-teal-50/70 text-xs font-semibold text-teal-800 hover:bg-teal-100/60"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            WhatsApp Delivery &amp; Consent
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadLibrary()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {showConsentPanel && (
+        <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3 text-xs">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h4 className="font-semibold text-slate-900">Verified WhatsApp Learning Delivery &amp; NDPA Consent</h4>
+              <p className="text-slate-600 mt-0.5">
+                Lesson notes are delivered strictly via private 1-to-1 WhatsApp messages to a verified student or authorized parent/guardian number with explicit opt-in consent.
+              </p>
+            </div>
+          </div>
+
+          {consentError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{consentError}</div>
+          )}
+          {consentNotice && (
+            <div className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-teal-800 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{consentNotice}</span>
+            </div>
+          )}
+
+          {!pendingDestId ? (
+            <form onSubmit={e => void handleRegisterDestination(e)} className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+              <select
+                value={ownerType}
+                onChange={e => setOwnerType(e.target.value as 'student' | 'guardian')}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-800"
+              >
+                <option value="guardian">Authorized Parent / Guardian</option>
+                <option value="student">Student Own WhatsApp (Adult)</option>
+              </select>
+              {ownerType === 'guardian' && (
+                <>
+                  <input
+                    type="text"
+                    required
+                    value={guardianId}
+                    onChange={e => setGuardianId(e.target.value)}
+                    placeholder="Authorized Guardian ID"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-800"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={guardianName}
+                    onChange={e => setGuardianName(e.target.value)}
+                    placeholder="Guardian Full Name"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-800"
+                  />
+                  <select
+                    value={guardianRelationship}
+                    onChange={e => setGuardianRelationship(e.target.value as 'mother' | 'father' | 'legal_guardian' | 'self')}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-800"
+                  >
+                    <option value="mother">Mother</option>
+                    <option value="father">Father</option>
+                    <option value="legal_guardian">Legal Guardian</option>
+                  </select>
+                </>
+              )}
+              <input
+                type="tel"
+                required
+                value={phoneE164}
+                onChange={e => setPhoneE164(e.target.value)}
+                placeholder="WhatsApp (+2348012345678)"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-800"
+              />
+              <button
+                type="submit"
+                disabled={submittingConsent}
+                className="rounded-lg bg-teal-700 px-3 py-2 font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+              >
+                {submittingConsent ? 'Registering...' : 'Register & Send OTP'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={e => void handleVerifyAndConsent(e)} className="flex flex-wrap items-center gap-2.5">
+              <input
+                type="text"
+                required
+                value={verificationCode}
+                onChange={e => setVerificationCode(e.target.value)}
+                placeholder="6-digit WhatsApp Verification Code"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800"
+              />
+              <button
+                type="submit"
+                disabled={submittingConsent}
+                className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {submittingConsent ? 'Verifying...' : 'Verify Number & Grant NDPA Opt-In'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
 
       {publications.length === 0 ? (
         <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2.5">

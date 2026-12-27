@@ -1,0 +1,367 @@
+{
+  "entities": {
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted platform administrator role registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who created this grant."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin role was granted."
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Non-PII public profile document for an authenticated Curriculum Flow user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name shown inside authorized school workspaces."
+        },
+        "schoolId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Active school instance identifier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "schoolId", "createdAt", "updatedAt"]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Split-collection isolated PII document accessible strictly to the owning user or platform admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching parent path."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified account email address."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "description": "Optional staff contact phone number."
+        },
+        "staffCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "School staff identifier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "SchoolWorkspace": {
+      "title": "SchoolWorkspace",
+      "description": "Provisioned school tenant workspace root document.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique school workspace identifier."
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160,
+          "description": "Official school name."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the school proprietor/principal owner."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pilot", "active", "suspended", "archived"],
+          "description": "Lifecycle status of the school workspace."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["schoolId", "schoolName", "ownerId", "status", "createdAt", "updatedAt"]
+    },
+    "SchoolMember": {
+      "title": "SchoolMember",
+      "description": "Subcollection membership record gating school-scoped subresources.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the staff member."
+        },
+        "schoolId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent school workspace ID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["school_admin", "principal", "teacher", "hr_officer"],
+          "description": "School-scoped role assigned by the school owner or platform admin."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether membership is currently active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "schoolId", "role", "active", "createdAt", "updatedAt"]
+    },
+    "StaffAttendanceRecord": {
+      "title": "StaffAttendanceRecord",
+      "description": "Daily ASAM + TDAA staff attendance record scoped under a school workspace.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent school workspace ID."
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the staff member."
+        },
+        "attendanceDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO date YYYY-MM-DD."
+        },
+        "verificationState": {
+          "type": "string",
+          "enum": [
+            "GEOLOCATION_ARRIVED",
+            "WORKSTATION_ACTIVATED",
+            "ATTENDANCE_VERIFIED",
+            "PENDING_RECONCILIATION",
+            "BIOMETRICALLY_CORROBORATED",
+            "ATTENDANCE_EXCEPTION"
+          ],
+          "description": "TDAA verification state."
+        },
+        "classification": {
+          "type": "string",
+          "enum": [
+            "PRESENT",
+            "EARLY_ARRIVAL",
+            "ON_TIME",
+            "LATE_ARRIVAL",
+            "ABSENT",
+            "AUTHORISED_OFF_SITE",
+            "UNAUTHORISED_DEPARTURE",
+            "EARLY_DEPARTURE",
+            "WORKSTATION_BREACH",
+            "LOCATION_UNAVAILABLE",
+            "PENDING_VERIFICATION",
+            "ADMINISTRATIVE_REVIEW",
+            "INCOMPLETE_WORKSTATION_CLOSURE",
+            "APPROVED_LEAVE"
+          ],
+          "description": "Attendance classification outcome."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "PENDING_REVIEW", "CLOSED"],
+          "description": "Lifecycle status (CLOSED is terminal unless corrected by admin)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional non-accusatory review or closure note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "schoolId",
+        "teacherUid",
+        "attendanceDate",
+        "verificationState",
+        "classification",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TeacherAssignmentRecord": {
+      "title": "TeacherAssignmentRecord",
+      "description": "Curriculum-aware F19 assignment record scoped under a school workspace.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent school workspace ID."
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the authoring teacher."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180,
+          "description": "Assignment title."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Curriculum subject name."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published", "closed", "archived"],
+          "description": "Assignment lifecycle status (archived is terminal)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["schoolId", "authorUid", "title", "subject", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Trusted platform admin documents keyed by Firebase Auth UID."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Non-PII public profile documents per authenticated user."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Isolated PII subcollection restricted to the owning user or platform admin."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/SchoolWorkspace" },
+      "description": "Provisioned school tenant root workspaces."
+    },
+    "/schools/{schoolId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/SchoolMember" },
+      "description": "Subcollection of authorized school members for Master Gate access control."
+    },
+    "/schools/{schoolId}/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/StaffAttendanceRecord" },
+      "description": "School-scoped daily staff attendance assurance records."
+    },
+    "/schools/{schoolId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/TeacherAssignmentRecord" },
+      "description": "School-scoped curriculum-aware assignment records."
+    }
+  }
+}

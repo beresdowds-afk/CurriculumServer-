@@ -47,6 +47,7 @@ import { MainTabType } from './Navbar';
 import { TeacherModals } from './teacher-dashboard/TeacherModals';
 import { TeacherCurriculumViewerModal } from './teacher-dashboard/TeacherCurriculumViewerModal';
 import { TeacherF19AssignmentStudio } from './TeacherF19AssignmentStudio';
+import { TeacherAsamAttendancePanel } from './TeacherAsamAttendancePanel';
 
 // High-fidelity mobile app mockup asset
 import mobileAppImg from '../assets/images/flow_mobile_preview_1787052426217.jpg';
@@ -1746,6 +1747,11 @@ export const TeacherDashboardTab: React.FC<TeacherDashboardTabProps> = ({
 
             </div>
           </div>
+
+          <TeacherAsamAttendancePanel
+            schoolName={schoolName}
+            teacherName={teacherName}
+          />
 
           <TeacherF19AssignmentStudio
             schoolName={schoolName}

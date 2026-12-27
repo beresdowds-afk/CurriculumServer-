@@ -1,11 +1,12 @@
 import React from 'react';
 import { ShieldAlert, Lock, ArrowLeft, KeyRound, UserCheck, Globe, Server } from 'lucide-react';
 import { UserProfile } from '../types';
+import { CANONICAL_LANDING_URLS, setActiveApplication } from '../services/domainRouter';
 
 interface ControlPlaneAuthGuardProps {
   currentUser: UserProfile;
   onSwitchToSuperAdmin: () => void;
-  onNavigateLanding: () => void;
+  onNavigateLanding?: () => void;
   onNavigateSchoolOS: () => void;
 }
 
@@ -110,7 +111,15 @@ export const ControlPlaneAuthGuard: React.FC<ControlPlaneAuthGuardProps> = ({
           </button>
 
           <button
-            onClick={onNavigateLanding}
+            type="button"
+            data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+            onClick={() => {
+              if (onNavigateLanding) {
+                onNavigateLanding();
+                return;
+              }
+              setActiveApplication('curriculum_server');
+            }}
             className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs font-medium flex items-center justify-center gap-2 border border-slate-800 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />

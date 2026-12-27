@@ -1,0 +1,813 @@
+CURRICULUM SERVER — ASAM + TDAA
+
+Automated Staff Attendance Management and Twin-Device Attendance Assurance
+
+Comprehensive Technical Architecture, Product Integration and Implementation Specification
+
+PROJECT: Curriculum Server
+PRODUCT MODULE: School Administration Suite
+FEATURE: ASAM — Automated Staff Attendance Management
+PRIMARY VERIFICATION ARCHITECTURE: TDAA — Twin-Device Attendance Assurance
+IMPLEMENTATION ENVIRONMENT: Existing Curriculum Server platform and individual school instances
+IMPLEMENTATION APPROACH: Incremental, backward-compatible, security-first development
+
+---
+
+MASTER IMPLEMENTATION DIRECTIVE
+
+You are working on the existing Curriculum Server platform.
+
+Your assignment is to design, integrate and implement an advanced Automated Staff Attendance Management (ASAM) feature, incorporating the Twin-Device Attendance Assurance (TDAA) architecture.
+
+This is an extension of the existing Curriculum Server School Administration Suite, not a standalone attendance application.
+
+You MUST first inspect the existing repository, application architecture, authentication mechanisms, database structures, school-instance tenancy boundaries, Teacher's Suite integration, mobile/PWA architecture, notification infrastructure and administrative interfaces.
+
+Do not assume that any proposed functionality already exists.
+
+Do not replace working platform functionality unnecessarily. Do not introduce duplicate authentication systems, redundant databases, unnecessary infrastructure or new cloud services without establishing their necessity.
+
+Preserve all existing platform functionality and architectural decisions.
+
+Produce an evidence-based implementation plan before modifying existing application components.
+
+PART 1 — PRODUCT DEFINITION AND ARCHITECTURAL PRINCIPLES
+
+1.1 Product definition
+
+ASAM is an integrated school-administration feature providing automated teacher and staff attendance management through geographical presence detection, paired-device identity assurance, school workstation management, attendance-event reconciliation and optional biometric verification.
+
+TDAA is the principal verification architecture within ASAM.
+
+Its central principle is:
+
+Every participating teacher has two associated devices with different attendance responsibilities: a school-controlled workstation tablet and the teacher's registered personal mobile phone.
+
+The two devices are linked to one authenticated teacher identity and coordinated by the school's attendance engine.
+
+1.2 Non-negotiable architectural principles
+
+1. ASAM operates within individual Curriculum Server school instances.
+2. Each school controls its attendance policies and geographical configuration.
+3. TDAA is the primary attendance-verification mechanism.
+4. The school workstation tablet is geographically restricted to authorised school premises.
+5. The teacher's personal phone is permitted to leave the school premises.
+6. The personal phone automatically detects and records school geofence entry and exit events.
+7. The teacher must activate their assigned school workstation at the beginning of the working day.
+8. The school workstation session remains subject to school-presence and device-integrity policies.
+9. Unauthorised personal-phone departure during working hours generates an attendance-policy violation.
+10. An authorised exeat permits approved off-site movement.
+11. Teachers must formally close their school workstation sessions at the end of the working day.
+12. Fingerprint biometric verification remains optional and configurable by each school.
+13. Attendance events must be automatically generated without requiring teachers to press attendance buttons.
+14. Location monitoring must be event-based, not continuous employee surveillance.
+15. Attendance records, corrections, exceptions and administrative interventions must be auditable.
+
+ASAM must not become a feature of the independently subscribed Teacher's Suite. It belongs to the school administration environment.
+
+The Teacher's Suite can provide the teacher-facing interface for relevant attendance functions when associated with an authorised school instance.
+
+---
+
+PART 2 — TWIN-DEVICE IDENTITY ARCHITECTURE
+
+2.1 Device A: School-controlled workstation tablet
+
+Every participating teacher is assigned an individual school workstation tablet.
+
+The tablet must:
+
+- Be registered to the relevant school instance.
+- Be associated with one authenticated teacher identity.
+- Have a unique device identity.
+- Be configured with an approved school geofence.
+- Function as the teacher's designated school workstation.
+- Support authenticated Curriculum Server access.
+- Provide access to the teacher's authorised school-instance workspace.
+- Support secure session management.
+- Prevent unauthorised transfer of the assigned teacher's attendance identity.
+- Detect and respond to unauthorised movement outside the school's permitted geographical boundary, subject to operating-system capabilities.
+
+The workstation tablet is not merely a shared classroom tablet.
+
+It is the teacher's individually assigned school workstation and one component of the teacher's attendance identity.
+
+2.2 Device B: Teacher's personal mobile phone
+
+Each participating teacher registers a personal mobile phone.
+
+The phone must:
+
+- Be associated with the same teacher identity as the school tablet.
+- Be securely registered to the relevant school instance.
+- Support background geofence-entry and geofence-exit detection.
+- Generate automatic attendance-related location events.
+- Record arrival and departure timestamps.
+- Support secure event transmission.
+- Remain usable outside school premises.
+- Support the teacher's personal Teacher's Suite access where authorised.
+- Detect location-permission interruptions and device unavailability.
+- Support controlled device replacement and revocation.
+
+The personal phone is not geographically restricted to school premises.
+
+Its movement is monitored only in accordance with the school's disclosed attendance policy.
+
+2.3 Twin-device pairing
+
+Implement a dedicated device-pairing service.
+
+The pairing record must include:
+
+- School instance ID.
+- Teacher ID.
+- School workstation device ID.
+- Personal mobile device ID.
+- Pairing status.
+- Pairing creation timestamp.
+- Pairing administrator.
+- Last successful device verification.
+- Device replacement history.
+- Revocation status.
+
+Enforce one active school workstation assignment and one primary attendance phone per teacher by default.
+
+Allow authorised replacement through a controlled administrator workflow.
+
+Prevent duplicate active attendance identities and unauthorised device reassignment.
+
+---
+
+PART 3 — SCHOOL GEOFENCE MANAGEMENT
+
+3.1 School perimeter registration
+
+Develop a school geofence configuration interface.
+
+The authorised school administrator must be able to:
+
+- Register the school's coordinates.
+- Define its geographical boundaries.
+- Draw an irregular polygon around the actual school premises.
+- Configure location-verification tolerance.
+- Register multiple campuses.
+- Define individual geofences for separate school locations.
+- Configure attendance schedules.
+- Configure designated staff entrances and exits where required.
+
+Prefer polygon-based geofencing over a simple circular radius.
+
+Support configurable GPS accuracy thresholds and boundary uncertainty handling.
+
+Do not classify a device as outside the school merely because a single inaccurate GPS reading crosses a boundary.
+
+3.2 Geofence event detection
+
+Implement these events:
+
+- GEO_ENTRY.
+- GEO_EXIT.
+- GEO_REENTRY.
+- LOCATION_UNAVAILABLE.
+- LOCATION_PERMISSION_REVOKED.
+- LOCATION_INTEGRITY_WARNING.
+- GEOFENCE_EVENT_RECONCILIATION.
+
+The mobile application must use appropriate native Android and iOS background-geofencing capabilities.
+
+Do not assume an ordinary PWA can reliably execute background geofencing when closed or suspended.
+
+Where necessary, implement a lightweight native mobile attendance companion integrated with Curriculum Server.
+
+The native companion must not become an independent school administration application.
+
+3.3 Event-based privacy
+
+Do not continuously collect GPS coordinates or create movement trails.
+
+Collect and transmit location information only when required by the configured attendance-event policy, including the minimum information necessary to validate an event.
+
+Provide transparent employee notices, appropriate retention periods and access controls.
+
+---
+
+PART 4 — AUTOMATED ATTENDANCE WORKFLOW
+
+4.1 Teacher arrival
+
+When the teacher's personal phone enters the school geofence:
+
+1. Detect the geofence entry automatically.
+2. Generate a GEO_ENTRY event.
+3. Authenticate the registered device.
+4. Verify the school-instance association.
+5. Validate location accuracy and integrity.
+6. Record the server-received timestamp and event timestamp.
+7. Associate the event with the teacher's identity.
+8. Create a preliminary arrival record.
+9. Await the required workstation activation.
+
+The phone's entry alone must not automatically establish that the teacher has activated their school workstation.
+
+4.2 Workstation activation
+
+When the teacher reaches their assigned school tablet:
+
+1. Authenticate the teacher's account.
+2. Verify the tablet's registered identity.
+3. Verify the teacher-device pairing.
+4. Validate that the tablet is within the permitted school boundary.
+5. Verify device integrity and session status.
+6. Establish the teacher's school workstation session.
+7. Reconcile the workstation activation with the phone's arrival event.
+8. Automatically classify attendance when the applicable school verification conditions are satisfied.
+
+No separate attendance button should be required.
+
+4.3 Attendance confirmation
+
+The attendance engine should maintain distinct verification states:
+
+- GEOLOCATION_ARRIVED.
+- WORKSTATION_ACTIVATED.
+- ATTENDANCE_VERIFIED.
+- PENDING_RECONCILIATION.
+- BIOMETRICALLY_CORROBORATED.
+- ATTENDANCE_EXCEPTION.
+
+Do not confuse phone arrival, workstation activation and verified attendance.
+
+4.4 Departure and movement monitoring
+
+During the working day, the personal phone continues event-based geofence monitoring.
+
+When it exits the school boundary:
+
+1. Generate GEO_EXIT.
+2. Validate the phone identity.
+3. Record departure time.
+4. Check the teacher's active attendance status.
+5. Check for an approved exeat or applicable off-site duty authorisation.
+6. Record the movement as authorised or unauthorised.
+7. Generate an appropriate notification or exception.
+
+If the teacher has no valid movement authorisation, classify the event as an attendance-policy violation requiring the configured administrative response.
+
+Do not automatically terminate the workstation session merely because the personal phone exits. Record the discrepancy and apply the school's approved attendance policy.
+
+4.5 Workstation tablet perimeter violation
+
+The school tablet must remain within the authorised school perimeter.
+
+If it leaves the perimeter:
+
+1. Generate WORKSTATION_GEOFENCE_BREACH.
+2. Record the device's last verified location and event timestamp.
+3. Notify the school administrator.
+4. Apply the configured device-security response.
+5. Lock or terminate the affected teacher workstation session when the breach is sufficiently verified.
+6. Record the incident in the teacher's attendance history.
+7. Require administrator review before restoring normal workstation access where appropriate.
+
+Implement this through managed-device controls where supported.
+
+A normal browser session or GPS check alone cannot guarantee immediate remote locking or reliable geofence enforcement.
+
+---
+
+PART 5 — EXEAT AND OFF-SITE MOVEMENT MANAGEMENT
+
+Develop a dedicated Exeat and Movement Authorisation module.
+
+5.1 Teacher exeat request
+
+The teacher should be able to request an exeat through the authorised school-instance interface.
+
+Request fields:
+
+- Teacher identity.
+- School instance.
+- Reason for movement.
+- Proposed departure time.
+- Expected return time.
+- Destination or assignment description where necessary.
+- Supporting documentation where applicable.
+
+5.2 Approval workflow
+
+The school administrator or designated approving officer must be able to:
+
+- Approve.
+- Reject.
+- Request clarification.
+- Modify authorised conditions.
+- Revoke an approval where appropriate.
+
+Every decision must be recorded.
+
+5.3 Exeat event reconciliation
+
+When the teacher's personal phone leaves the school perimeter:
+
+- Check for an approved exeat.
+- Compare the actual departure timestamp with the authorisation.
+- Classify the movement.
+- Record the event.
+- Monitor subsequent re-entry.
+- Compare actual return time with the approved return time.
+
+Generate an exception if the teacher exceeds the approved return period without an authorised extension.
+
+Support off-site school assignments, official duties, emergency departures and other school-approved exceptions.
+
+An exeat authorises movement; it does not automatically terminate the teacher's attendance session or signify the end of the working day.
+
+---
+
+PART 6 — END-OF-DAY WORKSTATION CLOSURE
+
+The teacher must formally sign out of the assigned school workstation tablet at the end of the working day.
+
+On successful sign-out:
+
+1. Record workstation closing time.
+2. Close the active school workstation session.
+3. Reconcile the day's attendance events.
+4. Reconcile all outstanding movement authorisations.
+5. Identify incomplete or conflicting records.
+6. Generate the daily attendance summary.
+7. Mark the attendance record CLOSED or PENDING_REVIEW.
+
+The personal phone's subsequent departure from the school perimeter should be recognised as normal end-of-day departure.
+
+If the teacher leaves without formally signing out, record an incomplete workstation closure.
+
+Do not invent a sign-out timestamp.
+
+---
+
+PART 7 — OPTIONAL FINGERPRINT BIOMETRIC INTEGRATION
+
+Fingerprint verification must remain an optional attendance-verification mechanism.
+
+Each school can configure:
+
+MODE 1 — STANDARD
+
+- Automatic phone geofencing.
+- Twin-device identity pairing.
+- School workstation authentication.
+- Automated attendance reconciliation.
+
+MODE 2 — ENHANCED
+
+- All standard functionality.
+- Registered fingerprint attendance terminals.
+- Biometric corroboration of teacher identity.
+
+MODE 3 — CONDITIONAL
+
+- Standard verification by default.
+- Additional fingerprint verification for designated staff categories, entrances or approved risk scenarios.
+
+Support compatible biometric hardware from multiple manufacturers.
+
+Use authenticated device APIs or a secure school-local integration gateway.
+
+Do not store raw fingerprint images in the central Curriculum Server platform.
+
+Where possible, fingerprint matching should occur on the approved biometric terminal, with protected templates and authenticated verification-event transmission.
+
+Biometric information must be handled in accordance with applicable data-protection requirements.
+
+A missing biometric event must not silently become a confirmed attendance event when biometric verification is mandatory under the school's active policy.
+
+---
+
+PART 8 — ATTENDANCE CLASSIFICATION ENGINE
+
+Develop an intelligent attendance classification engine.
+
+Required classifications:
+
+- PRESENT.
+- EARLY_ARRIVAL.
+- ON_TIME.
+- LATE_ARRIVAL.
+- ABSENT.
+- AUTHORISED_OFF_SITE.
+- UNAUTHORISED_DEPARTURE.
+- EARLY_DEPARTURE.
+- WORKSTATION_BREACH.
+- LOCATION_UNAVAILABLE.
+- PENDING_VERIFICATION.
+- ADMINISTRATIVE_REVIEW.
+- INCOMPLETE_WORKSTATION_CLOSURE.
+- APPROVED_LEAVE.
+
+Support configurable school-wide and staff-category-specific schedules.
+
+Allow integration with teacher timetables, but distinguish general staff resumption requirements from individual teaching-period schedules.
+
+A teacher's absence must not be inferred solely from a missing GPS event.
+
+Account for approved leave, official assignments, emergency situations, device failure, network interruption and location inaccuracies.
+
+---
+
+PART 9 — FRAUD DETECTION AND SECURITY
+
+Implement a fraud-risk and anomaly-detection engine.
+
+Detect and flag:
+
+- Multiple attendance devices associated with conflicting identities.
+- Suspected location spoofing.
+- Repeated location-permission interruptions.
+- Unusual device movement patterns.
+- Workstation geofence breaches.
+- Phone departures without exeat authorisation.
+- Repeated missing workstation activations.
+- Suspicious device replacement.
+- Unusual event timestamps.
+- Duplicate or replayed attendance events.
+- Attempts to use another teacher's workstation identity.
+
+Do not automatically accuse teachers of misconduct based on anomaly signals.
+
+Provide an administrative investigation and correction workflow.
+
+Use server-authoritative timestamps, event identifiers, idempotency controls, secure device credentials and cryptographically protected event transmission.
+
+Where connectivity is unavailable, securely queue eligible events and synchronise them when connectivity returns.
+
+Clearly distinguish event occurrence time from server receipt time.
+
+Offline events must undergo reconciliation and must not automatically be accepted as verified merely because a device reports them.
+
+---
+
+PART 10 — SCHOOL ADMINISTRATION DASHBOARD
+
+Create a dedicated ASAM dashboard within the existing School Administration Suite.
+
+10.1 Daily overview
+
+Display:
+
+- Total registered staff.
+- Teachers whose phones have entered the school perimeter.
+- Workstation sessions activated.
+- Verified attendance.
+- Late arrivals.
+- Absent teachers.
+- Approved off-site staff.
+- Unauthorised departures.
+- Workstation breaches.
+- Pending verification.
+- Outstanding attendance exceptions.
+
+10.2 Individual teacher attendance profile
+
+Display:
+
+- Teacher identity.
+- Department.
+- School workstation assignment.
+- Personal phone registration status.
+- Arrival timestamp.
+- Workstation activation timestamp.
+- Departure events.
+- Exeat history.
+- Workstation closing timestamp.
+- Attendance classifications.
+- Verification confidence and method.
+- Historical attendance records.
+
+10.3 Attendance analytics
+
+Support:
+
+- Daily reports.
+- Weekly reports.
+- Monthly reports.
+- Termly reports.
+- Academic-session reports.
+- Punctuality trends.
+- Absenteeism trends.
+- Exeat statistics.
+- Unauthorised departure statistics.
+- Workstation compliance reports.
+- Attendance exception reports.
+
+10.4 Administrative correction
+
+Allow authorised administrators to investigate and correct inaccurate attendance records.
+
+Every correction must include:
+
+- Original record.
+- Corrected value.
+- Reason.
+- Administrator identity.
+- Timestamp.
+- Approval where required.
+- Immutable audit history.
+
+Do not allow silent modification or deletion of attendance evidence.
+
+---
+
+PART 11 — TEACHER INTERFACE
+
+Integrate attendance information into the teacher's authorised school-instance experience.
+
+The teacher should be able to view:
+
+- Registered personal phone.
+- Assigned school workstation.
+- Device-pairing status.
+- Today's arrival record.
+- Workstation activation status.
+- Recorded movement events.
+- Exeat requests.
+- Exeat approval status.
+- Attendance exceptions.
+- Historical attendance records.
+- Device replacement requests.
+
+Provide notifications for:
+
+- Successful workstation activation.
+- Unauthorised phone departure.
+- Location monitoring interruption.
+- Workstation security breach.
+- Exeat approval or rejection.
+- Pending attendance reconciliation.
+- Incomplete end-of-day closure.
+
+Do not require the teacher to manually register ordinary arrival or departure.
+
+The formal workstation sign-in and sign-out remain necessary operational actions.
+
+---
+
+PART 12 — DATABASE AND MULTI-TENANT ARCHITECTURE
+
+Inspect existing database allocations and school-instance tenancy architecture before designing migrations.
+
+Implement the required attendance structures within the appropriate school-instance database.
+
+Proposed logical entities include:
+
+- staff_attendance_profiles
+- attendance_device_registry
+- attendance_device_pairings
+- school_geofence_configurations
+- attendance_location_events
+- workstation_sessions
+- attendance_verification_events
+- attendance_records
+- attendance_movement_events
+- staff_exeat_requests
+- staff_exeat_approvals
+- biometric_device_registry
+- biometric_verification_events
+- attendance_exceptions
+- attendance_policy_configurations
+- attendance_audit_logs
+
+These are proposed logical entities, not permission to create duplicate tables without inspecting existing schema.
+
+Enforce school-instance isolation.
+
+A school administrator must not access another school's staff attendance records.
+
+Central Curriculum Server services may provide approved platform-level capabilities, but individual school attendance records must remain within the authorised school-instance data boundary.
+
+Do not introduce new database infrastructure without an explicit architecture justification and approval.
+
+---
+
+PART 13 — SECURITY, PRIVACY AND DATA PROTECTION
+
+Implement:
+
+- Role-based access control.
+- Least-privilege permissions.
+- Secure device enrolment.
+- Device revocation.
+- Encrypted communication.
+- Secure session management.
+- Event integrity protection.
+- Audit logging.
+- Configurable retention.
+- Administrative access controls.
+- Teacher-facing transparency.
+- Data access and correction procedures.
+
+Conduct a Data Protection Impact Assessment before production deployment, particularly because the system processes location information and may optionally process biometric data.
+
+Account for the Nigeria Data Protection Act 2023, applicable NDPC guidance and other relevant jurisdictions where the product is deployed.
+
+Do not implement covert continuous location surveillance.
+
+Do not retain unnecessary GPS coordinates or movement history.
+
+Do not make automatic salary deductions or disciplinary decisions solely from machine-generated attendance classifications.
+
+Provide a fair mechanism for teachers to challenge inaccurate records.
+
+---
+
+PART 14 — IMPLEMENTATION AND TESTING PHASES
+
+Implement in the following sequence.
+
+PHASE 1 — Repository and architecture assessment
+
+Inspect:
+
+- Existing school administration modules.
+- Teacher's Suite integration.
+- Authentication.
+- School-instance tenancy.
+- Database structures.
+- Mobile application capabilities.
+- Existing geolocation functionality.
+- Notification infrastructure.
+- Existing device management.
+
+Deliver an evidence-based architecture report and exact implementation plan.
+
+Do not modify production resources.
+
+PHASE 2 — ASAM foundation
+
+Implement:
+
+- Attendance profiles.
+- Attendance policies.
+- School geofence configuration.
+- Attendance classification model.
+- Attendance event infrastructure.
+- School administrator permissions.
+
+PHASE 3 — TDAA device pairing
+
+Implement:
+
+- School tablet registry.
+- Personal phone registry.
+- Twin-device pairing.
+- Device enrolment.
+- Device replacement and revocation.
+- Teacher identity association.
+
+PHASE 4 — Automatic geofencing
+
+Implement:
+
+- Native mobile geofence detection.
+- Entry and exit events.
+- Location validation.
+- Event transmission.
+- Offline event queuing.
+- Device-integrity checks.
+
+Test Android and iOS separately.
+
+PHASE 5 — School workstation enforcement
+
+Implement:
+
+- Teacher workstation authentication.
+- Tablet identity verification.
+- School geofence enforcement.
+- Automatic workstation session activation.
+- Geofence breach detection.
+- Session locking and recovery.
+
+PHASE 6 — Exeat and movement authorisation
+
+Implement:
+
+- Exeat requests.
+- Approval workflows.
+- Movement-event reconciliation.
+- Return-time validation.
+- Exception management.
+
+PHASE 7 — Optional biometric integration
+
+Implement the configurable biometric integration framework.
+
+Do not make fingerprint hardware a prerequisite for ASAM deployment.
+
+PHASE 8 — Dashboard, analytics and notifications
+
+Implement:
+
+- Administrative dashboard.
+- Teacher attendance profile.
+- Attendance reporting.
+- Notifications.
+- Audit and exception management.
+
+PHASE 9 — Integration and security testing
+
+Test the entire architecture across realistic attendance scenarios.
+
+PHASE 10 — Controlled school-instance commissioning
+
+Provide a staged commissioning process with:
+
+- School perimeter configuration.
+- Teacher enrolment.
+- Device assignment.
+- Device pairing.
+- Attendance policy configuration.
+- Pilot testing.
+- Administrator training.
+- Teacher onboarding.
+- Production activation.
+
+Production activation must require the appropriate human approval.
+
+---
+
+PART 15 — MANDATORY ACCEPTANCE TESTS
+
+The implementation must demonstrate the following scenarios.
+
+1. Teacher's phone enters the school perimeter automatically and generates an arrival event.
+2. Teacher signs into the assigned school tablet and activates the workstation session.
+3. Both devices are successfully reconciled and attendance is verified.
+4. Teacher's personal phone leaves school without an approved exeat and an exception is generated.
+5. Teacher obtains an approved exeat and leaves; movement is correctly classified as authorised.
+6. Teacher returns after an approved exeat and the return is recorded.
+7. Teacher signs out of the workstation at the end of the working day.
+8. Personal phone leaves after workstation closure and departure is correctly classified.
+9. School tablet crosses the permitted geographical boundary and the configured security response is initiated.
+10. Teacher attempts to use an unregistered phone.
+11. Teacher attempts to access another teacher's assigned workstation.
+12. Phone location permission is revoked.
+13. GPS accuracy is insufficient.
+14. Network connectivity is interrupted.
+15. Offline events subsequently synchronise.
+16. Duplicate attendance events are received.
+17. A device is lost and administratively revoked.
+18. A teacher's registered phone is replaced.
+19. Fingerprint verification is enabled for one school and disabled for another.
+20. An administrator corrects an erroneous attendance record and the audit trail remains intact.
+21. A teacher disputes an automatically generated attendance exception.
+22. A teacher leaves their phone behind while leaving school, demonstrating why device presence alone cannot prove personal presence.
+23. A teacher's workstation remains active while their personal phone is outside the school.
+24. A school operates multiple campuses with independent geofences.
+
+All acceptance tests must be documented with reproducible evidence.
+
+---
+
+PART 16 — IMPLEMENTATION GOVERNANCE
+
+Observe the following rules throughout development:
+
+1. Inspect before modifying.
+2. Preserve existing platform functionality.
+3. Use incremental, reversible changes.
+4. Produce exact migration plans.
+5. Avoid unnecessary new infrastructure.
+6. Do not hardcode school-specific policies.
+7. Do not introduce global cross-school attendance access.
+8. Do not claim functionality is implemented without repository and test evidence.
+9. Do not deploy to production without explicit approval.
+10. Do not make destructive database or infrastructure changes without explicit approval.
+11. Maintain clear separation between development, staging and production.
+12. Document all architectural deviations.
+
+Cloud Build remains the authoritative production deployment mechanism for Curriculum Server.
+
+GitHub is the source repository, not an independent production deployment authority.
+
+---
+
+FINAL PRODUCT ACCEPTANCE CRITERION
+
+The completed ASAM + TDAA implementation must establish an integrated, automated attendance-management environment in which:
+
+- A teacher's registered personal phone automatically detects and records school entry and exit.
+- The teacher's individually assigned school tablet establishes the authorised school workstation session.
+- The two devices are linked through a secure teacher identity.
+- Attendance is automatically reconciled using the school's configured verification rules.
+- The school tablet is geographically restricted to the school premises.
+- Unauthorised personal-phone departure during working hours is recorded and flagged.
+- Approved exeat movements are recognised and reconciled.
+- Formal workstation sign-out closes the teacher's daily workstation session.
+- Fingerprint verification can be enabled or disabled according to each school's requirements.
+- Attendance exceptions, device discrepancies and administrative corrections remain fully auditable.
+- Teacher privacy, security and fair administrative treatment are preserved.
+
+The ultimate objective is to establish a reliable, automated and accountable school staff attendance system that verifies attendance through the coordinated use of teacher identity, personal mobile-device geolocation and individually assigned school workstations, without requiring a conventional fingerprint attendance terminal as a compulsory hardware dependency.
+
+Begin with Phase 1. Return the repository evidence, existing architecture findings, identified dependencies, proposed database changes, implementation gaps and phased execution plan before undertaking significant modifications or production deployment.

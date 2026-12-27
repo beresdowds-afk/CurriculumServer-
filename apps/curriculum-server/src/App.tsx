@@ -827,6 +827,8 @@ export const CurriculumServerApp: React.FC = () => {
                   onToggleTenantStatus={handleToggleTenantStatus}
                   onOpenGovernanceModal={(t) => setSelectedTenantForGovernance(t)}
                   onOpenLandingPageEditor={(t) => setSelectedTenantForLandingEditor(t)}
+                  onNavigateToLanding={handleViewPublicHomepage}
+                  onNavigateToDomainPortal={() => handleSelectTab('domain_management')}
                   onOpenGlossary={() => handleSelectTab('technical_glossary')}
                 />
               </div>
@@ -875,6 +877,8 @@ export const CurriculumServerApp: React.FC = () => {
                   onToggleTenantStatus={handleToggleTenantStatus}
                   onOpenGovernanceModal={(t) => setSelectedTenantForGovernance(t)}
                   onOpenLandingPageEditor={(t) => setSelectedTenantForLandingEditor(t)}
+                  onNavigateToLanding={handleViewPublicHomepage}
+                  onNavigateToDomainPortal={() => handleSelectTab('domain_management')}
                   onOpenGlossary={() => handleSelectTab('technical_glossary')}
                 />
               </div>

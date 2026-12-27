@@ -1,21 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   ClipboardList,
+  Clock,
   Download,
   FileText,
   GraduationCap,
   KeyRound,
   Layers,
   LogOut,
+  MessageSquare,
   Plus,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
   UserCheck,
   XCircle
 } from 'lucide-react';
+import type {
+  CmagEcdDeliveryFormat,
+  CmagEcdDistributionRecord,
+  CmagEcdPreviewResponse,
+  CmagEcdRecipientScope
+} from '../../packages/shared-types/src/apiContracts';
 import type {
   CurriculumGroundedContext,
   F16LectureNoteRecord,
@@ -125,10 +135,39 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
     roleInSchool: 'Subject Teacher'
   });
 
+  // CMAG Educational Content Distribution (WhatsApp ECD) state
+  const [ecdForm, setEcdForm] = useState<{
+    publicationId: string;
+    recipientScope: CmagEcdRecipientScope;
+    studentIdsText: string;
+    deliveryFormat: CmagEcdDeliveryFormat;
+    scheduledFor: string;
+    confirmClassWide: boolean;
+  }>({
+    publicationId: '',
+    recipientScope: 'individual_student',
+    studentIdsText: '',
+    deliveryFormat: 'whatsapp_formatted',
+    scheduledFor: '',
+    confirmClassWide: false
+  });
+  const [ecdPreview, setEcdPreview] = useState<CmagEcdPreviewResponse | null>(null);
+  const [ecdDistributions, setEcdDistributions] = useState<CmagEcdDistributionRecord[]>([]);
+  const [ecdBusy, setEcdBusy] = useState(false);
+
   const flashNotice = (msg: string) => {
     setNoticeMsg(msg);
     setErrorMsg(null);
   };
+
+  const loadEcdDistributions = useCallback(async (tenantId?: string) => {
+    try {
+      const items = await teachersSuiteClient.listEcdDistributions(tenantId ? { tenantId } : undefined);
+      setEcdDistributions(items);
+    } catch {
+      // School affiliation or ECD route may not have active distributions yet
+    }
+  }, []);
 
   const loadWorkspaceData = useCallback(async () => {
     const ws = await teachersSuiteClient.getWorkspaceMe();
@@ -148,7 +187,128 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
     setDocuments(docs);
     setPublications(pubs);
     setSessions(sess);
-  }, []);
+    const activeAff = ws.schoolAffiliations.find(a => a.status === 'active');
+    if (activeAff) {
+      void loadEcdDistributions(activeAff.tenantId);
+    }
+  }, [loadEcdDistributions]);
+
+  const parseEcdStudentIds = (raw: string): string[] =>
+    raw
+      .split(/[\s,;]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+
+  const handlePreviewEcd = async () => {
+    const selectedPub = publications.find(p => p.publicationId === ecdForm.publicationId);
+    if (!selectedPub) {
+      setErrorMsg('Select a published F18 lecture note first.');
+      return;
+    }
+    setEcdBusy(true);
+    setErrorMsg(null);
+    try {
+      const preview = await teachersSuiteClient.previewEcdDistribution({
+        tenantId: selectedPub.tenantId,
+        publicationId: selectedPub.publicationId,
+        publicationVersion: selectedPub.publicationVersion,
+        recipientScope: ecdForm.recipientScope,
+        studentIds:
+          ecdForm.recipientScope === 'individual_student' || ecdForm.recipientScope === 'multiple_students'
+            ? parseEcdStudentIds(ecdForm.studentIdsText)
+            : undefined,
+        classGrade: selectedPub.classGrade,
+        subject: selectedPub.subject,
+        channel: 'whatsapp',
+        deliveryFormat: ecdForm.deliveryFormat,
+        preferGuardianForMinors: true
+      });
+      setEcdPreview(preview);
+      flashNotice(
+        `Eligibility preview ready: ${preview.eligibleCount} eligible, ${preview.ineligibleCount} ineligible.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to preview eligible recipients.');
+    } finally {
+      setEcdBusy(false);
+    }
+  };
+
+  const handleSubmitEcdDistribution = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const selectedPub = publications.find(p => p.publicationId === ecdForm.publicationId);
+    if (!selectedPub) {
+      setErrorMsg('Select a published F18 lecture note to distribute.');
+      return;
+    }
+    const isBroad = ecdForm.recipientScope === 'class' || ecdForm.recipientScope === 'subject';
+    if (isBroad && !ecdForm.confirmClassWide) {
+      setErrorMsg('Confirm class/subject-wide delivery before sending to multiple authorized students.');
+      return;
+    }
+    setEcdBusy(true);
+    setErrorMsg(null);
+    try {
+      const created = await teachersSuiteClient.createEcdDistribution({
+        tenantId: selectedPub.tenantId,
+        publicationId: selectedPub.publicationId,
+        publicationVersion: selectedPub.publicationVersion,
+        recipientScope: ecdForm.recipientScope,
+        studentIds:
+          ecdForm.recipientScope === 'individual_student' || ecdForm.recipientScope === 'multiple_students'
+            ? parseEcdStudentIds(ecdForm.studentIdsText)
+            : undefined,
+        classGrade: selectedPub.classGrade,
+        subject: selectedPub.subject,
+        channel: 'whatsapp',
+        deliveryFormat: ecdForm.deliveryFormat,
+        scheduledFor: ecdForm.scheduledFor ? new Date(ecdForm.scheduledFor).toISOString() : null,
+        preferGuardianForMinors: true,
+        confirmClassWide: isBroad ? ecdForm.confirmClassWide : undefined,
+        idempotencyKey: `ui_ecd_${selectedPub.publicationId}_${Date.now()}`
+      });
+      setEcdDistributions(prev => [created, ...prev.filter(d => d.id !== created.id)]);
+      setEcdPreview(null);
+      setEcdForm(prev => ({ ...prev, confirmClassWide: false }));
+      flashNotice(
+        `Queued private 1-to-1 WhatsApp delivery for ${created.eligibleCount} authorized recipient(s) (${created.ineligibleCount} excluded).`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to queue WhatsApp distribution.');
+    } finally {
+      setEcdBusy(false);
+    }
+  };
+
+  const handleRevokeEcd = async (distributionId: string, tenantId: string) => {
+    setEcdBusy(true);
+    setErrorMsg(null);
+    try {
+      await teachersSuiteClient.revokeEcdDistribution(distributionId, 'Revoked by teacher from Teacher Suite');
+      await loadEcdDistributions(tenantId);
+      flashNotice(
+        'Distribution revoked: pending/scheduled jobs cancelled and secure links disabled (previously delivered WhatsApp messages cannot be recalled).'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to revoke distribution.');
+    } finally {
+      setEcdBusy(false);
+    }
+  };
+
+  const handleRetryEcdJob = async (jobId: string, tenantId: string) => {
+    setEcdBusy(true);
+    setErrorMsg(null);
+    try {
+      await teachersSuiteClient.retryEcdRecipientJob(jobId);
+      await loadEcdDistributions(tenantId);
+      flashNotice('Revalidated eligibility and re-queued failed WhatsApp recipient job.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to retry recipient job.');
+    } finally {
+      setEcdBusy(false);
+    }
+  };
 
   useEffect(() => {
     void teachersSuiteClient
@@ -1330,6 +1490,300 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                       ))}
                     </div>
                   )}
+                </div>
+
+                {/* CMAG Educational Content Distribution (WhatsApp 1-to-1) */}
+                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                        <MessageSquare className="w-4 h-4 text-emerald-700" />
+                        Send Approved F18 Notes via WhatsApp (CMAG ECD)
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Private 1-to-1 delivery only to verified student or guardian WhatsApp numbers with explicit NDPA
+                        consent. Unverified phone numbers and WhatsApp groups are blocked.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={ecdBusy}
+                      onClick={() => {
+                        const activeAff = bootstrap.schoolAffiliations.find(a => a.status === 'active');
+                        void loadEcdDistributions(activeAff?.tenantId);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Refresh Status
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSubmitEcdDistribution} className="space-y-3 border-t border-slate-100 pt-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Published F18 Material
+                        </label>
+                        <select
+                          value={ecdForm.publicationId}
+                          onChange={e => {
+                            setEcdForm(prev => ({ ...prev, publicationId: e.target.value }));
+                            setEcdPreview(null);
+                          }}
+                          className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          disabled={isReadOnly}
+                        >
+                          <option value="">Select published F18 note...</option>
+                          {publications
+                            .filter(p => p.status === 'published')
+                            .map(p => (
+                              <option key={p.publicationId} value={p.publicationId}>
+                                {p.title} ({p.classGrade} · v{p.publicationVersion})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Delivery Format
+                        </label>
+                        <select
+                          value={ecdForm.deliveryFormat}
+                          onChange={e =>
+                            setEcdForm(prev => ({
+                              ...prev,
+                              deliveryFormat: e.target.value as CmagEcdDeliveryFormat
+                            }))
+                          }
+                          className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          disabled={isReadOnly}
+                        >
+                          <option value="whatsapp_formatted">Format A — Structured WhatsApp Message + Secure Link</option>
+                          <option value="pdf_lesson_note">Format B — Approved PDF Lesson Note Attachment</option>
+                          <option value="secure_learning_link">Format C — Signed Revocable Secure Learning Link</option>
+                          <option value="multimedia_bundle">Format D — Primary Note + Supplementary Media Bundle</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Authorized Recipient Scope
+                        </label>
+                        <select
+                          value={ecdForm.recipientScope}
+                          onChange={e => {
+                            setEcdForm(prev => ({
+                              ...prev,
+                              recipientScope: e.target.value as CmagEcdRecipientScope,
+                              confirmClassWide: false
+                            }));
+                            setEcdPreview(null);
+                          }}
+                          className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          disabled={isReadOnly}
+                        >
+                          <option value="individual_student">Single Authorized Student</option>
+                          <option value="multiple_students">Selected Multiple Students</option>
+                          <option value="class">Entire Authorized Class (1-to-1 per student)</option>
+                          <option value="subject">Authorized Subject Group (1-to-1 per student)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1 flex items-center gap-1">
+                          <Clock className="w-3.5 h-3.5 text-slate-500" /> Optional Schedule (Leave blank to send now)
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={ecdForm.scheduledFor}
+                          onChange={e => setEcdForm(prev => ({ ...prev, scheduledFor: e.target.value }))}
+                          className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs"
+                          disabled={isReadOnly}
+                        />
+                      </div>
+                    </div>
+
+                    {(ecdForm.recipientScope === 'individual_student' ||
+                      ecdForm.recipientScope === 'multiple_students') && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Student ID(s) from School Roster (comma-separated; never phone numbers)
+                        </label>
+                        <input
+                          type="text"
+                          value={ecdForm.studentIdsText}
+                          onChange={e => setEcdForm(prev => ({ ...prev, studentIdsText: e.target.value }))}
+                          placeholder="e.g. stu-001, stu-002"
+                          className="w-full min-h-[38px] px-3 rounded-lg border border-slate-300 text-xs"
+                          disabled={isReadOnly}
+                        />
+                      </div>
+                    )}
+
+                    {(ecdForm.recipientScope === 'class' || ecdForm.recipientScope === 'subject') && (
+                      <label className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950">
+                        <input
+                          type="checkbox"
+                          checked={ecdForm.confirmClassWide}
+                          onChange={e => setEcdForm(prev => ({ ...prev, confirmClassWide: e.target.checked }))}
+                          className="mt-0.5"
+                          disabled={isReadOnly}
+                        />
+                        <span>
+                          I confirm that each eligible student or verified guardian in this{' '}
+                          {ecdForm.recipientScope === 'class' ? 'class' : 'subject group'} will receive an individual
+                          private 1-to-1 WhatsApp message after Layer A + Layer B eligibility and consent checks.
+                        </span>
+                      </label>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isReadOnly || ecdBusy || !ecdForm.publicationId}
+                        onClick={() => void handlePreviewEcd()}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
+                        Preview Eligible Recipients
+                      </button>
+
+                      <button
+                        type="submit"
+                        disabled={isReadOnly || ecdBusy || !ecdForm.publicationId}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {ecdForm.scheduledFor ? 'Schedule WhatsApp Delivery' : 'Send via CMAG WhatsApp'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Eligibility Preview Breakdown */}
+                  {ecdPreview && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-900">
+                          Recipient Eligibility Preview — {ecdPreview.titleSanitized} (v{ecdPreview.publicationVersion})
+                        </span>
+                        <span className="tabular-nums text-slate-700">
+                          Eligible: <strong className="text-emerald-700">{ecdPreview.eligibleCount}</strong> &middot;
+                          Ineligible: <strong className="text-amber-700">{ecdPreview.ineligibleCount}</strong>
+                        </span>
+                      </div>
+                      <div className="max-h-44 overflow-y-auto divide-y divide-slate-200 bg-white rounded border border-slate-200">
+                        {ecdPreview.recipients.map(r => (
+                          <div key={r.studentId} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <span className="font-medium text-slate-900">{r.studentDisplayLabel}</span>{' '}
+                              <span className="text-slate-500">({r.studentId})</span>
+                              {r.eligible ? (
+                                <p className="text-[11px] text-emerald-700">
+                                  Verified {r.recipientKind} destination {r.destinationMasked} · Consent active
+                                </p>
+                              ) : (
+                                <p className="text-[11px] text-amber-800 flex items-center gap-1">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  {r.ineligibilityReason || r.ineligibilityCode}
+                                </p>
+                              )}
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-medium shrink-0 ${
+                                r.eligible ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {r.eligible ? 'Eligible' : 'Excluded'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Distribution Tracking & Per-Recipient Delivery Statuses */}
+                  <div className="border-t border-slate-100 pt-3 space-y-2.5">
+                    <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wide">
+                      Recent WhatsApp Distributions ({ecdDistributions.length})
+                    </h4>
+                    {ecdDistributions.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No WhatsApp educational content distributions queued yet for your active school.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {ecdDistributions.slice(0, 6).map(dist => (
+                          <div key={dist.id} className="rounded-lg border border-slate-200 p-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-semibold text-slate-900">
+                                  {dist.titleSanitized}{' '}
+                                  <span className="text-slate-500 font-normal">
+                                    ({dist.classGrade} · {dist.deliveryFormat} · v{dist.publicationVersion})
+                                  </span>
+                                </p>
+                                <p className="text-[11px] text-slate-500 tabular-nums">
+                                  Status: <strong>{dist.status}</strong> &middot; Eligible: {dist.eligibleCount} &middot;
+                                  Excluded: {dist.ineligibleCount}
+                                  {dist.scheduledFor ? ` · Scheduled: ${new Date(dist.scheduledFor).toLocaleString()}` : ''}
+                                </p>
+                              </div>
+                              {dist.status !== 'revoked' && dist.status !== 'completed' && !isReadOnly && (
+                                <button
+                                  type="button"
+                                  disabled={ecdBusy}
+                                  onClick={() => void handleRevokeEcd(dist.id, dist.tenantId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 text-[11px] font-medium text-red-700 hover:bg-red-50"
+                                >
+                                  <XCircle className="w-3 h-3" /> Cancel / Revoke
+                                </button>
+                              )}
+                            </div>
+
+                            {dist.jobs && dist.jobs.length > 0 && (
+                              <div className="divide-y divide-slate-100 border-t border-slate-100 pt-1.5">
+                                {dist.jobs.map(job => (
+                                  <div
+                                    key={job.id}
+                                    className="py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                                  >
+                                    <div>
+                                      <span className="font-medium text-slate-800">{job.studentDisplayLabel}</span>{' '}
+                                      <span className="text-slate-500">
+                                        ({job.recipientKind}
+                                        {job.destinationMasked ? ` · ${job.destinationMasked}` : ''})
+                                      </span>
+                                      {job.lastErrorMessage && (
+                                        <span className="block text-amber-800">{job.lastErrorMessage}</span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-medium">
+                                        {job.status}
+                                      </span>
+                                      {job.status === 'failed' && !isReadOnly && (
+                                        <button
+                                          type="button"
+                                          disabled={ecdBusy}
+                                          onClick={() => void handleRetryEcdJob(job.id, dist.tenantId)}
+                                          className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium"
+                                        >
+                                          Retry
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

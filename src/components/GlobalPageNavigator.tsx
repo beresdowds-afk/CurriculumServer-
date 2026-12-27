@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { MainTabType } from './Navbar';
 import { UserProfile, SchoolBrandProfile, TenantSchoolApp } from '../types';
 import { navigateToTab } from '../services/internalRouter';
+import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
 import {
   Search,
   Compass,
@@ -712,6 +713,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               return (
                 <button
                   key={page.id}
+                  data-canonical-destination={page.id === 'curriculum_server_landing' ? CANONICAL_LANDING_URLS.SERVER : undefined}
                   onClick={() => onSelectPage(page.id)}
                   className={`w-full flex items-center justify-between p-3 rounded-xl text-left transition-all ${
                     isActive
@@ -827,6 +829,7 @@ export const AllPagesDirectoryModal: React.FC<AllPagesDirectoryModalProps> = ({
                     return (
                       <div
                         key={page.id}
+                        data-canonical-destination={page.id === 'curriculum_server_landing' ? CANONICAL_LANDING_URLS.SERVER : undefined}
                         onClick={() => onSelectPage(page.id)}
                         className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between group ${
                           isActive

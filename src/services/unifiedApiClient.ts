@@ -2531,6 +2531,30 @@ class UnifiedApiClient {
     return res.data;
   }
 
+  public async getSchoolEcdReport(): Promise<import('../../packages/shared-types/src/apiContracts').CmagEcdSchoolReport> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/apiContracts').CmagEcdSchoolReport;
+    }>('/api/v1/messaging/ecd/reports/school', { method: 'GET' });
+    return res.data;
+  }
+
+  public async retrySchoolEcdJob(jobId: string): Promise<Record<string, unknown>> {
+    const res = await this.requestAuthenticatedSchoolFlow<{ success: boolean; data: Record<string, unknown> }>(
+      `/api/v1/messaging/ecd/jobs/${encodeURIComponent(jobId)}/retry`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+    return res.data;
+  }
+
+  public async getPlatformEcdOverview(): Promise<import('../../packages/shared-types/src/apiContracts').CmagEcdPlatformOverview> {
+    const res = await this.requestAuthenticatedControlPlane<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/apiContracts').CmagEcdPlatformOverview;
+    }>('/api/v1/platform/messaging/ecd/overview', { method: 'GET' });
+    return res.data;
+  }
+
   // =============================================================
   // SCHOOL INSTANCE REUSABLE AUTHENTICATION TEMPLATE (SIRAT)
   // =============================================================

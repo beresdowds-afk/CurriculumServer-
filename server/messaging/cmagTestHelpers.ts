@@ -1235,13 +1235,23 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
     }
     if (sql.startsWith('UPDATE production.notification_outbox SET status = $3')) {
       const row = state.tenantOutbox.find(o => o.tenant_id === values[0] && o.id === values[1]);
-      if (row) {
+      if (!row) return qr<R>([], 'UPDATE', 0);
+      if (sql.includes("status IN ('pending', 'pending_authorization'")) {
+        if (!['pending', 'pending_authorization', 'authorized', 'queued', 'retry_scheduled'].includes(String(row.status))) {
+          return qr<R>([], 'UPDATE', 0);
+        }
         row.status = values[2];
         if (values[3]) row.last_error_code = values[3];
-        if (['delivered', 'read'].includes(String(values[2]))) row.delivered_at = row.delivered_at || values[4];
-        if (values[2] === 'read') row.read_at = row.read_at || values[4];
+        if (values[4]) row.last_error_message = values[4];
+        row.lease_token = null;
+        row.lease_until = null;
+        return qr<R>([], 'UPDATE', 1);
       }
-      return qr<R>([], 'UPDATE', row ? 1 : 0);
+      row.status = values[2];
+      if (values[3]) row.last_error_code = values[3];
+      if (['delivered', 'read'].includes(String(values[2]))) row.delivered_at = row.delivered_at || values[4];
+      if (values[2] === 'read') row.read_at = row.read_at || values[4];
+      return qr<R>([], 'UPDATE', 1);
     }
     if (sql.includes('FROM production.notification_outbox WHERE provider_message_id = $1')) {
       const row = state.tenantOutbox.find(o => o.provider_message_id === values[0]);

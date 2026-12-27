@@ -17,6 +17,7 @@ export default defineConfig(() => {
   return {
     root: path.resolve(__dirname, 'apps/teachers-suite'),
     publicDir: path.resolve(__dirname, 'public'),
+    cacheDir: path.resolve(__dirname, 'node_modules/.vite-teachers-suite'),
     plugins: [
       react(),
       tailwindcss(),
@@ -76,14 +77,24 @@ export default defineConfig(() => {
       'import.meta.env.VITE_APP_IDENTITY': JSON.stringify('teachers_suite')
     },
     resolve: {
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': path.resolve(__dirname, '.'),
-        react: path.resolve(__dirname, 'node_modules/react'),
-        'react-dom': path.resolve(__dirname, 'node_modules/react-dom'),
         '@shared-ui': path.resolve(__dirname, 'packages/shared-ui/src/index.tsx'),
         '@shared-types': path.resolve(__dirname, 'packages/shared-types/src/index.ts')
       }
+    },
+    optimizeDeps: {
+      noDiscovery: true,
+      include: [
+        'react',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react-dom',
+        'react-dom/client',
+        'lucide-react',
+        'jspdf'
+      ]
     },
     build: {
       outDir: path.resolve(__dirname, 'dist/teachers-suite-app'),
@@ -91,7 +102,10 @@ export default defineConfig(() => {
     },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {}
+      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      fs: {
+        allow: [path.resolve(__dirname, '.')]
+      }
     }
   };
 });

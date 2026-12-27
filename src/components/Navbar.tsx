@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { CurriculumServerIcon } from './brand/BrandAssets';
 import { PwaSyncIndicator } from './PwaSyncIndicator';
+import { CANONICAL_LANDING_URLS, setActiveApplication } from '../services/domainRouter';
 
 export type MainTabType = 
   | 'curriculum_server_landing'
@@ -110,6 +111,8 @@ interface NavbarProps {
   onOpenProvisionModal?: () => void;
   onOpenCloneModal?: () => void;
   onOpenConnectModal?: () => void;
+  onNavigateToCurriculumFlowLanding?: () => void;
+  onNavigateToCurriculumServerLanding?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -134,7 +137,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSwitchPlatformMode,
   onOpenProvisionModal,
   onOpenCloneModal,
-  onOpenConnectModal
+  onOpenConnectModal,
+  onNavigateToCurriculumFlowLanding,
+  onNavigateToCurriculumServerLanding
 }) => {
   const isTenantSchoolInstance = platformMode === 'tenant_school_instance';
 
@@ -211,7 +216,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'school_public_website':
         return { label: 'School Public Website & Admissions', category: 'Public School Portal', icon: School };
       case 'curriculum_server':
-        return { label: 'Curriculum Server (SaaS Hub)', category: 'SaaS Cloud', icon: Server };
+        return { label: 'Curriculum Server (SaaS Control Plane)', category: 'SaaS Cloud', icon: Server };
       case 'tenant_control_center':
         return { label: 'Control Plane Cockpit (Phased Docker-per-Tenant)', category: 'SaaS Cloud', icon: Boxes };
       case 'customer_self_service':
@@ -308,9 +313,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* SaaS Master vs Tenant View Pill */}
             <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
               <button
+                type="button"
+                data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
                 onClick={() => {
-                  if (onSwitchPlatformMode) onSwitchPlatformMode('saas_master_console');
-                  onSelectTab('curriculum_server_landing');
+                  if (onNavigateToCurriculumServerLanding) {
+                    onNavigateToCurriculumServerLanding();
+                    return;
+                  }
+                  setActiveApplication('curriculum_server');
                 }}
                 className="px-2.5 py-0.5 rounded-md text-[11px] font-bold flex items-center gap-1.5 transition-all text-slate-400 hover:text-slate-200"
               >
@@ -319,15 +329,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
 
               <button
+                type="button"
+                data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
                 onClick={() => {
-                  if (onSwitchPlatformMode) onSwitchPlatformMode('saas_master_console');
-                  onSelectTab('curriculum_server');
+                  if (onNavigateToCurriculumFlowLanding) {
+                    onNavigateToCurriculumFlowLanding();
+                    return;
+                  }
+                  setActiveApplication('curriculum_flow');
                 }}
-                className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold flex items-center gap-1.5 transition-all ${
-                  activeTab === 'curriculum_server' && !isTenantSchoolInstance
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className="px-2.5 py-0.5 rounded-md text-[11px] font-bold flex items-center gap-1.5 transition-all text-slate-400 hover:text-slate-200"
               >
                 <Server className="w-3 h-3 text-emerald-300" />
                 <span>SaaS Hub</span>

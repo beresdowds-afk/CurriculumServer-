@@ -1555,3 +1555,239 @@ export interface CmagBroadcastRequest {
   scheduledFor?: string;
 }
 
+// -------------------------------------------------------------
+// CMAG EDUCATIONAL CONTENT DISTRIBUTION (ECD) CONTRACTS
+// -------------------------------------------------------------
+
+export type CmagEcdRecipientScope =
+  | 'individual_student'
+  | 'multiple_students'
+  | 'class'
+  | 'subject'
+  | 'authorized_group';
+
+export type CmagEcdDeliveryFormat =
+  | 'whatsapp_formatted'
+  | 'pdf_lesson_note'
+  | 'secure_learning_link'
+  | 'multimedia_bundle';
+
+export type CmagEcdJobStatus =
+  | 'pending_authorization'
+  | 'authorized'
+  | 'queued'
+  | 'processing'
+  | 'submitted'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'retry_scheduled'
+  | 'failed'
+  | 'cancelled'
+  | 'revoked'
+  | 'ineligible';
+
+export interface CmagEcdSupplementaryMedia {
+  mediaType: 'image' | 'audio' | 'document';
+  url: string;
+  title: string;
+  caption?: string;
+  optional?: boolean;
+}
+
+export interface CmagEcdRecipientEligibilityItem {
+  studentId: string;
+  studentDisplayLabel: string;
+  classGrade: string;
+  eligible: boolean;
+  recipientKind: 'student' | 'guardian' | null;
+  guardianId?: string | null;
+  destinationId?: string | null;
+  destinationMasked?: string | null;
+  consentId?: string | null;
+  ineligibilityCode?: string | null;
+  ineligibilityReason?: string | null;
+}
+
+export interface CmagEcdPreviewRequest {
+  publicationId: string;
+  publicationVersion?: number;
+  recipientScope: CmagEcdRecipientScope;
+  studentIds?: string[];
+  classGrade?: string;
+  subject?: string;
+  authorizedGroupId?: string;
+  channel?: 'whatsapp' | 'sms' | 'email';
+  deliveryFormat: CmagEcdDeliveryFormat;
+  preferGuardianForMinors?: boolean;
+}
+
+export interface CmagEcdPreviewResponse {
+  publicationId: string;
+  publicationVersion: number;
+  titleSanitized: string;
+  subject: string;
+  classGrade: string;
+  recipientScope: CmagEcdRecipientScope;
+  requiresClassWideConfirmation: boolean;
+  totalRequested: number;
+  eligibleCount: number;
+  ineligibleCount: number;
+  recipients: CmagEcdRecipientEligibilityItem[];
+}
+
+export interface CmagEcdCreateDistributionRequest extends CmagEcdPreviewRequest {
+  confirmClassWide?: boolean;
+  scheduledFor?: string | null;
+  templateKey?: string;
+  supplementaryMedia?: CmagEcdSupplementaryMedia[];
+  idempotencyKey?: string;
+  customNoteSummary?: string;
+}
+
+export interface CmagEcdRecipientJobRecord {
+  id: string;
+  distributionId: string;
+  outboxId: string | null;
+  publicationId: string;
+  publicationVersion: number;
+  studentId: string;
+  studentDisplayLabel?: string;
+  recipientKind: 'student' | 'guardian';
+  guardianId: string | null;
+  destinationId: string | null;
+  destinationMasked: string | null;
+  consentId: string | null;
+  providerId: string;
+  providerMessageId: string | null;
+  deliveryFormat: CmagEcdDeliveryFormat;
+  status: CmagEcdJobStatus;
+  authorizationDecision: 'pending' | 'authorized' | 'denied_layer_a' | 'denied_layer_b';
+  ineligibilityReason: string | null;
+  attemptCount: number;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+  optionalMediaWarnings: string[];
+  secureLinkExpiresAt?: string | null;
+  scheduledFor: string | null;
+  sentAt: string | null;
+  deliveredAt: string | null;
+  readAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CmagEcdDistributionRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  publicationId: string;
+  publicationVersion: number;
+  contentType: 'lesson_note' | 'f16_lecture_note' | 'f18_student_publication';
+  teacherCsuid: string;
+  subject: string;
+  classGrade: string;
+  academicSession: string;
+  term: string;
+  titleSanitized: string;
+  recipientScope: CmagEcdRecipientScope;
+  channel: 'whatsapp' | 'sms' | 'email';
+  deliveryFormat: CmagEcdDeliveryFormat;
+  providerId: string;
+  scheduledFor: string | null;
+  status: string;
+  idempotencyKey: string;
+  totalRequested: number;
+  eligibleCount: number;
+  ineligibleCount: number;
+  revokedAt: string | null;
+  revokedReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  jobs?: CmagEcdRecipientJobRecord[];
+}
+
+export interface CmagEcdDestinationRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  studentId: string;
+  destinationOwnerType: 'student' | 'guardian';
+  guardianId: string | null;
+  guardianRelationship: string | null;
+  phoneMasked: string;
+  verificationStatus: 'pending_verification' | 'verified' | 'rejected' | 'revoked';
+  verifiedAt: string | null;
+  whatsappWindowExpiresAt: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface CmagEcdConsentRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  studentId: string;
+  studentIsMinor: boolean;
+  consentSubjectType: 'student' | 'minor_via_guardian';
+  consentingPersonId: string;
+  consentingPersonName: string;
+  relationshipToStudent: 'self' | 'mother' | 'father' | 'legal_guardian' | 'sponsor' | 'authorized_guardian';
+  destinationId: string | null;
+  channel: 'whatsapp' | 'sms' | 'email';
+  consentScope: 'educational_content_whatsapp' | 'educational_content_all_channels';
+  consentSource: 'student_portal' | 'guardian_portal' | 'school_admin_verified_form' | 'whatsapp_opt_in';
+  consentStatus: 'granted' | 'withdrawn';
+  grantedAt: string;
+  withdrawnAt: string | null;
+  withdrawalReason: string | null;
+}
+
+export interface CmagEcdSchoolReport {
+  tenantId: string;
+  schoolId: string;
+  summary: {
+    totalDistributions: number;
+    totalRecipientJobs: number;
+    queued: number;
+    sent: number;
+    delivered: number;
+    read: number;
+    failed: number;
+    revoked: number;
+    ineligible: number;
+  };
+  byClass: Array<{ classGrade: string; distributions: number; delivered: number; failed: number }>;
+  bySubject: Array<{ subject: string; distributions: number; delivered: number; failed: number }>;
+  failedJobs: CmagEcdRecipientJobRecord[];
+  consentAuditCount: number;
+  revocationEventsCount: number;
+}
+
+export interface CmagEcdPlatformOverview {
+  totalDistributions: number;
+  totalRecipientJobs: number;
+  byStatus: Record<string, number>;
+  whatsappPrimaryProvider: {
+    providerId: string;
+    readinessStatus: string;
+    scmeManaged: boolean;
+  };
+  templates: Array<{
+    templateKey: string;
+    providerId: string;
+    approvalStatus: string;
+    locale: string;
+  }>;
+  failureRatePercent: number;
+  retryRatePercent: number;
+  suspiciousActivityAlerts: Array<{
+    tenantId: string;
+    reason: string;
+    observedCount: number;
+    detectedAt: string;
+  }>;
+}
+
+

@@ -276,6 +276,12 @@ export const PERMISSIONS = {
   trafficSummaryRead: 'traffic.summary.read',
   trafficPoliciesRead: 'traffic.policies.read',
 
+  // CMAG Educational Content Distribution (ECD)
+  messagingEcdDistribute: 'messaging.ecd.distribute',
+  messagingEcdMonitor: 'messaging.ecd.monitor',
+  messagingEcdRevoke: 'messaging.ecd.revoke',
+  messagingEcdConsentManage: 'messaging.ecd.consent.manage',
+
   // CS-SCME — Central Secrets & Credentials Management Engine (platform-only; never tenant-assignable)
   scmeDashboardRead: 'scme.dashboard.read',
   scmeCredentialsRead: 'scme.credentials.read',

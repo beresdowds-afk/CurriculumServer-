@@ -2,12 +2,14 @@ import js from '@eslint/js';
 import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
+import firebaseRulesPlugin from '@firebase/eslint-plugin-security-rules';
 
 export default tseslint.config(
   {
     ignores: [
       '**/node_modules/**',
       'dist/**',
+      'dist/**/*',
       'coverage/**',
       '.aistudio/**',
       'data/**',
@@ -15,10 +17,9 @@ export default tseslint.config(
       'public/**',
     ],
   },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
   {
     files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
@@ -73,4 +74,5 @@ export default tseslint.config(
       },
     },
   },
+  firebaseRulesPlugin.configs['flat/recommended'],
 );

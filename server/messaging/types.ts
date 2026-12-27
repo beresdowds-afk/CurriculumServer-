@@ -10,12 +10,15 @@ export type MessageClassification =
   | 'transactional'
   | 'broadcast'
   | 'emergency'
-  | 'marketing';
+  | 'marketing'
+  | 'educational_content';
 
 export type DeploymentEnvironment = 'development' | 'staging' | 'production';
 
 export type MessageLifecycleState =
   | 'created'
+  | 'pending_authorization'
+  | 'authorized'
   | 'queued'
   | 'processing'
   | 'submitted'
@@ -27,6 +30,7 @@ export type MessageLifecycleState =
   | 'failed'
   | 'expired'
   | 'cancelled'
+  | 'revoked'
   | 'retry_scheduled';
 
 export type ProviderReadinessStatus =
@@ -77,6 +81,7 @@ export type ProviderFailureCategory =
 export interface ProviderCredentials {
   apiKey?: string;
   webhookSecret?: string;
+  webhookVerifyToken?: string;
   wabaId?: string;
   phoneNumberId?: string;
   smsSenderName?: string;
@@ -116,8 +121,30 @@ export interface WhatsAppTemplatePayload {
   name: string;
   locale: string;
   providerTemplateId?: string;
+  category?: 'UTILITY' | 'AUTHENTICATION' | 'MARKETING';
   variables?: Record<string, string>;
+  headerDocument?: {
+    link: string;
+    filename: string;
+  };
+  buttonUrlSuffix?: string;
   approved?: boolean;
+}
+
+export interface WhatsAppDocumentAttachment {
+  link: string;
+  filename: string;
+  caption?: string;
+  mimeType?: 'application/pdf';
+  byteLength?: number;
+}
+
+export interface WhatsAppMediaAttachment {
+  mediaType: 'image' | 'audio' | 'document';
+  link: string;
+  caption?: string;
+  filename?: string;
+  byteLength?: number;
 }
 
 export interface WhatsAppDispatchRequest {
@@ -126,7 +153,13 @@ export interface WhatsAppDispatchRequest {
   message: string;
   senderNumber?: string;
   template?: WhatsAppTemplatePayload;
+  document?: WhatsAppDocumentAttachment;
+  media?: WhatsAppMediaAttachment;
   attachmentUrl?: string;
+  /** True only when recipient has an active 24h WhatsApp customer-service window. */
+  customerServiceWindowOpen?: boolean;
+  /** Enforces approved Meta template when business-initiated outside 24h window. */
+  requireTemplateOutsideWindow?: boolean;
   correlationId?: string;
   idempotencyKey?: string;
 }

@@ -25,12 +25,17 @@ import type {
   ProviderReadinessStatus
 } from './types';
 
+import type { CmagScmeCredentialResolver } from './cmagScmeCredentials';
+import { MetaWhatsAppProviderAdapter } from './providers';
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CIRCUIT_FAILURE_THRESHOLD = 5;
 const CIRCUIT_OPEN_SECONDS = 60;
 
 const LIFECYCLE_RANK: Record<MessageLifecycleState, number> = {
   created: 0,
+  pending_authorization: 0,
+  authorized: 1,
   queued: 1,
   retry_scheduled: 2,
   processing: 3,
@@ -42,8 +47,38 @@ const LIFECYCLE_RANK: Record<MessageLifecycleState, number> = {
   read: 8,
   failed: 9,
   expired: 9,
-  cancelled: 9
+  cancelled: 9,
+  revoked: 10
 };
+
+export interface CmagPreDispatchCheckContext {
+  tenantId: string;
+  outboxId: string;
+  classification: string | null;
+  channel: string;
+  idempotencyKey: string | null;
+  attempt: number;
+}
+
+export interface CmagPreDispatchCheckResult {
+  allowed: boolean;
+  finalStatus?: 'revoked' | 'cancelled' | 'failed';
+  reasonCode?: string;
+  reasonMessage?: string;
+}
+
+export interface CmagTenantStatusTransitionEvent {
+  tenantId: string;
+  outboxId: string;
+  classification: string | null;
+  status: MessageLifecycleState;
+  providerId?: string | null;
+  providerMessageId?: string | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  attemptCount?: number;
+  occurredAt: Date;
+}
 
 export interface EnqueueResult {
   outboxId: string;
@@ -156,6 +191,42 @@ export class CmagDeliveryEngine {
   private lastTickAt: string | null = null;
   private lastTickProcessed = 0;
   private lastTickError: string | null = null;
+  private scmeCredentialResolver: CmagScmeCredentialResolver | null = null;
+  private preDispatchValidator: ((ctx: CmagPreDispatchCheckContext) => Promise<CmagPreDispatchCheckResult>) | null = null;
+  private readonly tenantStatusListeners = new Set<(event: CmagTenantStatusTransitionEvent) => Promise<void> | void>();
+
+  setScmeCredentialResolver(resolver: CmagScmeCredentialResolver | null): void {
+    this.scmeCredentialResolver = resolver;
+  }
+
+  isScmeCredentialResolverActive(): boolean {
+    return Boolean(this.scmeCredentialResolver?.isScmeConfigured());
+  }
+
+  setPreDispatchValidator(
+    validator: ((ctx: CmagPreDispatchCheckContext) => Promise<CmagPreDispatchCheckResult>) | null
+  ): void {
+    this.preDispatchValidator = validator;
+  }
+
+  onTenantStatusTransition(
+    listener: (event: CmagTenantStatusTransitionEvent) => Promise<void> | void
+  ): () => void {
+    this.tenantStatusListeners.add(listener);
+    return () => {
+      this.tenantStatusListeners.delete(listener);
+    };
+  }
+
+  private async notifyTenantStatusListeners(event: CmagTenantStatusTransitionEvent): Promise<void> {
+    for (const listener of this.tenantStatusListeners) {
+      try {
+        await listener(event);
+      } catch {
+        // Non-fatal listener isolation so outbox commit remains durable
+      }
+    }
+  }
 
   constructor(
     private readonly pool: DatabasePool,
@@ -348,6 +419,24 @@ export class CmagDeliveryEngine {
     for (const envP of envProviders) {
       if (!resolved.some(r => r.id === envP.id)) {
         resolved.push(envP);
+      }
+    }
+
+    // Augment provider credentials via CS-SCME authorized workload leases when configured
+    if (this.scmeCredentialResolver?.isScmeConfigured()) {
+      for (const provider of resolved) {
+        const scmeRes = await this.scmeCredentialResolver.resolveProviderCredentials(provider.id);
+        if (scmeRes.scmeManaged) {
+          provider.credentials = {
+            ...provider.credentials,
+            ...scmeRes.credentials
+          };
+          provider.options = {
+            ...provider.options,
+            scmeManaged: true,
+            scmeResolvedKeys: scmeRes.resolvedKeys
+          };
+        }
       }
     }
 
@@ -787,6 +876,7 @@ export class CmagDeliveryEngine {
       request: CmagMessageEnvelope['request'];
       preferredProviderId?: string;
       failoverProviderId?: string;
+      classification?: string;
     },
     providers: ProviderConfigRecord[],
     platformConfig: {
@@ -863,7 +953,9 @@ export class CmagDeliveryEngine {
     const primaryId = payload.preferredProviderId || (channel === 'sms'
       ? platformConfig.defaultSmsProvider
       : platformConfig.defaultWhatsappProvider);
-    const failoverId = payload.failoverProviderId || (platformConfig.fallbackEnabled
+    // Educational content never silently fails over unless an explicit failoverProviderId is configured
+    const allowImplicitFailover = payload.classification !== 'educational_content';
+    const failoverId = payload.failoverProviderId || (allowImplicitFailover && platformConfig.fallbackEnabled
       ? (channel === 'sms' ? platformConfig.failoverSmsProvider : platformConfig.failoverWhatsappProvider) ?? undefined
       : undefined);
 
@@ -1281,9 +1373,62 @@ export class CmagDeliveryEngine {
     const startMs = Date.now();
     let result: { outcome: ProviderDispatchOutcome; usedProviderId: string; failoverFromProvider?: string };
 
+    // Pre-dispatch authorization & revocation revalidation (critical for scheduled/retried educational deliveries)
+    if (this.preDispatchValidator && claimed.row.classification === 'educational_content') {
+      const check = await this.preDispatchValidator({
+        tenantId,
+        outboxId: claimed.row.id,
+        classification: claimed.row.classification,
+        channel: claimed.row.channel,
+        idempotencyKey: claimed.row.idempotency_key,
+        attempt: claimed.attempt
+      });
+      if (!check.allowed) {
+        const blockedStatus: MessageLifecycleState = check.finalStatus ?? 'revoked';
+        const reasonCode = safeErrorCode(check.reasonCode || 'authorization_revoked');
+        const reasonMessage = safeErrorMessage(check.reasonMessage || 'Pre-dispatch authorization revalidation failed.');
+        await withControlPlaneTransaction(this.pool, workerPrincipal, async client => {
+          await client.query(
+            `UPDATE production.notification_outbox
+             SET status = $4,
+                 last_error_code = $5,
+                 last_error_message = $6,
+                 lease_token = NULL,
+                 lease_until = NULL,
+                 updated_at = now()
+             WHERE tenant_id = $1 AND id = $2 AND lease_token = $3`,
+            [tenantId, claimed.row.id, claimed.token, blockedStatus, reasonCode, reasonMessage]
+          );
+          await client.query(
+            `UPDATE production.notification_attempts
+             SET status = 'failed', error_code = $4, finished_at = now()
+             WHERE tenant_id = $1 AND notification_id = $2 AND lease_token = $3 AND status = 'pending'`,
+            [tenantId, claimed.row.id, claimed.token, reasonCode]
+          );
+          await client.query(
+            `INSERT INTO production.cmag_audit_events
+               (tenant_id, application_id, actor_subject, action, target_type, target_id, outcome, safe_details)
+             VALUES ($1, $2, 'cmag_worker', 'ecd_pre_dispatch_blocked', 'outbox', $3, 'blocked', $4::jsonb)`,
+            [tenantId, claimed.row.application_id, claimed.row.id, JSON.stringify({ status: blockedStatus, reasonCode })]
+          );
+        });
+        await this.notifyTenantStatusListeners({
+          tenantId,
+          outboxId: claimed.row.id,
+          classification: claimed.row.classification,
+          status: blockedStatus,
+          errorCode: reasonCode,
+          errorMessage: reasonMessage,
+          attemptCount: claimed.attempt,
+          occurredAt: new Date()
+        });
+        return { id: claimed.row.id, tenantId, status: blockedStatus };
+      }
+    }
+
     try {
       // Support both CMAG-sealed envelopes and legacy NotificationService-sealed envelopes cleanly
-      let payload: { request: CmagMessageEnvelope['request']; preferredProviderId?: string; failoverProviderId?: string };
+      let payload: { request: CmagMessageEnvelope['request']; preferredProviderId?: string; failoverProviderId?: string; classification?: string };
       try {
         payload = openScopePayload(tenantId, claimed.row.id, claimed.row.encrypted_request);
       } catch {
@@ -1293,6 +1438,7 @@ export class CmagDeliveryEngine {
         }
         payload = { request: legacy.data };
       }
+      payload.classification = claimed.row.classification ?? undefined;
 
       if ((claimed.row.channel as string) === 'web_push') {
         const pushReq = payload.request as { subscriptionId?: string; message?: string };
@@ -1453,6 +1599,18 @@ export class CmagDeliveryEngine {
     });
 
     if (!finalized) throw new Error('CMAG_TENANT_LEASE_LOST');
+    await this.notifyTenantStatusListeners({
+      tenantId,
+      outboxId: claimed.row.id,
+      classification: claimed.row.classification,
+      status: nextStatus,
+      providerId: usedProviderId,
+      providerMessageId: outcome.providerMessageId ?? null,
+      errorCode,
+      errorMessage,
+      attemptCount: claimed.attempt,
+      occurredAt: new Date()
+    });
     return { id: claimed.row.id, tenantId, status: nextStatus, providerId: usedProviderId };
   }
 
@@ -1497,6 +1655,62 @@ export class CmagDeliveryEngine {
         return true;
       }
       return false;
+    });
+  }
+
+  async cancelOrRevokeTenantMessages(
+    principal: VerifiedTenantPrincipal,
+    outboxIds: string[],
+    finalStatus: 'cancelled' | 'revoked',
+    reason: string
+  ): Promise<number> {
+    const validIds = outboxIds.filter(id => UUID_REGEX.test(id));
+    if (validIds.length === 0) return 0;
+    const safeReason = safeErrorMessage(reason) || `message_${finalStatus}`;
+    const updatedCount = await withTenantTransaction(this.pool, principal, async client => {
+      let count = 0;
+      for (const outboxId of validIds) {
+        const res = await client.query(
+          `UPDATE production.notification_outbox
+           SET status = $3,
+               last_error_code = $4,
+               last_error_message = $5,
+               lease_token = NULL,
+               lease_until = NULL,
+               updated_at = now()
+           WHERE tenant_id = $1 AND id = $2
+             AND status IN ('pending', 'pending_authorization', 'authorized', 'queued', 'retry_scheduled')`,
+          [principal.tenantId, outboxId, finalStatus, `ecd_${finalStatus}`, safeReason]
+        );
+        if ((res.rowCount ?? 0) > 0) count += 1;
+      }
+      return count;
+    });
+    return updatedCount;
+  }
+
+  async verifyProviderWebhookChallenge(
+    workerPrincipal: VerifiedTenantPrincipal,
+    providerId: string,
+    query: Record<string, unknown>
+  ): Promise<{ valid: boolean; statusCode: number; challenge?: string; code: string }> {
+    const adapter = this.registry.getAdapter(providerId);
+    if (!adapter || !(adapter instanceof MetaWhatsAppProviderAdapter)) {
+      return { valid: false, statusCode: 404, code: 'WEBHOOK_CHALLENGE_UNSUPPORTED' };
+    }
+    return withControlPlaneTransaction(this.pool, workerPrincipal, async client => {
+      const { providers } = await this.resolveRuntimeProviders(client);
+      const cfg = providers.find(p => p.id === providerId);
+      const verifyToken = cfg?.credentials.webhookVerifyToken || process.env.META_WHATSAPP_WEBHOOK_VERIFY_TOKEN || '';
+      const result = adapter.verifyWebhookChallenge(query, verifyToken);
+      if (!result.valid) {
+        return {
+          valid: false,
+          statusCode: result.reason === 'WEBHOOK_VERIFY_TOKEN_NOT_CONFIGURED' ? 503 : 403,
+          code: result.reason || 'WEBHOOK_CHALLENGE_FAILED'
+        };
+      }
+      return { valid: true, statusCode: 200, challenge: result.challenge, code: 'WEBHOOK_CHALLENGE_VERIFIED' };
     });
   }
 
@@ -1553,7 +1767,18 @@ export class CmagDeliveryEngine {
       return { accepted: false, statusCode: 400, code: 'INVALID_WEBHOOK_PAYLOAD' };
     }
 
-    return withControlPlaneTransaction(this.pool, workerPrincipal, async client => {
+    let matchedTenantNotification: {
+      tenantId: string;
+      outboxId: string;
+      classification: string | null;
+      status: MessageLifecycleState;
+      providerId: string;
+      providerMessageId: string;
+      errorCode: string | null;
+      occurredAt: Date;
+    } | null = null;
+
+    const result = await withControlPlaneTransaction(this.pool, workerPrincipal, async client => {
       const { providers } = await this.resolveRuntimeProviders(client);
       const cfg = providers.find(p => p.id === providerId);
       const webhookSecret = cfg?.credentials.webhookSecret || '';
@@ -1696,8 +1921,25 @@ export class CmagDeliveryEngine {
         }
       }
 
+      if (tenantOutbox.rows[0]) {
+        matchedTenantNotification = {
+          tenantId: tenantOutbox.rows[0].tenant_id,
+          outboxId: tenantOutbox.rows[0].id,
+          classification: tenantOutbox.rows[0].classification,
+          status: event.lifecycleState,
+          providerId,
+          providerMessageId: event.providerMessageId,
+          errorCode: event.errorCode ?? null,
+          occurredAt: event.occurredAt
+        };
+      }
       return { accepted: true, replay: false, statusCode: 200, code: 'WEBHOOK_PROCESSED', event };
     });
+
+    if (matchedTenantNotification) {
+      await this.notifyTenantStatusListeners(matchedTenantNotification);
+    }
+    return result;
   }
 
   async getQueueMetrics(

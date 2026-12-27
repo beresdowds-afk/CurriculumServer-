@@ -69,6 +69,7 @@ import { InstanceLifecycleCenter } from './InstanceLifecycleCenter';
 import { ProductionHardeningDeck } from './ProductionHardeningDeck';
 import { CipaProvisioningAgentPortal } from './CipaProvisioningAgentPortal';
 import { TechnicalTermsGlossaryPage } from './TechnicalTermsGlossaryPage';
+import { CANONICAL_LANDING_URLS, setActiveApplication } from '../services/domainRouter';
 
 interface CurriculumServerDashboardProps {
   tenants: TenantSchoolApp[];
@@ -116,8 +117,8 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
   onOpenFeaturesModal = (_t) => {},
   onOpenLeaseTrackerModal = (_t) => {},
   onToggleTenantStatus = (_id) => {},
-  onNavigateToLanding = () => {},
-  onNavigateToDomainPortal = () => {},
+  onNavigateToLanding,
+  onNavigateToDomainPortal,
   onOpenUniversalWizard,
   onOpenGovernanceModal = (_t) => {},
   onOpenLandingPageEditor,
@@ -382,15 +383,21 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
 
           {/* Master Action Buttons */}
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {onNavigateToLanding && (
-              <button
-                onClick={onNavigateToLanding}
-                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 text-xs font-bold border border-emerald-800/60 shadow-md flex items-center gap-2 transition-all"
-              >
-                <Globe className="w-4 h-4 text-emerald-400" />
-                <span>Showcase Landing</span>
-              </button>
-            )}
+            <button
+              type="button"
+              data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+              onClick={() => {
+                if (onNavigateToLanding) {
+                  onNavigateToLanding();
+                  return;
+                }
+                setActiveApplication('curriculum_server');
+              }}
+              className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 text-xs font-bold border border-emerald-800/60 shadow-md flex items-center gap-2 transition-all"
+            >
+              <Globe className="w-4 h-4 text-emerald-400" />
+              <span>Showcase Landing</span>
+            </button>
 
             {onNavigateToDomainPortal && (
               <button

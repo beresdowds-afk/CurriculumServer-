@@ -38,6 +38,7 @@ import {
   BadgePercent
 } from 'lucide-react';
 import { MainTabType } from './Navbar';
+import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
 
 export interface NavTabItem {
   id: MainTabType;
@@ -651,6 +652,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                   return (
                     <button
                       key={tab.id}
+                      data-canonical-destination={tab.id === 'curriculum_server_landing' ? CANONICAL_LANDING_URLS.SERVER : undefined}
                       onClick={() => handleTabClick(tab.id)}
                       className={`w-full text-left px-3 py-2 rounded-xl flex items-center gap-3 transition-all ${
                         isActive
@@ -755,6 +757,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                         return (
                           <button
                             key={tab.id}
+                            data-canonical-destination={tab.id === 'curriculum_server_landing' ? CANONICAL_LANDING_URLS.SERVER : undefined}
                             onClick={() => handleTabClick(tab.id)}
                             className={`w-full text-left px-3 py-2 rounded-xl flex items-center gap-2.5 transition-all group ${
                               isActive

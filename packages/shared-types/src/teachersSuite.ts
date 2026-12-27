@@ -365,6 +365,7 @@ export interface F18StudentPublicationRecord {
   lectureNoteId: string;
   lectureNoteVersion: number;
   publicationVersion: number;
+  sourceContentType?: 'lesson_note' | 'f16_lecture_note';
   ownerCsuid: string;
   sourceProvenance: ContentProvenanceOrigin;
   tenantId: string;
@@ -373,12 +374,17 @@ export interface F18StudentPublicationRecord {
   academicSession: string;
   term: string;
   classGrade: string;
+  classId?: string | null;
   subject: string;
+  subjectId?: string | null;
   topic: string;
   title: string;
   approvedSnapshot: F16LectureNoteSections;
   citations: CurriculumAuthorityCitation[];
   schoolAuthorizationReference: string;
+  authorizedRecipientScope?: 'class' | 'subject' | 'selected_students';
+  authorizedStudentIds?: string[];
+  expiresAt?: string | null;
   status: F18PublicationStatus;
   publishedAt: string;
   publishedByCsuid: string;
@@ -390,15 +396,20 @@ export interface F18StudentPublicationRecord {
 export interface F18WhatsAppDistributionRecord {
   distributionId: string;
   publicationId: string;
+  publicationVersion?: number;
   tenantId: string;
   schoolId: string;
   classGrade: string;
   recipientCount: number;
+  eligibleCount?: number;
+  ineligibleCount?: number;
   dispatchedByCsuid: string;
   channel: 'whatsapp_cmag';
-  status: 'queued' | 'dispatched' | 'partially_failed' | 'failed';
+  deliveryFormat?: 'whatsapp_formatted' | 'pdf_lesson_note' | 'secure_learning_link' | 'multimedia_bundle';
+  status: 'queued' | 'dispatched' | 'partially_failed' | 'failed' | 'revoked' | 'cancelled';
   cmagMessageIds: string[];
   signedAccessSummary: string;
+  scheduledFor?: string | null;
   createdAt: string;
 }
 

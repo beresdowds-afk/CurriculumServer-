@@ -10,11 +10,15 @@ import {
   Server,
   ShieldCheck
 } from 'lucide-react';
-import type { CmagPlatformOverviewResponse } from '../../packages/shared-types/src/apiContracts';
+import type {
+  CmagEcdPlatformOverview,
+  CmagPlatformOverviewResponse
+} from '../../packages/shared-types/src/apiContracts';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 
 export const PlatformMessagingGatewayPortal: React.FC = () => {
   const [overview, setOverview] = useState<CmagPlatformOverviewResponse | null>(null);
+  const [ecdOverview, setEcdOverview] = useState<CmagEcdPlatformOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -61,8 +65,12 @@ export const PlatformMessagingGatewayPortal: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const data = await unifiedApiClient.getPlatformMessagingOverview();
+      const [data, ecd] = await Promise.all([
+        unifiedApiClient.getPlatformMessagingOverview(),
+        unifiedApiClient.getPlatformEcdOverview().catch(() => null)
+      ]);
       setOverview(data);
+      setEcdOverview(ecd);
     } catch (err: unknown) {
       const errObj = (err ?? {}) as { error?: string };
       setError(errObj?.error || 'Central Messaging Gateway overview requires an active control-plane session and PostgreSQL persistence.');
@@ -695,6 +703,74 @@ export const PlatformMessagingGatewayPortal: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Educational Content Distribution (ECD) Platform Operations */}
+      <section className="rounded-lg border border-slate-800 bg-slate-900 p-5 space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              Educational Content Distribution (ECD) — Platform Operations
+            </h2>
+            <p className="text-slate-400 mt-0.5">
+              Meta WhatsApp Business Cloud API readiness, CS-SCME credential governance, ECD utility template status, and anomaly alerts.
+            </p>
+          </div>
+          {ecdOverview && (
+            <span className="font-mono text-[11px] text-slate-300">
+              Primary: {ecdOverview.whatsappPrimaryProvider.providerId} ({ecdOverview.whatsappPrimaryProvider.readinessStatus}) &middot; SCME:{' '}
+              {ecdOverview.whatsappPrimaryProvider.scmeManaged ? 'managed' : 'pending'}
+            </span>
+          )}
+        </div>
+
+        {!ecdOverview ? (
+          <p className="text-slate-400">
+            ECD platform metrics load automatically when the PostgreSQL runtime and CMAG ECD router are active.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-md border border-slate-800 bg-slate-950 p-3">
+                <div className="text-slate-400">Total Distributions</div>
+                <div className="text-lg font-semibold text-white tabular-nums">{ecdOverview.totalDistributions}</div>
+              </div>
+              <div className="rounded-md border border-slate-800 bg-slate-950 p-3">
+                <div className="text-slate-400">Private Recipient Jobs</div>
+                <div className="text-lg font-semibold text-white tabular-nums">{ecdOverview.totalRecipientJobs}</div>
+              </div>
+              <div className="rounded-md border border-slate-800 bg-slate-950 p-3">
+                <div className="text-slate-400">Failure Rate</div>
+                <div className="text-lg font-semibold text-white tabular-nums">{ecdOverview.failureRatePercent}%</div>
+              </div>
+              <div className="rounded-md border border-slate-800 bg-slate-950 p-3">
+                <div className="text-slate-400">Retry Rate</div>
+                <div className="text-lg font-semibold text-white tabular-nums">{ecdOverview.retryRatePercent}%</div>
+              </div>
+            </div>
+
+            <div className="rounded-md border border-slate-800 bg-slate-950 p-3 space-y-1.5">
+              <div className="font-semibold text-slate-200">ECD WhatsApp Utility Templates</div>
+              {ecdOverview.templates.map(tpl => (
+                <div key={tpl.templateKey} className="flex items-center justify-between text-[11px]">
+                  <span className="font-mono text-slate-300">{tpl.templateKey} ({tpl.locale})</span>
+                  <span className="font-mono text-slate-400">{tpl.providerId} &middot; {tpl.approvalStatus}</span>
+                </div>
+              ))}
+            </div>
+
+            {ecdOverview.suspiciousActivityAlerts.length > 0 && (
+              <div className="rounded-md border border-amber-700/70 bg-amber-950/30 p-3 text-amber-200 space-y-1">
+                <div className="font-semibold">Suspicious Distribution Volume Alerts</div>
+                {ecdOverview.suspiciousActivityAlerts.map((alert, idx) => (
+                  <div key={idx} className="text-[11px]">
+                    Tenant {alert.tenantId}: {alert.reason} ({alert.observedCount} jobs)
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 };

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type {
   CmagBroadcastRequest,
+  CmagEcdSchoolReport,
   CmagTenantOverviewResponse
 } from '../../packages/shared-types/src/apiContracts';
 import { unifiedApiClient } from '../services/unifiedApiClient';
@@ -21,6 +22,7 @@ interface SchoolMessagingGatewayTabProps {
 
 export const SchoolMessagingGatewayTab: React.FC<SchoolMessagingGatewayTabProps> = ({ schoolName }) => {
   const [overview, setOverview] = useState<CmagTenantOverviewResponse | null>(null);
+  const [ecdReport, setEcdReport] = useState<CmagEcdSchoolReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -64,8 +66,12 @@ export const SchoolMessagingGatewayTab: React.FC<SchoolMessagingGatewayTabProps>
     setLoading(true);
     setError('');
     try {
-      const data = await unifiedApiClient.getSchoolMessagingOverview();
+      const [data, report] = await Promise.all([
+        unifiedApiClient.getSchoolMessagingOverview(),
+        unifiedApiClient.getSchoolEcdReport().catch(() => null)
+      ]);
       setOverview(data);
+      setEcdReport(report);
     } catch (err: unknown) {
       const errObj = (err ?? {}) as { error?: string };
       setError(errObj?.error || 'School messaging overview requires an authenticated school session and provisioned messaging capability.');
@@ -586,6 +592,113 @@ export const SchoolMessagingGatewayTab: React.FC<SchoolMessagingGatewayTabProps>
               )}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      {/* Educational Content Distribution (ECD) School Governance Report */}
+      <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Educational Content Distribution (WhatsApp ECD) Governance
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              School-wide F18 lesson note WhatsApp deliveries, NDPA consent coverage, revocations, and failed-message inspection.
+            </p>
+          </div>
+          {ecdReport && (
+            <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+              Consents: {ecdReport.consentAuditCount} &middot; Revocations: {ecdReport.revocationEventsCount}
+            </span>
+          )}
+        </div>
+        <div className="p-5 space-y-4 text-xs">
+          {!ecdReport ? (
+            <p className="text-slate-500 dark:text-slate-400">
+              No educational content distributions recorded for this school yet. Approved F18 lesson notes distributed by teachers via WhatsApp appear here.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                {[
+                  { label: 'Distributions', value: ecdReport.summary.totalDistributions },
+                  { label: 'Queued', value: ecdReport.summary.queued },
+                  { label: 'Sent', value: ecdReport.summary.sent },
+                  { label: 'Delivered', value: ecdReport.summary.delivered },
+                  { label: 'Read', value: ecdReport.summary.read },
+                  { label: 'Failed', value: ecdReport.summary.failed },
+                  { label: 'Revoked', value: ecdReport.summary.revoked }
+                ].map(item => (
+                  <div key={item.label} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="text-[11px] text-slate-500">{item.label}</div>
+                    <div className="text-base font-semibold tabular-nums text-slate-900 dark:text-white">{item.value}</div>
+                  </div>
+                ))}
+              </div>
+
+              {(ecdReport.byClass.length > 0 || ecdReport.bySubject.length > 0) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="font-semibold text-slate-800 dark:text-slate-200 mb-2">By Class</div>
+                    <div className="space-y-1">
+                      {ecdReport.byClass.map(row => (
+                        <div key={row.classGrade} className="flex items-center justify-between text-[11px]">
+                          <span className="font-medium">{row.classGrade}</span>
+                          <span className="font-mono text-slate-600 dark:text-slate-400">
+                            {row.distributions} dist &middot; {row.delivered} delivered &middot; {row.failed} failed
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="font-semibold text-slate-800 dark:text-slate-200 mb-2">By Subject</div>
+                    <div className="space-y-1">
+                      {ecdReport.bySubject.map(row => (
+                        <div key={row.subject} className="flex items-center justify-between text-[11px]">
+                          <span className="font-medium">{row.subject}</span>
+                          <span className="font-mono text-slate-600 dark:text-slate-400">
+                            {row.distributions} dist &middot; {row.delivered} delivered &middot; {row.failed} failed
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {ecdReport.failedJobs.length > 0 && (
+                <div className="rounded-md border border-rose-200 bg-rose-50/40 p-3 dark:border-rose-900/50 dark:bg-rose-950/20">
+                  <div className="font-semibold text-rose-800 dark:text-rose-200 mb-2">
+                    Failed Educational Deliveries ({ecdReport.failedJobs.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {ecdReport.failedJobs.map(job => (
+                      <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div>
+                          <span className="font-medium">{job.studentDisplayLabel || job.studentId}</span>
+                          <span className="text-slate-500"> &middot; {job.destinationMasked || 'masked'} &middot; {job.lastErrorCode || 'delivery_failed'}</span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() =>
+                            void runAction('Educational delivery job re-queued after revalidation.', () =>
+                              unifiedApiClient.retrySchoolEcdJob(job.id).then(() => undefined)
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Retry</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </div>
       </section>
     </div>

@@ -116,6 +116,8 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
 
   const expectedControls = [
     'Curriculum Server',
+    'Onboard School',
+    'Onboard Your School',
     'Powered by Curriculum Server'
   ];
 
@@ -130,15 +132,18 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
     );
   }
 
-  // Count all Flow -> Server controls on the page (Header + Footer Platform + Footer Powered By = 3)
+  // Count all Flow -> Server controls on the page:
+  // Header Curriculum Server (1) + Header Onboard School (1) + Hero Onboard Your School (1) +
+  // Closing CTA Onboard Your School (1) + Footer Curriculum Server (1) + Footer Onboard Your School (1) +
+  // Footer Powered By (1) = 7
   const serverDestinationMatches = flowHtml.match(/data-canonical-destination="https:\/\/curriculumserver\.com\.ng\/"/g) || [];
   assert.equal(
     serverDestinationMatches.length,
-    3,
-    `Expected all 3 Flow -> Server navigation controls to target ${CANONICAL_LANDING_URLS.SERVER}, found ${serverDestinationMatches.length}`
+    7,
+    `Expected all 7 Flow -> Server navigation & onboarding controls to target ${CANONICAL_LANDING_URLS.SERVER}, found ${serverDestinationMatches.length}`
   );
 
-  // Even when LandingFooter is rendered without onSwitchToServer callback, fallbacks must be canonical HTTPS links
+  // Even when LandingFooter is rendered without callbacks, all Server & Onboarding fallbacks must be canonical HTTPS links
   const fallbackFooterHtml = renderToStaticMarkup(
     <LandingFooter
       variant="curriculum_flow"
@@ -151,10 +156,15 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
   );
   assert.match(
     fallbackFooterHtml,
+    /<a[^>]*href="https:\/\/curriculumserver\.com\.ng\/"[^>]*>Onboard Your School<\/a>/
+  );
+  assert.match(
+    fallbackFooterHtml,
     /<a[^>]*href="https:\/\/curriculumserver\.com\.ng\/"[^>]*>Powered by Curriculum Server<\/a>/
   );
 
-  // Public homepage onSwitchToServer handler in apps/curriculum-flow/src/App.tsx routes cleanly via setActiveApplication('curriculum_server')
+  // Public homepage onSwitchToServer and onOpenUniversalOnboarding handlers in apps/curriculum-flow/src/App.tsx
+  // must both route cleanly via setActiveApplication('curriculum_server')
   const flowAppSource = fs.readFileSync(path.join(REPO_ROOT, 'apps/curriculum-flow/src/App.tsx'), 'utf8');
   assert.match(
     flowAppSource,
@@ -162,7 +172,7 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
   );
   assert.match(
     flowAppSource,
-    /<CurriculumFlowPublicHome[\s\S]*?onSwitchToServer=\{handleSwitchToServer\}/
+    /<CurriculumFlowPublicHome[\s\S]*?onOpenUniversalOnboarding=\{handleSwitchToServer\}[\s\S]*?onSwitchToServer=\{handleSwitchToServer\}/
   );
 });
 

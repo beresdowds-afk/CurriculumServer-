@@ -274,6 +274,29 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   // ---------------------------------------------------------------------------
   const webhookRouter = Router();
 
+  webhookRouter.get('/messaging/webhooks/:providerId', async (req, res) => {
+    if (!ensureConfigured(req, res, deps)) return;
+    try {
+      const outcome = await getDeliveryEngine().verifyProviderWebhookChallenge(
+        buildCmagSystemWorkerPrincipal(),
+        req.params.providerId,
+        req.query as Record<string, unknown>
+      );
+      if (!outcome.valid) {
+        res.status(outcome.statusCode).json({
+          success: false,
+          code: outcome.code,
+          correlationId: req.correlationId,
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
+      res.status(200).type('text/plain').send(outcome.challenge);
+    } catch (error) {
+      sendCmagError(req, res, error);
+    }
+  });
+
   webhookRouter.post('/messaging/webhooks/:providerId', async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {

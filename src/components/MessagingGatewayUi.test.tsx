@@ -8,6 +8,7 @@ import { PlatformMessagingGatewayPortal } from './PlatformMessagingGatewayPortal
 import { ProvisionSchoolModal } from './ProvisionSchoolModal';
 import { SchoolMessagingGatewayTab } from './SchoolMessagingGatewayTab';
 import { SchoolRegistrationWizard } from './SchoolRegistrationWizard';
+import { StudentF18LectureNotesLibrary } from './StudentF18LectureNotesLibrary';
 
 const mockAuthAccount: UserAuthAccount = {
   id: 'acc_test_1',
@@ -32,7 +33,7 @@ const mockAuthAccount: UserAuthAccount = {
   passwordLastChanged: '2026-11-01T00:00:00.000Z'
 };
 
-test('PlatformMessagingGatewayPortal renders control-plane SMS/WhatsApp sections without raw secret leaks', () => {
+test('PlatformMessagingGatewayPortal renders control-plane SMS/WhatsApp & ECD sections without raw secret leaks', () => {
   const html = renderToStaticMarkup(<PlatformMessagingGatewayPortal />);
   assert.match(html, /Central Messaging &amp; Authentication Gateway/);
   assert.match(html, /Platform Control-Plane Auth &amp; Recovery Channel Policy/);
@@ -40,17 +41,34 @@ test('PlatformMessagingGatewayPortal renders control-plane SMS/WhatsApp sections
   assert.match(html, /Configure Encrypted Provider Connection/);
   assert.match(html, /WhatsApp Template Approval Registry/);
   assert.match(html, /Send Platform Operational Alert/);
+  assert.match(html, /Educational Content Distribution \(ECD\)/);
   assert.doesNotMatch(html, /SENDCHAMP_API_KEY|META_WHATSAPP_ACCESS_TOKEN|TERMII_API_KEY/);
 });
 
-test('SchoolMessagingGatewayTab renders tenant communications UI and never collects provider API keys', () => {
+test('SchoolMessagingGatewayTab renders tenant communications & ECD governance UI and never collects provider API keys', () => {
   const html = renderToStaticMarkup(<SchoolMessagingGatewayTab schoolName="Crestview Academy" />);
   assert.match(html, /SMS &amp; WhatsApp Communication Console/);
   assert.match(html, /Crestview Academy/);
   assert.match(html, /Targeted 1:1 Notification/);
   assert.match(html, /Group, Class, Role &amp; Emergency Broadcast/);
   assert.match(html, /Recipient Consent &amp; Opt-Out Preferences/);
+  assert.match(html, /Educational Content Distribution \(WhatsApp ECD\)/);
   assert.doesNotMatch(html, /SENDCHAMP_API_KEY|META_WHATSAPP_ACCESS_TOKEN|TERMII_API_KEY|webhookSecret/i);
+});
+
+test('StudentF18LectureNotesLibrary renders verified WhatsApp & NDPA consent toggle without leaking secrets', () => {
+  const html = renderToStaticMarkup(
+    <StudentF18LectureNotesLibrary
+      studentId="stu-001"
+      tenantId="tenant-greenfield"
+      schoolId="school-greenfield"
+      classGrade="Primary 5"
+      academicSession="2025/2026"
+    />
+  );
+  assert.match(html, /Student Lecture Notes Library/);
+  assert.match(html, /WhatsApp Delivery &amp; Consent/);
+  assert.doesNotMatch(html, /SENDCHAMP_API_KEY|META_WHATSAPP_ACCESS_TOKEN|TERMII_API_KEY/i);
 });
 
 test('AuthModal renders real CMAG OTP controls without hardcoded Auto-fill OTP demo code', () => {

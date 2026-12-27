@@ -7,6 +7,7 @@ import {
   LogOut
 } from 'lucide-react';
 import { UserProfile } from '@/src/types';
+import { CANONICAL_LANDING_URLS } from '../../../../src/services/domainRouter';
 
 interface CurriculumFlowHeaderProps {
   currentUser: UserProfile;
@@ -70,6 +71,8 @@ export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
 
         {onViewPublicHomepage && (
           <button
+            type="button"
+            data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
             onClick={onViewPublicHomepage}
             className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800/60 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 transition-all shadow-sm hidden sm:inline-flex"
             title="View Public Education Homepage"
@@ -92,6 +95,8 @@ export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
 
         {/* Switch to Curriculum Server (Control Plane) */}
         <button
+          type="button"
+          data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
           onClick={onSwitchToServerApp}
           className="px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 hover:bg-purple-100 dark:hover:bg-purple-900/50 border border-purple-200 dark:border-purple-800/60 text-xs font-bold text-purple-700 dark:text-purple-300 flex items-center gap-1.5 transition-all shadow-sm"
           title="Switch to Curriculum Server SaaS Control Plane"

@@ -125,6 +125,20 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
   };
 
   const handleOnboardingClick = () => {
+    if (!isServer) {
+      if (onSwitchToServer) {
+        onSwitchToServer();
+        return;
+      }
+      if (onOpenUniversalOnboarding) {
+        onOpenUniversalOnboarding();
+        return;
+      }
+      if (onAction) {
+        onAction('open_server');
+      }
+      return;
+    }
     if (onOpenUniversalOnboarding) {
       onOpenUniversalOnboarding();
       return;
@@ -474,13 +488,24 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                   </button>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={handleOnboardingClick}
-                    className="text-left hover:text-white"
-                  >
-                    Onboard Your School
-                  </button>
+                  {hasServerCallback || onOpenUniversalOnboarding ? (
+                    <button
+                      type="button"
+                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                      onClick={handleOnboardingClick}
+                      className="text-left hover:text-white"
+                    >
+                      Onboard Your School
+                    </button>
+                  ) : (
+                    <a
+                      href={CANONICAL_LANDING_URLS.SERVER}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                      className="hover:text-white"
+                    >
+                      Onboard Your School
+                    </a>
+                  )}
                 </li>
               </ul>
             </div>

@@ -17,6 +17,7 @@ import { AcademicRecordsWorkspace } from '../../../src/components/AcademicRecord
 import { AcademicAnalyticsTab } from '../../../src/components/AcademicAnalyticsTab';
 import { StudentRegistersTab } from '../../../src/components/StudentRegistersTab';
 import { BiometricAttendanceTab } from '../../../src/components/BiometricAttendanceTab';
+import { AsamAdminDashboard } from '../../../src/components/AsamAdminDashboard';
 import { AccountManagementTab } from '../../../src/components/AccountManagementTab';
 import { TeacherDashboardTab } from '../../../src/components/TeacherDashboardTab';
 import { TeacherPoolTab } from '../../../src/components/TeacherPoolTab';
@@ -65,7 +66,6 @@ import { NERDC_SUBJECTS_DATABASE } from '../../../src/data/nerdcDatabase';
 import { unifiedApiClient, type AuthenticatedSessionClaims, type PlatformAdminAuthSessionResponse } from '../../../src/services/unifiedApiClient';
 import type { SchoolInstitutionalIdentity } from '../../../packages/shared-types/src/apiContracts';
 import { CurriculumFlowPublicHome } from '../../../src/components/CurriculumFlowPublicHome';
-import { SchoolRegistrationWizard } from '../../../src/components/SchoolRegistrationWizard';
 import { SchoolAdminAccessPage } from '../../../src/components/SchoolAdminAccessPage';
 import { CurriculumFlowAdminLoginGate } from './components/CurriculumFlowAdminLoginGate';
 import { CurriculumFlowOperationsConsole } from './components/CurriculumFlowOperationsConsole';
@@ -125,7 +125,6 @@ export const CurriculumFlowApp: React.FC<CurriculumFlowAppProps> = ({
   );
   const [authInitialTenantId, setAuthInitialTenantId] = useState('');
   const [pendingWorkspaceTab, setPendingWorkspaceTab] = useState<FlowNavTab | null>(null);
-  const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
   const [flowAdminSession, setFlowAdminSession] = useState<PlatformAdminAuthSessionResponse | null>(null);
   const [isCheckingFlowAuth, setIsCheckingFlowAuth] = useState(true);
   const [flowAuthErrorCode, setFlowAuthErrorCode] = useState<string | null>(null);
@@ -161,6 +160,7 @@ export const CurriculumFlowApp: React.FC<CurriculumFlowAppProps> = ({
   const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>(INITIAL_TIMETABLE_SLOTS);
   const [remedialViewMode, setRemedialViewMode] = useState<'auto' | 'evidence' | 'engine'>('auto');
   const [bursaryViewMode, setBursaryViewMode] = useState<'auto' | 'policies' | 'multi_split'>('auto');
+  const [attendanceViewMode, setAttendanceViewMode] = useState<'asam_tdaa' | 'biometric_hardware'>('asam_tdaa');
 
   const authenticatedUser: AuthenticatedSessionClaims | null = authenticatedSchool?.authenticatedUser
     ? {
@@ -653,16 +653,9 @@ const handleHash = () => {
           }}
           onOpenSchoolSignIn={handleOpenSchoolSignIn}
           onAuthenticatedSchool={handleCompleteSchoolSignIn}
-          onOpenUniversalOnboarding={() => setIsOnboardingModalOpen(true)}
+          onOpenUniversalOnboarding={handleSwitchToServer}
           onSwitchToServer={handleSwitchToServer}
         />
-
-        {isOnboardingModalOpen && (
-          <SchoolRegistrationWizard
-            isOpen={isOnboardingModalOpen}
-            onClose={() => setIsOnboardingModalOpen(false)}
-          />
-        )}
       </div>
     );
   }
@@ -863,7 +856,41 @@ const handleHash = () => {
             )}
 
             {activeTab === 'biometric_attendance' && (
-              <BiometricAttendanceTab />
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setAttendanceViewMode('asam_tdaa')}
+                    className={`px-3.5 py-2 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      attendanceViewMode === 'asam_tdaa'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Automated Staff Attendance (ASAM + TDAA)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAttendanceViewMode('biometric_hardware')}
+                    className={`px-3.5 py-2 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      attendanceViewMode === 'biometric_hardware'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Optional Biometric Terminal Provisioning
+                  </button>
+                </div>
+                {attendanceViewMode === 'asam_tdaa' ? (
+                  <AsamAdminDashboard
+                    schoolName={schoolBrand.schoolName}
+                    actorId={currentUser.id}
+                    actorName={currentUser.name}
+                  />
+                ) : (
+                  <BiometricAttendanceTab />
+                )}
+              </div>
             )}
 
             {activeTab === 'account_management' && (

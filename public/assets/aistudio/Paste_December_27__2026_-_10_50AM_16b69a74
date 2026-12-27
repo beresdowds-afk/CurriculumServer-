@@ -1,0 +1,1075 @@
+MASTER IMPLEMENTATION PROMPT
+
+CURRICULUM SERVER — CMAG EDUCATIONAL CONTENT DISTRIBUTION (ECD) UPGRADE
+
+WhatsApp-First Student Lesson Notes Delivery and Authorized Educational Messaging
+
+PROJECT: Curriculum Server / Curriculum Flow
+MODULE: Central Messaging and Authentication Gateway (CMAG)
+UPGRADE: Educational Content Distribution (ECD)
+PRIMARY CHANNEL: WhatsApp
+IMPLEMENTATION MODE: Repository-grounded inspection, architecture-preserving implementation, integration, testing and verification.
+
+---
+
+1. YOUR ROLE AND IMPLEMENTATION MANDATE
+
+Act as the Principal Software Architect, Senior Backend Engineer, Messaging Infrastructure Engineer, Application Security Engineer and Quality Assurance Lead responsible for upgrading the existing Central Messaging and Authentication Gateway (CMAG) within the Curriculum Server platform.
+
+Your assignment is to extend CMAG so that it can securely deliver teacher-approved educational materials, particularly student-facing lesson notes and lecture notes, directly to individual students through WhatsApp.
+
+The system must support individual delivery, authorized multiple-recipient delivery, class distribution, subject-based distribution and scheduled delivery.
+
+This must be implemented as a native capability of the existing Curriculum Server architecture.
+
+You are NOT being asked to build:
+
+- A new independent messaging platform.
+- A separate student database.
+- A standalone WhatsApp application.
+- A parallel authentication gateway.
+- A second notification infrastructure.
+- A replacement for Curriculum Flow's existing educational publication system.
+
+You must first understand the actual repository and reuse its existing infrastructure, services, schemas, authentication mechanisms, messaging adapters, queues, event systems, APIs and deployment architecture wherever appropriate.
+
+The objective is production-grade functionality, not a demonstration, mock-up or documentation-only implementation.
+
+2. MANDATORY INITIAL REPOSITORY INSPECTION
+
+Before modifying any file, conduct a comprehensive inspection of the existing GitHub repository.
+
+Identify and document:
+
+1. The existing CMAG implementation and its directory structure.
+2. CMAG backend services, APIs, controllers, workers and messaging engines.
+3. Existing messaging-provider adapters and their actual capabilities.
+4. Existing WhatsApp integration, if present.
+5. Existing Sendchamp, Termii or other provider integrations, if present.
+6. Existing authentication and authorization infrastructure.
+7. Existing messaging queues, event publishers, consumers and retry mechanisms.
+8. Existing delivery receipts and message-status tracking.
+9. Existing notification templates and template management.
+10. Existing credential and secrets-management mechanisms.
+11. Existing student, teacher, school, class, subject and enrollment schemas.
+12. Existing F16, F17 and F18 implementation and integration contracts.
+13. Existing unified-backend orchestration interfaces.
+14. Existing tenant-isolation and school-instance boundaries.
+15. Existing administrative interfaces and messaging configuration screens.
+16. Existing tests, migrations, deployment configurations and documentation.
+
+Search the entire repository rather than relying on directory names or documentation alone.
+
+Trace the actual execution paths from:
+
+- Teacher lesson-note creation.
+- Lecture Notes authoring through F16.
+- Student-facing publication through F18.
+- Student identity and enrollment resolution.
+- Existing CMAG message creation.
+- Provider dispatch.
+- Delivery-status processing.
+
+Establish which capabilities are implemented, partially implemented, planned, deprecated or absent.
+
+Do not mistake a documented feature for an implemented feature.
+
+Do not invent existing APIs, database tables, services, provider integrations or infrastructure.
+
+Inspection deliverable
+
+Produce an initial architecture assessment containing:
+
+- Existing CMAG architecture.
+- Existing messaging capabilities.
+- Relevant repository file paths.
+- Existing provider integrations and configuration.
+- Existing F16/F18 integration points.
+- Missing functionality.
+- Required schema changes.
+- Required API changes.
+- Required worker and queue changes.
+- Security and authorization gaps.
+- Implementation sequence.
+- Potential regressions and migration risks.
+
+Then proceed with implementation using the repository's actual architecture.
+
+Do not stop after producing the assessment unless a genuine architectural blocker requires a decision.
+
+3. PRODUCT ARCHITECTURE AND RESPONSIBILITY BOUNDARIES
+
+Implement the following responsibility model.
+
+Platform component| Authoritative responsibility
+Curriculum Flow| School, teacher, student, class, subject and enrollment context
+Teacher's Suite| Teacher-facing educational content preparation
+F16 Lecture Notes| Lecture-note authoring and preparation
+F17 Teaching Guide| Teacher-facing classroom delivery guidance
+F18 Student Lecture Notes| Student-facing publication, approval and distribution authorization
+Unified Backend| Trusted orchestration and inter-service communication
+CMAG| Messaging authorization, WhatsApp dispatch and delivery monitoring
+CS-SCME| Central secrets and cryptographic authority
+
+Preserve existing service boundaries and contracts.
+
+Do not duplicate educational content generation inside CMAG.
+
+Do not allow CMAG to independently approve, edit or publish lesson notes.
+
+CMAG must deliver the exact authorized publication received through the trusted F18 integration.
+
+Mandatory authorization distinction
+
+Implement two independent authorization layers:
+
+Layer A — Educational publication authorization (F18)
+
+F18 determines:
+
+- Whether the teacher has authority over the educational material.
+- Whether the material has been approved for publication.
+- Which school, class, subject or students may access it.
+- Whether the publication remains active.
+- Whether the teacher has withdrawn or revoked publication.
+- Whether student-facing distribution is permitted.
+
+Layer B — Messaging execution authorization (CMAG)
+
+CMAG determines:
+
+- Whether the requesting principal is authenticated.
+- Whether the caller is authorized to request distribution.
+- Whether the F18 publication authorization is valid.
+- Whether the destination student is entitled to receive the material.
+- Whether the WhatsApp destination is verified.
+- Whether applicable consent and messaging rules are satisfied.
+- Whether the message can legally and technically be dispatched.
+
+Neither authorization layer may bypass the other.
+
+4. PRIMARY FUNCTIONAL REQUIREMENT: WHATSAPP LESSON NOTES DELIVERY
+
+Implement the complete workflow below.
+
+4.1 Teacher prepares educational content
+
+A teacher prepares educational materials using the existing Teacher's Suite and Curriculum Flow interfaces.
+
+Initially support:
+
+- Teacher's Lesson Notes.
+- F16 Lecture Notes.
+- F18-approved Student Lecture Notes publications.
+
+Support additional educational content types only where their existing publication and authorization mechanisms permit distribution.
+
+4.2 Teacher authorizes publication
+
+The teacher must explicitly authorize the publication through F18.
+
+The publication record must provide the information necessary for CMAG to validate:
+
+- Publication ID.
+- Content ID and version.
+- Teacher ID.
+- School/tenant ID.
+- Subject ID.
+- Class ID, where applicable.
+- Intended recipients or authorized recipient scope.
+- Publication status.
+- Approval status.
+- Authorization timestamp.
+- Expiry or withdrawal status, where applicable.
+
+Do not assume these fields already exist. Reuse existing fields or implement appropriate additions.
+
+4.3 Recipient selection
+
+Provide authorized recipient selection through the appropriate existing Curriculum Flow or Teacher's Suite interface.
+
+Support:
+
+1. Individual student.
+2. Multiple individually selected students.
+3. Entire authorized class.
+4. Students enrolled in a particular subject.
+5. Other explicitly authorized recipient groups.
+
+Class and subject distribution must resolve into individual recipients.
+
+Do not use WhatsApp group messaging as a substitute for individual delivery.
+
+Students must receive their own messages privately.
+
+Never expose one student's telephone number, identity or educational records to another student.
+
+4.4 Individual student resolution
+
+For every recipient, resolve the student's identity through the authoritative school/student records.
+
+Verify:
+
+- Student identity.
+- School membership.
+- Class membership.
+- Subject enrollment, where applicable.
+- Publication eligibility.
+- WhatsApp number ownership and verification.
+- Applicable consent status.
+- Recipient-specific messaging preferences.
+
+Do not accept arbitrary telephone numbers submitted by an ordinary teacher as sufficient proof of student authorization.
+
+Support authorized parent or guardian WhatsApp destinations for minors, where the platform's consent and recipient-management policies permit this.
+
+Maintain a clear distinction between a student's own verified destination and an authorized guardian destination.
+
+4.5 Delivery initiation
+
+Once all authorization checks pass, CMAG creates an individual delivery job for each eligible recipient.
+
+Each job must reference:
+
+- The original publication.
+- The publication version.
+- The student or authorized guardian.
+- The school tenant.
+- The requesting teacher.
+- The selected WhatsApp provider.
+- The delivery channel.
+- The authorization decision.
+- The delivery status.
+
+A class distribution request must never become one unrestricted bulk message that bypasses individual authorization.
+
+5. WHATSAPP PROVIDER INTEGRATION
+
+Inspect the existing provider architecture and reuse its adapter pattern.
+
+Where existing integrations are available, extend them rather than creating duplicates.
+
+Primary integration
+
+Implement or extend Meta WhatsApp Business Cloud API integration as the primary WhatsApp production channel.
+
+Where an existing Sendchamp integration is implemented and configured, preserve its adapter and support it as an alternative provider.
+
+Preserve other existing messaging integrations, including Termii, where applicable.
+
+Do not assume that provider names in documentation correspond to functioning integrations.
+
+Provider requirements
+
+Implement:
+
+- Secure provider authentication.
+- Outbound text messaging.
+- Approved WhatsApp template messaging.
+- Document/PDF delivery.
+- Secure educational-content links.
+- Supported multimedia delivery.
+- Webhook-based status updates.
+- Provider error classification.
+- Rate-limit handling.
+- Exponential retry with bounded attempts.
+- Provider health monitoring.
+- Idempotent message dispatch.
+- Provider failover only where explicitly configured and safe.
+
+Do not silently switch providers where this could cause duplicate messages or violate consent, template or delivery policies.
+
+WhatsApp Business messaging rules
+
+Implement compliance with the applicable WhatsApp Business Platform policies.
+
+In particular:
+
+- Respect the customer-service messaging window.
+- Use approved message templates for business-initiated messages outside the permitted free-form messaging window.
+- Maintain required opt-in records.
+- Respect opt-outs.
+- Apply template categorization and provider requirements.
+- Handle rejected or paused templates.
+- Maintain records of template versions and approval status.
+
+Never attempt to circumvent WhatsApp messaging restrictions.
+
+6. EDUCATIONAL CONTENT DELIVERY FORMATS
+
+Support the following delivery formats.
+
+Format A: WhatsApp formatted message
+
+Deliver short educational content directly within WhatsApp where appropriate.
+
+Format B: PDF lesson note
+
+Allow approved lesson notes to be delivered as PDF documents, subject to WhatsApp's supported document limits.
+
+The document must correspond to the exact approved publication version.
+
+Format C: Secure learning link
+
+Generate a secure link to the authorized publication.
+
+The link must:
+
+- Resolve through Curriculum Flow.
+- Authenticate or securely validate the recipient.
+- Verify recipient entitlement.
+- Enforce publication status and expiry.
+- Prevent cross-school access.
+- Avoid exposing raw database identifiers or credentials.
+- Support revocation of future access.
+
+Use signed, short-lived tokens or the platform's existing secure document-access architecture.
+
+Do not create unrestricted public links to student educational materials.
+
+Format D: Multimedia educational resources
+
+Where supported, allow authorized supplementary diagrams, images and other educational resources.
+
+Ensure the main lesson note remains accessible if an optional multimedia attachment fails.
+
+7. CMAG EDUCATIONAL DISTRIBUTION ENGINE
+
+Extend the existing CMAG messaging engine to support educational content as a first-class message category.
+
+Suggested message classification:
+
+- AUTHENTICATION
+- SECURITY
+- TRANSACTIONAL
+- NOTIFICATION
+- EDUCATIONAL_CONTENT
+
+Use existing classifications where equivalent structures already exist.
+
+Create or extend the educational delivery pipeline.
+
+Required processing stages:
+
+1. Receive distribution request.
+2. Authenticate requesting service/user.
+3. Validate F18 publication authorization.
+4. Validate tenant boundaries.
+5. Resolve recipients.
+6. Validate student enrollment and eligibility.
+7. Validate WhatsApp destination and consent.
+8. Validate content version and publication status.
+9. Create idempotent delivery jobs.
+10. Enqueue authorized jobs.
+11. Dispatch through the configured provider.
+12. Receive provider webhooks.
+13. Update delivery status.
+14. Record audit events.
+15. Expose authorized delivery reports.
+
+Use durable processing infrastructure.
+
+Where the repository already uses Pub/Sub, task queues, workers or another established mechanism, extend it.
+
+Do not introduce an additional queue technology without an architectural justification.
+
+Job status model
+
+Implement a state machine appropriate to the existing architecture, with states equivalent to:
+
+- PENDING_AUTHORIZATION
+- AUTHORIZED
+- QUEUED
+- PROCESSING
+- SUBMITTED
+- SENT
+- DELIVERED
+- READ
+- FAILED
+- RETRYING
+- CANCELLED
+- REVOKED
+
+Distinguish provider acceptance, sending, delivery and reading.
+
+Do not falsely report provider acceptance as successful delivery.
+
+READ must only be recorded where the provider supplies a corresponding receipt.
+
+8. AUTHORIZATION, CONSENT AND PRIVACY
+
+This section is mandatory and must not be weakened for implementation convenience.
+
+8.1 Teacher permissions
+
+Only authorized teachers may distribute educational materials.
+
+A teacher must not distribute:
+
+- Another teacher's unpublished notes.
+- Another teacher's restricted publications.
+- Materials from another school.
+- Materials outside their authorized classes or subjects.
+
+Support explicit delegated permissions where the existing platform provides them.
+
+8.2 Student consent
+
+Implement consent and communication preference validation.
+
+For minors, accommodate appropriate parental or guardian consent and the applicable data-protection requirements.
+
+Record:
+
+- Consent subject.
+- Consenting person.
+- Relationship to student.
+- Consent scope.
+- Consent source.
+- Timestamp.
+- Status.
+- Withdrawal timestamp, where applicable.
+
+Do not infer consent from school enrollment alone.
+
+Do not assume that a parent's number is automatically authorized simply because it appears in a school record.
+
+8.3 Data protection
+
+Implement appropriate controls consistent with applicable Nigerian data-protection requirements, including the Nigeria Data Protection Act, and other applicable jurisdictions where relevant.
+
+Minimize the educational information included in WhatsApp message previews.
+
+Do not expose sensitive student information in:
+
+- WhatsApp message titles.
+- Notification previews.
+- Provider logs.
+- Error messages.
+- Unrestricted analytics.
+
+8.4 Tenant isolation
+
+Every educational delivery request must be tenant-scoped.
+
+A teacher from School A must never be able to retrieve, authorize or distribute School B's educational materials.
+
+Enforce tenant authorization at the backend/service layer, not merely in the frontend.
+
+8.5 Credential management
+
+Provider credentials must never be exposed to:
+
+- Browser applications.
+- Mobile applications.
+- Students.
+- Teachers.
+- School administrators.
+- Client-side JavaScript.
+
+Use the existing approved central secrets-management architecture and service-to-service authorization.
+
+Where CS-SCME is the designated authority, access provider credentials through its authorized service interfaces.
+
+Do not introduce local copies of central secrets or expose credentials in environment variables delivered to client applications.
+
+Do not bypass outstanding SCME deployment prerequisites or weaken the platform's OIDC security requirements.
+
+If an integration cannot safely operate because an approved secrets or identity prerequisite is unavailable, implement the necessary code and report the unresolved prerequisite without deploying an insecure workaround.
+
+9. DELIVERY MONITORING AND ADMINISTRATION
+
+Extend existing CMAG administrative capabilities to provide educational distribution monitoring.
+
+Provide authorized views for:
+
+Teachers
+
+- Publications distributed.
+- Students selected.
+- Successful deliveries.
+- Failed deliveries.
+- Pending deliveries.
+- Retry status.
+- Delivery history.
+
+School administrators
+
+- School-wide educational distribution.
+- Class and subject delivery reports.
+- Provider delivery statistics.
+- Failed-message investigations.
+- Consent and authorization audit records.
+
+Platform administrators
+
+- Provider health.
+- Messaging volume.
+- Queue health.
+- Delivery failures.
+- Retry rates.
+- Template status.
+- Operational costs.
+- Suspicious distribution activity.
+
+Enforce role-based and tenant-based access to all reports.
+
+Do not give platform-wide student information to ordinary school administrators.
+
+10. FAILURE HANDLING AND PUBLICATION REVOCATION
+
+Implement robust handling of the following situations:
+
+1. Student has no registered WhatsApp number.
+2. WhatsApp number has not been verified.
+3. Consent is missing or withdrawn.
+4. Student has left the class.
+5. Student has transferred schools.
+6. Teacher's permission has been revoked.
+7. Publication has been withdrawn.
+8. Publication has expired.
+9. WhatsApp template has been rejected.
+10. Provider is temporarily unavailable.
+11. Provider rate limits have been exceeded.
+12. Webhook delivery fails.
+13. Message dispatch times out.
+14. Duplicate requests are received.
+15. A school tenant is suspended.
+
+The system must not repeatedly send unauthorized content.
+
+Revocation behaviour
+
+If a publication is withdrawn or a recipient's authorization is revoked:
+
+- Prevent new delivery jobs.
+- Cancel queued jobs where possible.
+- Stop pending retries.
+- Revalidate authorization immediately before dispatch.
+- Record the revocation.
+- Preserve the audit history.
+
+Previously delivered WhatsApp messages cannot reliably be recalled. Do not claim otherwise.
+
+For secure learning links, enforce immediate access revocation wherever technically possible.
+
+11. DATABASE AND DATA MODEL IMPLEMENTATION
+
+Inspect the existing database architecture before designing migrations.
+
+The central Curriculum Server architecture must remain intact.
+
+Preserve the existing central Supabase PostgreSQL allocation and its established Supavisor transaction-pooling configuration.
+
+Do not create an unnecessary separate database for CMAG.
+
+Do not provision Cloud SQL or other infrastructure without an explicitly approved architectural requirement.
+
+Where necessary, introduce or extend data structures representing:
+
+- Educational publication references.
+- Publication authorization.
+- Distribution requests.
+- Individual distribution recipients.
+- Recipient consent.
+- Verified messaging destinations.
+- WhatsApp message templates.
+- Provider dispatch records.
+- Delivery receipts.
+- Retry records.
+- Revocation events.
+- Audit events.
+
+Use the existing schema naming conventions and tenancy model.
+
+Data integrity requirements
+
+- Foreign-key integrity.
+- Tenant-aware relationships.
+- Unique idempotency keys.
+- Appropriate indexes.
+- Safe migration sequencing.
+- Transactional consistency.
+- Retention and deletion policies.
+- No plaintext provider credentials.
+- No duplicate educational publications.
+
+Ensure that delivery jobs preserve the exact publication version approved by F18.
+
+Never silently substitute a newer version after authorization.
+
+12. API AND SERVICE CONTRACTS
+
+Implement or extend the APIs using the existing backend conventions.
+
+The following are functional interface requirements, not mandatory literal endpoint names.
+
+Distribution request
+
+Allow an authorized teacher or trusted platform service to initiate distribution by supplying:
+
+- Publication ID.
+- Publication version.
+- Recipient scope.
+- Explicit recipients or authorized class/subject scope.
+- Requested delivery channel.
+- Delivery format.
+- Optional scheduled delivery time.
+
+Authorization validation
+
+Provide an internal trusted interface for CMAG to validate F18 publication permissions and recipient eligibility.
+
+Delivery status
+
+Provide authorized retrieval of:
+
+- Distribution request status.
+- Individual recipient status.
+- Provider status.
+- Failure reason.
+- Retry status.
+
+Revocation
+
+Support authorized cancellation and revocation requests.
+
+Webhooks
+
+Implement authenticated provider webhook endpoints for:
+
+- Message status changes.
+- Delivery receipts.
+- Read receipts.
+- Provider errors.
+
+Verify webhook signatures and prevent replay attacks.
+
+Do not trust a webhook merely because it originates from an expected URL.
+
+Use existing API authentication and service identity conventions.
+
+13. FRONTEND IMPLEMENTATION
+
+Extend the appropriate existing Curriculum Flow and Teacher's Suite interfaces.
+
+Do not create an unrelated dashboard.
+
+Add educational distribution functionality to the existing lesson-note publication workflow.
+
+The teacher should be able to:
+
+1. Open an approved publication.
+2. Select WhatsApp as a distribution channel.
+3. Select an individual student or authorized recipient group.
+4. Review eligible recipients.
+5. See recipients who cannot receive the content and why.
+6. Confirm distribution.
+7. Schedule delivery where supported.
+8. Monitor delivery status.
+9. Inspect failures.
+10. Retry eligible failures.
+11. Cancel or revoke pending distributions where authorized.
+
+Student WhatsApp registration
+
+Where not already supported, provide a secure workflow for students or their authorized guardians to register and verify WhatsApp destinations.
+
+Use the existing authentication and verification infrastructure where possible.
+
+Do not create a separate student authentication identity merely for WhatsApp delivery.
+
+User experience
+
+Make the interface intuitive for teachers with limited technical experience.
+
+Clearly distinguish:
+
+- Eligible recipients.
+- Ineligible recipients.
+- Pending deliveries.
+- Successfully delivered messages.
+- Failed messages.
+- Revoked publications.
+
+Require explicit confirmation before initiating class-wide distribution.
+
+14. SCHEDULING AND AUTOMATION
+
+Implement scheduled educational delivery using existing platform scheduling infrastructure.
+
+Support:
+
+- Teacher-selected delivery dates.
+- Scheduled lesson-note releases.
+- Scheduled class distribution.
+- Cancellation before dispatch.
+- Authorization revalidation at dispatch time.
+
+A scheduled delivery must not preserve stale authorization indefinitely.
+
+Revalidate:
+
+- Teacher permission.
+- Publication status.
+- Student eligibility.
+- Consent.
+- WhatsApp destination.
+- Tenant status.
+
+Immediately before execution.
+
+15. TESTING AND QUALITY ASSURANCE
+
+Implement comprehensive tests.
+
+Unit tests
+
+Test:
+
+- Publication authorization.
+- Teacher permissions.
+- Student eligibility.
+- Tenant isolation.
+- WhatsApp number verification.
+- Consent validation.
+- Message formatting.
+- Provider adapter behaviour.
+- Idempotency.
+- Retry policies.
+- Revocation.
+- Webhook verification.
+
+Integration tests
+
+Test the complete integration among:
+
+- F16.
+- F18.
+- Unified Backend.
+- CMAG.
+- Student identity services.
+- Existing messaging providers.
+- Queue/worker infrastructure.
+- Delivery-status processing.
+
+End-to-end scenarios
+
+At minimum, demonstrate:
+
+Scenario 1 — Individual student
+
+A teacher prepares a lecture note, publishes it through F18, selects one authorized student and successfully delivers the note through WhatsApp.
+
+Scenario 2 — Multiple students
+
+A teacher selects multiple eligible students and each receives an independent private message.
+
+Scenario 3 — Class distribution
+
+An authorized class distribution resolves into individually validated recipients.
+
+Scenario 4 — Unauthorized student
+
+A student outside the publication's authorized recipient scope is rejected.
+
+Scenario 5 — Cross-tenant attack
+
+A teacher from another school attempts to distribute the publication. The request is denied.
+
+Scenario 6 — Unverified WhatsApp number
+
+Delivery is blocked until destination verification requirements are satisfied.
+
+Scenario 7 — Missing consent
+
+Delivery is blocked.
+
+Scenario 8 — Withdrawn publication
+
+A withdrawn publication cannot be dispatched.
+
+Scenario 9 — Duplicate request
+
+Repeated requests do not produce duplicate WhatsApp messages.
+
+Scenario 10 — Provider failure
+
+Temporary provider failure triggers controlled retry.
+
+Scenario 11 — Revocation after scheduling
+
+A scheduled delivery is stopped if authorization is withdrawn before dispatch.
+
+Scenario 12 — Delivery receipt
+
+Provider status webhooks correctly update the individual delivery record.
+
+Scenario 13 — Guardian destination
+
+An appropriately authorized guardian receives the material without exposing another student's information.
+
+Scenario 14 — Secure document link
+
+An authorized student can access the publication while an unauthorized student cannot.
+
+Regression testing
+
+Run relevant existing CMAG, authentication, notification, F16, F17, F18, unified-backend and platform tests.
+
+Do not break:
+
+- Existing OTP delivery.
+- Existing authentication messaging.
+- Existing security notifications.
+- Existing transactional messaging.
+- Existing provider integrations.
+- Existing messaging templates.
+- Existing school-instance workflows.
+
+Do not disable existing tests to obtain a passing build.
+
+16. INFRASTRUCTURE AND DEPLOYMENT GOVERNANCE
+
+Preserve the established Curriculum Server deployment architecture.
+
+Cloud Build remains the authoritative production deployment mechanism.
+
+Do not:
+
+- Introduce GitHub Actions as an alternative production deployment authority.
+- Deploy directly from the development environment.
+- Provision new Google Cloud infrastructure without approval.
+- Change service-account permissions unnecessarily.
+- Create new service identities without architectural justification.
+- expose internal CMAG services publicly.
+- weaken service-to-service OIDC authentication.
+- deploy SCME before its required security prerequisites are satisfied.
+
+Where additional Cloud Run services, workers, scheduled jobs, Pub/Sub topics, subscriptions or secrets are necessary, first determine whether existing resources can be reused.
+
+Produce an infrastructure change proposal identifying:
+
+- Resource name.
+- Purpose.
+- Region.
+- Service identity.
+- Required permissions.
+- Secret dependencies.
+- Network exposure.
+- Estimated operational implications.
+
+Do not execute privileged or destructive production changes without explicit approval.
+
+17. IMPLEMENTATION EXECUTION STRATEGY
+
+Execute the implementation in controlled phases.
+
+Phase 1 — Architecture and integration assessment
+
+Inspect the existing CMAG, F16, F18, backend and provider implementations.
+
+Phase 2 — Authorization contracts
+
+Implement the F18-to-CMAG publication and recipient authorization integration.
+
+Phase 3 — Student WhatsApp identity and consent
+
+Implement destination verification and consent enforcement.
+
+Phase 4 — Educational distribution engine
+
+Implement individual delivery jobs, durable queues, idempotency and dispatch authorization.
+
+Phase 5 — WhatsApp provider integration
+
+Implement or extend the appropriate production WhatsApp provider adapters.
+
+Phase 6 — Educational content delivery
+
+Implement formatted messages, PDFs, secure links and supported supplementary resources.
+
+Phase 7 — Frontend and administration
+
+Implement teacher distribution controls, student registration workflows and authorized monitoring interfaces.
+
+Phase 8 — Scheduling, monitoring and recovery
+
+Implement scheduled distribution, webhook processing, retries, revocation and operational monitoring.
+
+Phase 9 — Security and end-to-end verification
+
+Execute the complete testing programme and address identified defects.
+
+Phase 10 — Production-readiness certification
+
+Prepare implementation evidence, deployment requirements and outstanding approval items.
+
+These phases may be implemented incrementally, but preserve their dependency order.
+
+Do not introduce fake provider responses or simulated delivery receipts into production code.
+
+Mocks are permitted in isolated tests.
+
+18. CHANGE MANAGEMENT AND IMPLEMENTATION RULES
+
+Follow these rules throughout the assignment.
+
+1. Inspect before modifying.
+2. Reuse existing infrastructure.
+3. Preserve existing functionality.
+4. Do not duplicate existing services.
+5. Do not introduce unnecessary dependencies.
+6. Follow established repository conventions.
+7. Use type-safe implementations.
+8. Implement proper error handling.
+9. Apply secure defaults.
+10. Write migrations before depending on new schema structures.
+11. Update relevant tests.
+12. Update architecture and API documentation.
+13. Do not hardcode credentials.
+14. Do not introduce insecure fallbacks.
+15. Do not report unimplemented requirements as completed.
+16. Do not conceal failing tests.
+17. Do not silently modify unrelated modules.
+18. Do not perform production deployment without authorization.
+
+Where a genuine architectural conflict arises, document the conflict, provide the minimum-diff proposed resolution and request a decision rather than making an irreversible architectural change.
+
+19. REQUIRED IMPLEMENTATION EVIDENCE
+
+At completion, provide a detailed implementation report containing:
+
+A. Initial assessment
+
+- Existing CMAG architecture.
+- Initial functionality discovered.
+- Existing provider integrations.
+- Identified gaps.
+
+B. Files changed
+
+For every changed file, explain:
+
+- File path.
+- What was changed.
+- Why it was changed.
+- Which requirement it satisfies.
+
+C. Database changes
+
+- New or modified tables.
+- Migration files.
+- Indexes and constraints.
+- RLS and tenant-isolation controls.
+- Migration execution status.
+
+D. Backend changes
+
+- APIs implemented.
+- Service contracts.
+- Authorization mechanisms.
+- Queue and worker changes.
+- Provider adapters.
+
+E. Frontend changes
+
+- Teacher distribution interface.
+- Recipient selection.
+- Student WhatsApp registration.
+- Delivery monitoring.
+
+F. Security verification
+
+Provide evidence for:
+
+- Tenant isolation.
+- Teacher authorization.
+- F18 publication authorization.
+- Student eligibility.
+- Consent.
+- Destination verification.
+- Credential protection.
+- Webhook authentication.
+- Revocation.
+
+G. Testing evidence
+
+Report actual:
+
+- Test commands.
+- Number of tests executed.
+- Passed tests.
+- Failed tests.
+- Skipped tests.
+- Build results.
+- Integration-test results.
+- End-to-end results.
+
+H. Infrastructure requirements
+
+List required production resources and configuration changes.
+
+Separate implemented infrastructure configuration from resources merely proposed or awaiting approval.
+
+I. Outstanding blockers
+
+Identify all unresolved issues, external credentials, WhatsApp Business verification requirements, template approvals, OIDC prerequisites and other dependencies.
+
+J. Production-readiness verdict
+
+Use one of the following statuses:
+
+- IMPLEMENTATION COMPLETE — TESTS PASSED.
+- IMPLEMENTATION COMPLETE — EXTERNAL CONFIGURATION PENDING.
+- IMPLEMENTATION PARTIALLY COMPLETE.
+- BLOCKED BY ARCHITECTURAL DEPENDENCY.
+- NOT PRODUCTION READY.
+
+Never declare production readiness solely because the frontend builds or unit tests pass.
+
+20. FINAL ACCEPTANCE CRITERIA
+
+The CMAG upgrade will only be considered functionally complete when the following workflow is demonstrated:
+
+1. A teacher prepares a lesson note or lecture note.
+2. The material is published and approved through F18.
+3. The teacher selects an individual student.
+4. The platform verifies the teacher's authority.
+5. F18 confirms the publication authorization.
+6. CMAG verifies the student's eligibility.
+7. The platform verifies the WhatsApp destination and applicable consent.
+8. CMAG creates an idempotent individual delivery job.
+9. The appropriate WhatsApp provider receives the authorized request.
+10. The student receives the correct approved educational material privately.
+11. The delivery status is recorded accurately.
+12. The teacher can inspect the delivery result.
+13. The complete transaction is auditable.
+14. Unauthorized recipients and cross-tenant requests are rejected.
+15. Revoked or withdrawn publications cannot be dispatched through pending jobs or retries.
+
+The system must also support expansion from individual delivery to authorized class-wide and scheduled distribution without weakening the security model.
+
+---
+
+FINAL DIRECTIVE
+
+Proceed with the CMAG Educational Content Distribution upgrade as a native extension of the existing Curriculum Server platform.
+
+Your highest priorities are:
+
+1. Architectural compatibility.
+2. Correct F18 publication integration.
+3. Individual student authorization.
+4. WhatsApp delivery reliability.
+5. Tenant isolation and privacy.
+6. Preservation of existing CMAG capabilities.
+7. Verifiable implementation and testing.
+
+Do not substitute a new architecture for the existing one simply because it is easier to implement.
+
+Do not stop at a technical proposal when the repository contains sufficient infrastructure to implement the requirement.
+
+Implement the changes, run the relevant tests, resolve regressions, and provide evidence for every completed requirement.
+
+The ultimate deliverable is a secure, operationally integrated CMAG capability through which teachers can distribute their approved lesson notes to individual students using WhatsApp, with independently verified authorization and auditable delivery records.

@@ -460,5 +460,102 @@ export const teachersSuiteClient = {
       token: ''
     });
     return res.publications;
+  },
+
+  // CMAG Educational Content Distribution (ECD)
+  async previewEcdDistribution(
+    payload: import('../../packages/shared-types/src/apiContracts').CmagEcdPreviewRequest & { tenantId?: string }
+  ): Promise<import('../../packages/shared-types/src/apiContracts').CmagEcdPreviewResponse> {
+    const res = await apiRequest<{
+      data: import('../../packages/shared-types/src/apiContracts').CmagEcdPreviewResponse;
+    }>('/api/v1/messaging/ecd/preview', { method: 'POST', body: payload });
+    return res.data;
+  },
+
+  async createEcdDistribution(
+    payload: import('../../packages/shared-types/src/apiContracts').CmagEcdCreateDistributionRequest & { tenantId?: string }
+  ): Promise<import('../../packages/shared-types/src/apiContracts').CmagEcdDistributionRecord> {
+    const res = await apiRequest<{
+      data: import('../../packages/shared-types/src/apiContracts').CmagEcdDistributionRecord;
+    }>('/api/v1/messaging/ecd/distributions', { method: 'POST', body: payload });
+    return res.data;
+  },
+
+  async listEcdDistributions(
+    params?: { publicationId?: string; tenantId?: string }
+  ): Promise<import('../../packages/shared-types/src/apiContracts').CmagEcdDistributionRecord[]> {
+    const qs = new URLSearchParams(
+      Object.entries(params || {}).filter(([, v]) => Boolean(v)) as Array<[string, string]>
+    ).toString();
+    const res = await apiRequest<{
+      data: import('../../packages/shared-types/src/apiContracts').CmagEcdDistributionRecord[];
+    }>(`/api/v1/messaging/ecd/distributions${qs ? `?${qs}` : ''}`);
+    return res.data;
+  },
+
+  async revokeEcdDistribution(distributionId: string, reason: string): Promise<Record<string, unknown>> {
+    const res = await apiRequest<{ data: Record<string, unknown> }>(
+      `/api/v1/messaging/ecd/distributions/${encodeURIComponent(distributionId)}/revoke`,
+      { method: 'POST', body: { reason } }
+    );
+    return res.data;
+  },
+
+  async retryEcdRecipientJob(
+    jobId: string
+  ): Promise<import('../../packages/shared-types/src/apiContracts').CmagEcdRecipientJobRecord> {
+    const res = await apiRequest<{
+      data: import('../../packages/shared-types/src/apiContracts').CmagEcdRecipientJobRecord;
+    }>(`/api/v1/messaging/ecd/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST', body: {} });
+    return res.data;
+  },
+
+  async registerEcdDestination(payload: {
+    tenantId: string;
+    schoolId: string;
+    studentId: string;
+    destinationOwnerType: 'student' | 'guardian';
+    guardianId?: string | null;
+    guardianRelationship?: string | null;
+    phoneE164: string;
+  }): Promise<{
+    destination: import('../../packages/shared-types/src/apiContracts').CmagEcdDestinationRecord;
+    verificationChallengeId: string;
+  }> {
+    const res = await apiRequest<{
+      data: {
+        destination: import('../../packages/shared-types/src/apiContracts').CmagEcdDestinationRecord;
+        verificationChallengeId: string;
+      };
+    }>('/api/v1/messaging/ecd/destinations/register', { method: 'POST', body: payload });
+    return res.data;
+  },
+
+  async verifyEcdDestination(payload: {
+    tenantId: string;
+    destinationId: string;
+    verificationCode: string;
+  }): Promise<import('../../packages/shared-types/src/apiContracts').CmagEcdDestinationRecord> {
+    const res = await apiRequest<{
+      data: import('../../packages/shared-types/src/apiContracts').CmagEcdDestinationRecord;
+    }>('/api/v1/messaging/ecd/destinations/verify', { method: 'POST', body: payload });
+    return res.data;
+  },
+
+  async recordEcdConsent(payload: {
+    tenantId: string;
+    schoolId: string;
+    studentId: string;
+    consentingPersonId: string;
+    consentingPersonName: string;
+    relationshipToStudent: 'self' | 'mother' | 'father' | 'legal_guardian' | 'sponsor' | 'authorized_guardian';
+    destinationId?: string | null;
+    channel?: 'whatsapp' | 'sms' | 'email';
+    consentSource: 'student_portal' | 'guardian_portal' | 'school_admin_verified_form' | 'whatsapp_opt_in';
+  }): Promise<import('../../packages/shared-types/src/apiContracts').CmagEcdConsentRecord> {
+    const res = await apiRequest<{
+      data: import('../../packages/shared-types/src/apiContracts').CmagEcdConsentRecord;
+    }>('/api/v1/messaging/ecd/consents', { method: 'POST', body: payload });
+    return res.data;
   }
 };

@@ -4,6 +4,7 @@ import {
   NotificationProviders,
   type ProviderTransport
 } from '../notifications/providers';
+export type { ProviderTransport };
 import type {
   DeploymentEnvironment,
   MessageLifecycleState,
@@ -422,12 +423,29 @@ export class SendchampProviderAdapter implements MessagingProviderAdapter {
           template_code: request.template.providerTemplateId || request.template.name,
           custom_data: request.template.variables || {}
         }
-      : {
-          sender: sender.replace(/^\+/, ''),
-          recipient: [request.to.slice(1)],
-          type: 'text',
-          message: request.message
-        };
+      : request.document
+        ? {
+            sender: sender.replace(/^\+/, ''),
+            recipient: [request.to.slice(1)],
+            type: 'document',
+            link: request.document.link,
+            filename: request.document.filename,
+            message: request.document.caption || request.message
+          }
+        : request.media
+          ? {
+              sender: sender.replace(/^\+/, ''),
+              recipient: [request.to.slice(1)],
+              type: request.media.mediaType,
+              link: request.media.link,
+              message: request.media.caption || request.message
+            }
+          : {
+              sender: sender.replace(/^\+/, ''),
+              recipient: [request.to.slice(1)],
+              type: 'text',
+              message: request.message
+            };
 
     try {
       const res = await fetchWithTimeout(transport, `${base}/api/v1/whatsapp/message/send`, {
@@ -621,6 +639,44 @@ export class SendchampProviderAdapter implements MessagingProviderAdapter {
   getRateLimitInfo = extractRateLimit;
 }
 
+const META_MAX_DOCUMENT_BYTES = 100 * 1024 * 1024; // Meta WhatsApp Cloud API 100 MB PDF limit
+const META_MAX_IMAGE_BYTES = 5 * 1024 * 1024; // Meta WhatsApp Cloud API 5 MB image limit
+const META_MAX_AUDIO_BYTES = 16 * 1024 * 1024; // Meta WhatsApp Cloud API 16 MB audio limit
+
+function isSafeHttpsUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function classifyMetaGraphError(
+  metaErrorCode: number | string | undefined,
+  httpStatus?: number
+): { category: ProviderFailureCategory; retryable: boolean; code: string } {
+  const numeric = typeof metaErrorCode === 'number' ? metaErrorCode : Number(metaErrorCode);
+  if (numeric === 190 || httpStatus === 401 || httpStatus === 403) {
+    return { category: 'credentials_invalid', retryable: false, code: `meta_${numeric || httpStatus || 'auth'}` };
+  }
+  if (numeric === 130429 || numeric === 80007 || numeric === 4 || numeric === 613 || httpStatus === 429) {
+    return { category: 'rate_limited', retryable: true, code: `meta_${numeric || 429}_rate_limited` };
+  }
+  if (numeric === 132000 || numeric === 132001 || numeric === 132015 || numeric === 132016) {
+    return { category: 'template_unapproved', retryable: false, code: `meta_${numeric}_template_error` };
+  }
+  if (numeric === 131026 || numeric === 131047 || numeric === 131051 || numeric === 131021) {
+    return { category: 'recipient_unreachable', retryable: false, code: `meta_${numeric}_recipient_unreachable` };
+  }
+  if (httpStatus !== undefined && httpStatus >= 500) {
+    return { category: 'provider_unavailable', retryable: true, code: `meta_http_${httpStatus}` };
+  }
+  const fallback = defaultClassifyFailure(String(metaErrorCode || 'provider_rejected'), httpStatus);
+  return { ...fallback, code: metaErrorCode ? `meta_${metaErrorCode}` : 'provider_rejected' };
+}
+
 export class MetaWhatsAppProviderAdapter implements MessagingProviderAdapter {
   readonly id = 'meta_whatsapp';
   readonly displayName = 'Meta WhatsApp Business Cloud API';
@@ -646,6 +702,11 @@ export class MetaWhatsAppProviderAdapter implements MessagingProviderAdapter {
   validateTemplate(template: WhatsAppTemplatePayload): { valid: boolean; reason?: string } {
     if (!singleLine(template.name, 512) || !singleLine(template.locale, 20) || template.approved !== true) {
       return { valid: false, reason: 'Approved Meta WhatsApp template name and locale are required.' };
+    }
+    if (template.headerDocument) {
+      if (!isSafeHttpsUrl(template.headerDocument.link) || !singleLine(template.headerDocument.filename, 180)) {
+        return { valid: false, reason: 'Template header document requires a valid HTTPS link and filename.' };
+      }
     }
     return { valid: true };
   }
@@ -715,73 +776,223 @@ export class MetaWhatsAppProviderAdapter implements MessagingProviderAdapter {
         errorCode: 'invalid_request', failureCategory: 'invalid_request', retryable: false
       };
     }
-    if (request.template && !this.validateTemplate(request.template).valid) {
+
+    // Enforce WhatsApp Business 24-hour customer-service window rule when requested
+    if (request.requireTemplateOutsideWindow && !request.customerServiceWindowOpen && !request.template) {
       return {
-        accepted: false, lifecycleState: 'failed', providerId: this.id,
-        errorCode: 'template_not_approved', failureCategory: 'template_unapproved', retryable: false
+        accepted: false,
+        lifecycleState: 'failed',
+        providerId: this.id,
+        errorCode: 'whatsapp_template_required_outside_24h_window',
+        errorMessage: 'Business-initiated WhatsApp delivery outside the 24-hour customer service window requires an approved Meta template.',
+        failureCategory: 'template_unapproved',
+        retryable: false
       };
     }
-    const base = config.baseUrl.replace(/\/+$/, '');
-    const body = request.template
-      ? {
-          messaging_product: 'whatsapp',
-          to: request.to.slice(1),
-          type: 'template',
-          template: {
-            name: request.template.name,
-            language: { code: request.template.locale },
-            ...(request.template.variables
-              ? {
-                  components: [{
-                    type: 'body',
-                    parameters: Object.values(request.template.variables).map(text => ({ type: 'text', text }))
-                  }]
-                }
-              : {})
-          }
-        }
-      : {
-          messaging_product: 'whatsapp',
-          to: request.to.slice(1),
-          type: 'text',
-          text: { body: request.message }
-        };
-    try {
-      const res = await fetchWithTimeout(transport, `${base}/v19.0/${encodeURIComponent(config.credentials.phoneNumberId!)}/messages`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${config.credentials.apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-      }, this.timeoutMs);
-      if (!res.ok) {
-        const classified = this.classifyFailure('provider_rejected', res.status);
+
+    if (request.template) {
+      const tplCheck = this.validateTemplate(request.template);
+      if (!tplCheck.valid) {
         return {
           accepted: false, lifecycleState: 'failed', providerId: this.id,
-          providerResponseCode: String(res.status),
-          errorCode: 'provider_rejected', failureCategory: classified.category, retryable: classified.retryable
+          errorCode: 'template_not_approved', errorMessage: tplCheck.reason,
+          failureCategory: 'template_unapproved', retryable: false
         };
       }
+    }
+
+    const base = config.baseUrl.replace(/\/+$/, '');
+    let body: Record<string, unknown>;
+
+    if (request.template) {
+      const components: Array<Record<string, unknown>> = [];
+      if (request.template.headerDocument) {
+        components.push({
+          type: 'header',
+          parameters: [{
+            type: 'document',
+            document: {
+              link: request.template.headerDocument.link,
+              filename: request.template.headerDocument.filename
+            }
+          }]
+        });
+      }
+      if (request.template.variables && Object.keys(request.template.variables).length > 0) {
+        components.push({
+          type: 'body',
+          parameters: Object.values(request.template.variables).map(text => ({
+            type: 'text',
+            text: String(text).slice(0, 1024)
+          }))
+        });
+      }
+      if (request.template.buttonUrlSuffix) {
+        components.push({
+          type: 'button',
+          sub_type: 'url',
+          index: '0',
+          parameters: [{ type: 'text', text: request.template.buttonUrlSuffix.slice(0, 512) }]
+        });
+      }
+      body = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: request.to.slice(1),
+        type: 'template',
+        template: {
+          name: request.template.name,
+          language: { code: request.template.locale },
+          ...(components.length > 0 ? { components } : {})
+        }
+      };
+    } else if (request.document) {
+      if (!isSafeHttpsUrl(request.document.link) || !singleLine(request.document.filename, 180)) {
+        return {
+          accepted: false, lifecycleState: 'failed', providerId: this.id,
+          errorCode: 'invalid_document_attachment', errorMessage: 'PDF document delivery requires a valid HTTPS link and filename.',
+          failureCategory: 'invalid_request', retryable: false
+        };
+      }
+      if (request.document.byteLength !== undefined && request.document.byteLength > META_MAX_DOCUMENT_BYTES) {
+        return {
+          accepted: false, lifecycleState: 'failed', providerId: this.id,
+          errorCode: 'document_exceeds_whatsapp_limit', errorMessage: 'PDF document exceeds Meta WhatsApp 100 MB document size limit.',
+          failureCategory: 'invalid_request', retryable: false
+        };
+      }
+      body = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: request.to.slice(1),
+        type: 'document',
+        document: {
+          link: request.document.link,
+          filename: request.document.filename,
+          ...(request.document.caption ? { caption: request.document.caption.slice(0, 1024) } : {})
+        }
+      };
+    } else if (request.media) {
+      if (!isSafeHttpsUrl(request.media.link)) {
+        return {
+          accepted: false, lifecycleState: 'failed', providerId: this.id,
+          errorCode: 'invalid_media_attachment', errorMessage: 'Media attachment requires a valid HTTPS URL.',
+          failureCategory: 'invalid_request', retryable: false
+        };
+      }
+      const maxBytes = request.media.mediaType === 'image'
+        ? META_MAX_IMAGE_BYTES
+        : request.media.mediaType === 'audio'
+          ? META_MAX_AUDIO_BYTES
+          : META_MAX_DOCUMENT_BYTES;
+      if (request.media.byteLength !== undefined && request.media.byteLength > maxBytes) {
+        return {
+          accepted: false, lifecycleState: 'failed', providerId: this.id,
+          errorCode: 'media_exceeds_whatsapp_limit', errorMessage: `Media attachment exceeds WhatsApp ${request.media.mediaType} size limit.`,
+          failureCategory: 'invalid_request', retryable: false
+        };
+      }
+      const mediaPayload: Record<string, unknown> = { link: request.media.link };
+      if (request.media.caption && request.media.mediaType !== 'audio') {
+        mediaPayload.caption = request.media.caption.slice(0, 1024);
+      }
+      if (request.media.filename && request.media.mediaType === 'document') {
+        mediaPayload.filename = request.media.filename.slice(0, 180);
+      }
+      body = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: request.to.slice(1),
+        type: request.media.mediaType,
+        [request.media.mediaType]: mediaPayload
+      };
+    } else {
+      body = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: request.to.slice(1),
+        type: 'text',
+        text: { preview_url: false, body: request.message.slice(0, 4096) }
+      };
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${config.credentials.apiKey}`,
+        'Content-Type': 'application/json'
+      };
+      if (request.idempotencyKey) {
+        headers['X-Idempotency-Key'] = request.idempotencyKey;
+      }
+      const res = await fetchWithTimeout(transport, `${base}/v19.0/${encodeURIComponent(config.credentials.phoneNumberId!)}/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body)
+      }, this.timeoutMs);
       const data = await res.json().catch(() => null) as Record<string, unknown> | null;
-      const msgId = data?.messages?.[0]?.id;
+      const rate = extractRateLimit(headersObject(res));
+      if (!res.ok) {
+        const metaErr = (data?.error && typeof data.error === 'object' ? data.error : null) as Record<string, unknown> | null;
+        const classified = classifyMetaGraphError(
+          (metaErr?.code as number | string | undefined),
+          res.status
+        );
+        return {
+          accepted: false,
+          lifecycleState: 'failed',
+          providerId: this.id,
+          providerResponseCode: String(res.status),
+          errorCode: classified.code,
+          errorMessage: typeof metaErr?.message === 'string' ? metaErr.message.slice(0, 220) : `Meta Graph HTTP ${res.status}`,
+          failureCategory: classified.category,
+          retryable: classified.retryable,
+          ...(rate.remaining !== undefined ? { rateLimitRemaining: rate.remaining } : {}),
+          ...(rate.resetAt ? { rateLimitResetAt: rate.resetAt } : {})
+        };
+      }
+      const messages = Array.isArray(data?.messages) ? (data.messages as Array<Record<string, unknown>>) : [];
+      const msgId = messages[0]?.id;
       return {
         accepted: true,
         lifecycleState: 'provider_accepted',
         providerId: this.id,
         ...(singleLine(msgId, 256) ? { providerMessageId: msgId } : {}),
         ...this.getUsageAndCost('whatsapp', 1),
-        retryable: false
+        retryable: false,
+        ...(rate.remaining !== undefined ? { rateLimitRemaining: rate.remaining } : {}),
+        ...(rate.resetAt ? { rateLimitResetAt: rate.resetAt } : {})
       };
-    } catch {
+    } catch (error) {
+      const timeout = (error as Error)?.message === 'PROVIDER_TIMEOUT';
       return {
         accepted: false, lifecycleState: 'failed', providerId: this.id,
-        errorCode: 'transport_error', failureCategory: 'provider_unavailable', retryable: true
+        errorCode: timeout ? 'provider_timeout' : 'transport_error',
+        failureCategory: timeout ? 'network_timeout' : 'provider_unavailable',
+        retryable: true
       };
     }
   }
 
   async getDeliveryStatus(): Promise<ProviderStatusOutcome | null> { return null; }
+
+  verifyWebhookChallenge(
+    query: Record<string, unknown>,
+    verifyToken: string
+  ): { valid: boolean; challenge?: string; reason?: string } {
+    if (!verifyToken) return { valid: false, reason: 'WEBHOOK_VERIFY_TOKEN_NOT_CONFIGURED' };
+    const mode = typeof query['hub.mode'] === 'string' ? query['hub.mode'] : '';
+    const token = typeof query['hub.verify_token'] === 'string' ? query['hub.verify_token'] : '';
+    const challenge = typeof query['hub.challenge'] === 'string' ? query['hub.challenge'] : '';
+    if (mode !== 'subscribe' || !challenge) {
+      return { valid: false, reason: 'INVALID_WEBHOOK_CHALLENGE' };
+    }
+    const a = Buffer.from(token);
+    const b = Buffer.from(verifyToken);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      return { valid: false, reason: 'WEBHOOK_VERIFY_TOKEN_MISMATCH' };
+    }
+    return { valid: true, challenge };
+  }
 
   verifyWebhookSignature(
     headers: Record<string, string | string[] | undefined>,
@@ -805,24 +1016,49 @@ export class MetaWhatsAppProviderAdapter implements MessagingProviderAdapter {
   normalizeWebhookEvent(payload: unknown): NormalizedWebhookEvent | null {
     if (!payload || typeof payload !== 'object') return null;
     const obj = payload as Record<string, unknown>;
-    const statusObj = obj?.entry?.[0]?.changes?.[0]?.value?.statuses?.[0];
+    const entries = Array.isArray(obj.entry) ? (obj.entry as Array<Record<string, unknown>>) : [];
+    const changes = Array.isArray(entries[0]?.changes) ? (entries[0].changes as Array<Record<string, unknown>>) : [];
+    const value = (changes[0]?.value && typeof changes[0].value === 'object'
+      ? changes[0].value
+      : null) as Record<string, unknown> | null;
+    const statuses = Array.isArray(value?.statuses) ? (value.statuses as Array<Record<string, unknown>>) : [];
+    const statusObj = statuses[0];
     if (!statusObj || !singleLine(statusObj.id, 256)) return null;
     const lifecycleState = normalizeProviderLifecycle(statusObj.status);
-    const tsMs = parseTimestampMs(statusObj.timestamp);
+    const tsMs = parseTimestampMs(
+      typeof statusObj.timestamp === 'string' || typeof statusObj.timestamp === 'number'
+        ? String(statusObj.timestamp)
+        : undefined
+    );
+    const errors = Array.isArray(statusObj.errors) ? (statusObj.errors as Array<Record<string, unknown>>) : [];
+    const firstErr = errors[0];
+    const errorCode = firstErr?.code !== undefined ? `meta_${String(firstErr.code)}` : undefined;
     return {
       providerId: this.id,
-      providerEventId: `${statusObj.id}:${statusObj.status}:${statusObj.timestamp || ''}`,
+      providerEventId: `${String(statusObj.id)}:${String(statusObj.status || '')}:${String(statusObj.timestamp || '')}`,
       providerMessageId: String(statusObj.id),
       channel: 'whatsapp',
       lifecycleState,
+      ...(errorCode ? { errorCode } : {}),
       occurredAt: tsMs !== null ? new Date(tsMs) : new Date(),
-      summary: { status: lifecycleState }
+      summary: {
+        status: lifecycleState,
+        ...(errorCode ? { errorCode } : {}),
+        ...(typeof firstErr?.title === 'string' ? { errorTitle: firstErr.title.slice(0, 120) } : {})
+      }
     };
   }
 
-  classifyFailure = defaultClassifyFailure;
+  classifyFailure(errorCode: string, httpStatus?: number) {
+    const match = /^meta_(\d+)/.exec(errorCode);
+    if (match) {
+      const res = classifyMetaGraphError(Number(match[1]), httpStatus);
+      return { category: res.category, retryable: res.retryable };
+    }
+    return defaultClassifyFailure(errorCode, httpStatus);
+  }
   isRetryable(errorCode: string, httpStatus?: number) {
-    return defaultClassifyFailure(errorCode, httpStatus).retryable;
+    return this.classifyFailure(errorCode, httpStatus).retryable;
   }
   async checkHealth(channel: 'sms' | 'whatsapp', config: ProviderConfigRecord, transport?: ProviderTransport) {
     if (channel !== 'whatsapp') {
@@ -1068,6 +1304,7 @@ export function buildEnvProviderConfigs(env: NodeJS.ProcessEnv = process.env): P
       credentials: {
         apiKey: env.META_WHATSAPP_ACCESS_TOKEN,
         webhookSecret: env.META_WHATSAPP_APP_SECRET,
+        webhookVerifyToken: env.META_WHATSAPP_WEBHOOK_VERIFY_TOKEN,
         wabaId: env.META_WHATSAPP_WABA_ID,
         phoneNumberId: env.META_WHATSAPP_PHONE_NUMBER_ID,
         whatsappSender: env.META_WHATSAPP_PHONE_NUMBER_ID,

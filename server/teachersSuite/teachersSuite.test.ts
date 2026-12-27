@@ -555,7 +555,25 @@ test('End-to-end F16, F17, PDF, F18 publication, strict student isolation, withd
     (err: unknown) => err instanceof TeachersSuiteContentError && err.code === 'F18_STUDENT_ACCESS_DENIED'
   );
 
-  // 6. Optional WhatsApp distribution via CMAG channel
+  // 6. Optional WhatsApp distribution via CMAG channel (fails closed if unwired; dispatches when wired)
+  await assert.rejects(
+    () =>
+      content.distributeF18ViaWhatsApp(authA.sessionToken, {
+        publicationId: pub.publicationId,
+        recipients: [{ studentId: 'stu-001', displayName: 'David K.', phoneE164: '+2348012345678' }]
+      }),
+    (err: unknown) => err instanceof TeachersSuiteContentError && err.code === 'F18_CMAG_ECD_NOT_CONFIGURED'
+  );
+
+  content.setWhatsAppDispatchPort({
+    async dispatchPublicationNotice(payload) {
+      return {
+        status: 'queued',
+        cmagMessageIds: payload.recipients.map(r => `cmag_test_${r.studentId}`)
+      };
+    }
+  });
+
   const waDist = await content.distributeF18ViaWhatsApp(authA.sessionToken, {
     publicationId: pub.publicationId,
     recipients: [

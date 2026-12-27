@@ -10,6 +10,7 @@ import {
 import { ServerNavTab } from './CurriculumServerSidebar';
 import { PwaSyncIndicator } from '../../../../src/components/PwaSyncIndicator';
 import type { PlatformAdminAuthSessionResponse } from '../../../../src/services/unifiedApiClient';
+import { CANONICAL_LANDING_URLS } from '../../../../src/services/domainRouter';
 
 interface CurriculumServerHeaderProps {
   activeTab: ServerNavTab;
@@ -94,6 +95,8 @@ export const CurriculumServerHeader: React.FC<CurriculumServerHeaderProps> = ({
       <div className="flex items-center gap-2.5 shrink-0">
         {onViewPublicHomepage && (
           <button
+            type="button"
+            data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
             onClick={onViewPublicHomepage}
             className="px-3 py-1.5 rounded-xl bg-purple-950/80 hover:bg-purple-900 border border-purple-700/80 text-purple-300 text-xs font-bold transition-all shadow-sm hidden lg:inline-flex"
             title="View Public Corporate Homepage"

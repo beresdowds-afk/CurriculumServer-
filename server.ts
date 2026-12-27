@@ -77,6 +77,7 @@ import {
 } from './server/scme';
 import { createTeachersSuiteRouter, createTeachersSuiteRuntime } from './server/teachersSuite/teachersSuiteRoutes';
 import { createF19Router, createF19Runtime } from './server/f19Assignments/f19Routes';
+import { createAsamRouter, createAsamRuntime } from './server/asam/asamRoutes';
 import { proxyBillingPaymentsRequest } from './server/billingPaymentsProxy';
 import {
   expressGlobalErrorHandler,
@@ -157,6 +158,9 @@ import { authenticateAiRequest } from './server/ai/authAndEntitlement';
 import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './server/ai/modelConfig';
 import { AiGatewayError, type AuthenticatedAiCaller } from './server/ai/types';
 import { createCmagRouters, buildCmagSystemWorkerPrincipal } from './server/messaging/routes';
+import { createCmagScmeCredentialResolver } from './server/messaging/cmagScmeCredentials';
+import { CmagEducationalDistributionService } from './server/messaging/educationalDistributionService';
+import { createCmagEcdRouters } from './server/messaging/educationalDistributionRoutes';
 import {
   clearSiratAuthCookies,
   createSiratAuthRouter,
@@ -10150,8 +10154,73 @@ app.use(
 const teachersSuiteRuntime = createTeachersSuiteRuntime();
 app.use('/api/v1', createTeachersSuiteRouter(teachersSuiteRuntime));
 
+let cachedCmagEcdService: CmagEducationalDistributionService | null = null;
+function getCmagEcdService(): CmagEducationalDistributionService | null {
+  if (!postgresRuntime.configured) return null;
+  if (!cachedCmagEcdService) {
+    const deliveryEngine = cmagRouters.getDeliveryEngine();
+    if (embeddedScmeService) {
+      deliveryEngine.setScmeCredentialResolver(createCmagScmeCredentialResolver(embeddedScmeService));
+    }
+    cachedCmagEcdService = new CmagEducationalDistributionService({
+      pool: postgresRuntime.getPool(),
+      deliveryEngine,
+      f18ContentService: teachersSuiteRuntime.contentService
+    });
+  }
+  return cachedCmagEcdService;
+}
+
+teachersSuiteRuntime.contentService.setWhatsAppDispatchPort({
+  async dispatchPublicationNotice(input) {
+    const ecdService = getCmagEcdService();
+    if (!ecdService) {
+      throw new Error('CMAG_ECD_DATABASE_UNAVAILABLE');
+    }
+    const pub = teachersSuiteRuntime.contentService.getF18PublicationById(input.publicationId);
+    const principal = createVerifiedTenantPrincipal({
+      valid: true,
+      context: {
+        tenantId: input.tenantId,
+        userId: pub?.ownerCsuid || 'f18_teacher',
+        role: 'teacher',
+        permissions: ['messaging.ecd.distribute', 'messaging.ecd.monitor', 'messaging.ecd.revoke']
+      } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
+    });
+    const result = await ecdService.createEducationalDistribution(principal, pub?.ownerCsuid || 'f18_teacher', {
+      publicationId: input.publicationId,
+      publicationVersion: pub?.publicationVersion,
+      recipientScope: 'multiple_students',
+      studentIds: input.recipients.map(r => r.studentId),
+      channel: 'whatsapp',
+      deliveryFormat: 'whatsapp_formatted',
+      customNoteSummary: input.portalAccessSummary
+    });
+    const jobIds = (result.distribution.jobs || [])
+      .filter(j => j.outboxId)
+      .map(j => j.outboxId as string);
+    return {
+      status: jobIds.length > 0 ? 'queued' : 'failed',
+      cmagMessageIds: jobIds
+    };
+  }
+});
+
+const cmagEcdRouters = createCmagEcdRouters({
+  getEcdService: getCmagEcdService,
+  f0IdentityService: teachersSuiteRuntime.f0Identity,
+  requirePlatformAdmin: authorizationMiddleware.platformAdministrator,
+  requireTenantPermission: permission => authorizationMiddleware.requirePermission(permission)
+});
+app.use('/api/v1/messaging/ecd', cmagEcdRouters.tenantEcdRouter);
+app.use('/api/v1/platform/messaging/ecd', cmagEcdRouters.platformEcdRouter);
+app.use('/api/v1', cmagEcdRouters.secureLinkRouter);
+
 const f19Runtime = createF19Runtime({ seedDemoSchool: true });
 app.use('/api/v1', createF19Router(f19Runtime));
+
+const asamRuntime = createAsamRuntime({ seedDemoSchool: true });
+app.use('/api/v1', createAsamRouter(asamRuntime));
 
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS
@@ -10503,6 +10572,30 @@ async function startServer() {
         return;
       }
       res.setHeader('X-Curriculum-App', 'curriculum_server');
+
+      // Reject obsolete default Vite cache URLs instead of returning SPA HTML fallback
+      if (req.path.startsWith('/node_modules/.vite/')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.status(404).type('text/plain').send('Obsolete Vite cache asset; reload page.');
+        return;
+      }
+
+      // Prevent stale browser/proxy caches from serving old ESM transforms referencing outdated dep hashes
+      const isImmutablePrebundledDep = req.path.includes('/.vite-curriculum-server/deps/') && typeof req.query.v === 'string';
+      if (!isImmutablePrebundledDep) {
+        delete req.headers['if-none-match'];
+        delete req.headers['if-modified-since'];
+        const originalSetHeader = res.setHeader.bind(res);
+        res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+          if (name.toLowerCase() === 'cache-control') {
+            return originalSetHeader(name, 'no-store, no-cache, must-revalidate');
+          }
+          return originalSetHeader(name, value);
+        }) as typeof res.setHeader;
+        originalSetHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        originalSetHeader('Pragma', 'no-cache');
+      }
+
       if (viteServerRef) {
         viteServerRef.middlewares(req, res, next);
         return;

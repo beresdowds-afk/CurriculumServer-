@@ -13,6 +13,7 @@ import type { SchoolInstitutionalIdentity } from '../../../packages/shared-types
 import { InstanceHomepageContainer } from '../../../src/components/InstanceHomepageContainer';
 import { SchoolAdminAccessPage } from '../../../src/components/SchoolAdminAccessPage';
 import CurriculumFlowApp from './App';
+import { FirebaseProvider } from '../../../src/components/FirebaseProvider';
 import '../../../src/index.css';
 
 // Standalone Curriculum Flow production bootstrap.
@@ -142,7 +143,9 @@ const rootEl = document.getElementById('root');
 if (rootEl) {
   createRoot(rootEl).render(
     <StrictMode>
-      <CurriculumFlowStandaloneRoot />
+      <FirebaseProvider>
+        <CurriculumFlowStandaloneRoot />
+      </FirebaseProvider>
     </StrictMode>
   );
 }

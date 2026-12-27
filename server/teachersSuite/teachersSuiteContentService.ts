@@ -1302,6 +1302,20 @@ export class TeachersSuiteContentService {
   // STAGE 6: F18 STUDENT LECTURE NOTES PUBLICATION & CURRICULUM FLOW BRIDGE
   // ---------------------------------------------------------------------------
 
+  private readonly f18WithdrawalListeners = new Set<(pub: F18StudentPublicationRecord) => void>();
+  private runtimeWhatsAppDispatchPort?: F18WhatsAppDispatchPort;
+
+  setWhatsAppDispatchPort(port: F18WhatsAppDispatchPort | undefined): void {
+    this.runtimeWhatsAppDispatchPort = port;
+  }
+
+  onPublicationWithdrawn(listener: (pub: F18StudentPublicationRecord) => void): () => void {
+    this.f18WithdrawalListeners.add(listener);
+    return () => {
+      this.f18WithdrawalListeners.delete(listener);
+    };
+  }
+
   publishF16ToF18(
     sessionToken: string,
     input: {
@@ -1312,6 +1326,11 @@ export class TeachersSuiteContentService {
       academicSession: string;
       term: string;
       classGrade?: string;
+      classId?: string | null;
+      subjectId?: string | null;
+      authorizedRecipientScope?: 'class' | 'subject' | 'selected_students';
+      authorizedStudentIds?: string[];
+      expiresAt?: string | null;
       schoolAuthorizationReference: string;
       nowMs?: number;
     }
@@ -1383,6 +1402,7 @@ export class TeachersSuiteContentService {
       lectureNoteId: lectureNote.id,
       lectureNoteVersion: lectureNote.currentVersion,
       publicationVersion: nextPublicationVersion,
+      sourceContentType: 'f16_lecture_note',
       ownerCsuid: owner.csuid,
       sourceProvenance: lectureNote.provenance,
       tenantId: input.tenantId,
@@ -1391,12 +1411,17 @@ export class TeachersSuiteContentService {
       academicSession: input.academicSession.trim(),
       term: input.term.trim(),
       classGrade: targetClass,
+      classId: input.classId ?? null,
       subject: lectureNote.subject,
+      subjectId: input.subjectId ?? null,
       topic: lectureNote.topic,
       title: lectureNote.title,
       approvedSnapshot: structuredClone(lectureNote.sections),
       citations: structuredClone(lectureNote.citations),
       schoolAuthorizationReference: input.schoolAuthorizationReference.trim(),
+      authorizedRecipientScope: input.authorizedRecipientScope ?? 'class',
+      ...(input.authorizedStudentIds ? { authorizedStudentIds: [...new Set(input.authorizedStudentIds)] } : {}),
+      expiresAt: input.expiresAt ?? null,
       status: 'published',
       publishedAt: new Date(nowMs).toISOString(),
       publishedByCsuid: owner.csuid,
@@ -1416,6 +1441,262 @@ export class TeachersSuiteContentService {
       details: `Published F16 '${lectureNote.id}' v${lectureNote.currentVersion} as F18 '${publication.publicationId}' (pub v${publication.publicationVersion}) for ${input.schoolId} / ${targetClass}.`
     });
     return structuredClone(publication);
+  }
+
+  publishLessonNoteToF18(
+    sessionToken: string,
+    input: {
+      lessonNoteId: string;
+      tenantId: string;
+      schoolId: string;
+      applicationInstanceId: string;
+      academicSession: string;
+      term: string;
+      classGrade?: string;
+      authorizedRecipientScope?: 'class' | 'subject' | 'selected_students';
+      authorizedStudentIds?: string[];
+      expiresAt?: string | null;
+      schoolAuthorizationReference: string;
+      nowMs?: number;
+    }
+  ): F18StudentPublicationRecord {
+    const nowMs = input.nowMs ?? Date.now();
+    const owner = this.verifyOwner(sessionToken, { requireActiveEntitlement: true, nowMs });
+    const note = this.personalLessonNotes.get(input.lessonNoteId);
+    if (!note || note.ownerCsuid !== owner.csuid) {
+      throw new F0TeacherAccessError('F0_OWNER_MISMATCH_DENIED', 'Access denied.', 403);
+    }
+    if (note.status !== 'approved') {
+      throw new TeachersSuiteContentError(
+        'F18_REQUIRES_APPROVED_LESSON_NOTE',
+        'Lesson note must be explicitly approved by the teacher before publishing to F18.',
+        400
+      );
+    }
+    const activeAffiliation = owner.schoolAffiliations.find(
+      a =>
+        a.status === 'active' &&
+        a.tenantId === input.tenantId &&
+        a.schoolId === input.schoolId &&
+        a.applicationInstanceId === input.applicationInstanceId
+    );
+    if (!activeAffiliation) {
+      throw new F0TeacherAccessError(
+        'F0_OWNER_MISMATCH_DENIED',
+        'Teacher does not hold an active school affiliation authorized to publish to the target school instance.',
+        403
+      );
+    }
+    if (!input.schoolAuthorizationReference || input.schoolAuthorizationReference.trim().length < 4) {
+      throw new TeachersSuiteContentError(
+        'F18_AUTHORIZATION_REQUIRED',
+        'A valid schoolAuthorizationReference is required.',
+        400
+      );
+    }
+    const targetClass = input.classGrade?.trim() || note.classGrade;
+    const { document } = this.exportDocumentPdf(sessionToken, {
+      documentType: 'lesson_note',
+      sourceEntityId: note.id,
+      nowMs
+    });
+    const publication: F18StudentPublicationRecord = {
+      publicationId: `f18pub_${randomUUID()}`,
+      lectureNoteId: note.id,
+      lectureNoteVersion: note.currentVersion,
+      publicationVersion: 1,
+      sourceContentType: 'lesson_note',
+      ownerCsuid: owner.csuid,
+      sourceProvenance: note.provenance,
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      applicationInstanceId: input.applicationInstanceId,
+      academicSession: input.academicSession.trim(),
+      term: input.term.trim(),
+      classGrade: targetClass,
+      subject: note.subject,
+      topic: note.topic,
+      title: note.title,
+      approvedSnapshot: {
+        overview: note.contentMarkdown.slice(0, 600),
+        curriculumRequirements: [`${note.subject} — ${targetClass} (${note.topic})`],
+        learningObjectives: [...note.learningObjectives],
+        keyConceptsAndExplanations: [
+          {
+            heading: note.topic,
+            explanation: note.contentMarkdown,
+            workedExamples: []
+          }
+        ],
+        classroomActivities: [],
+        guidedExercises: [],
+        assessmentQuestions: [],
+        summaryTakeaways: note.learningObjectives.slice(0, 3)
+      },
+      citations: [],
+      schoolAuthorizationReference: input.schoolAuthorizationReference.trim(),
+      authorizedRecipientScope: input.authorizedRecipientScope ?? 'class',
+      ...(input.authorizedStudentIds ? { authorizedStudentIds: [...new Set(input.authorizedStudentIds)] } : {}),
+      expiresAt: input.expiresAt ?? null,
+      status: 'published',
+      publishedAt: new Date(nowMs).toISOString(),
+      publishedByCsuid: owner.csuid,
+      withdrawnAt: null,
+      withdrawnReason: null,
+      documentId: document.documentId
+    };
+    this.f18Publications.set(publication.publicationId, publication);
+    this.recordContentAudit({
+      eventType: 'f18_published',
+      actorCsuid: owner.csuid,
+      targetWorkspaceId: owner.workspace.workspaceId,
+      targetTenantId: input.tenantId,
+      outcome: 'allowed',
+      reasonCode: 'F18_LESSON_NOTE_PUBLISHED',
+      details: `Published approved Lesson Note '${note.id}' as F18 '${publication.publicationId}' for ${input.schoolId} / ${targetClass}.`
+    });
+    return structuredClone(publication);
+  }
+
+  /**
+   * Layer A — Independent F18 Educational Publication Authorization Validator.
+   * Called by CMAG Educational Content Distribution before enqueueing and immediately
+   * prior to dispatch for scheduled or retried deliveries.
+   */
+  validateF18PublicationForEcd(input: {
+    publicationId: string;
+    publicationVersion?: number;
+    tenantId: string;
+    schoolId?: string;
+    teacherCsuid?: string;
+    nowMs?: number;
+  }): {
+    authorized: boolean;
+    reasonCode: string;
+    reasonMessage?: string;
+    publication?: F18StudentPublicationRecord;
+  } {
+    const nowMs = input.nowMs ?? Date.now();
+    const pub = this.f18Publications.get(input.publicationId);
+    if (!pub) {
+      return { authorized: false, reasonCode: 'F18_PUBLICATION_NOT_FOUND', reasonMessage: 'Educational publication not found.' };
+    }
+    if (pub.tenantId !== input.tenantId) {
+      return { authorized: false, reasonCode: 'F18_CROSS_TENANT_DENIED', reasonMessage: 'Publication does not belong to target tenant.' };
+    }
+    if (input.schoolId && pub.schoolId !== input.schoolId) {
+      return { authorized: false, reasonCode: 'F18_SCHOOL_MISMATCH_DENIED', reasonMessage: 'Publication does not belong to target school.' };
+    }
+    if (pub.status !== 'published') {
+      return {
+        authorized: false,
+        reasonCode: pub.status === 'withdrawn' ? 'F18_PUBLICATION_WITHDRAWN' : 'F18_PUBLICATION_INACTIVE',
+        reasonMessage: pub.withdrawnReason || `Publication status is '${pub.status}'.`
+      };
+    }
+    if (pub.expiresAt && new Date(pub.expiresAt).getTime() <= nowMs) {
+      return { authorized: false, reasonCode: 'F18_PUBLICATION_EXPIRED', reasonMessage: 'Publication authorization has expired.' };
+    }
+    if (input.publicationVersion !== undefined && pub.publicationVersion !== input.publicationVersion) {
+      return {
+        authorized: false,
+        reasonCode: 'F18_PUBLICATION_VERSION_MISMATCH',
+        reasonMessage: `Requested publication version v${input.publicationVersion} does not match approved v${pub.publicationVersion}.`
+      };
+    }
+    if (input.teacherCsuid && pub.ownerCsuid !== input.teacherCsuid) {
+      return {
+        authorized: false,
+        reasonCode: 'F18_TEACHER_NOT_AUTHORIZED',
+        reasonMessage: 'Teacher does not own or hold delegated authority for this publication.'
+      };
+    }
+    return {
+      authorized: true,
+      reasonCode: 'F18_LAYER_A_AUTHORIZED',
+      publication: structuredClone(pub)
+    };
+  }
+
+  /**
+   * Layer A — Checks whether an individual student falls within the approved F18 publication scope.
+   */
+  isStudentEligibleUnderF18(
+    publicationId: string,
+    student: {
+      studentId: string;
+      tenantId: string;
+      schoolId: string;
+      classGrade: string;
+      enrolledSubjects?: string[];
+      academicSession?: string;
+      isActive?: boolean;
+    },
+    nowMs = Date.now()
+  ): { eligible: boolean; reasonCode: string; reasonMessage?: string } {
+    const pubCheck = this.validateF18PublicationForEcd({
+      publicationId,
+      tenantId: student.tenantId,
+      schoolId: student.schoolId,
+      nowMs
+    });
+    if (!pubCheck.authorized || !pubCheck.publication) {
+      return { eligible: false, reasonCode: pubCheck.reasonCode, reasonMessage: pubCheck.reasonMessage };
+    }
+    const pub = pubCheck.publication;
+    if (student.isActive === false) {
+      return { eligible: false, reasonCode: 'STUDENT_INACTIVE_OR_TRANSFERRED', reasonMessage: 'Student is no longer active in this school.' };
+    }
+    if (student.academicSession && student.academicSession.trim().toLowerCase() !== pub.academicSession.trim().toLowerCase()) {
+      return { eligible: false, reasonCode: 'ACADEMIC_SESSION_MISMATCH', reasonMessage: 'Student is not enrolled in this academic session.' };
+    }
+    if (pub.authorizedRecipientScope === 'selected_students' && Array.isArray(pub.authorizedStudentIds) && pub.authorizedStudentIds.length > 0) {
+      if (!pub.authorizedStudentIds.includes(student.studentId)) {
+        return { eligible: false, reasonCode: 'STUDENT_NOT_IN_F18_AUTHORIZED_LIST', reasonMessage: 'Student is outside the publication authorized recipient list.' };
+      }
+      return { eligible: true, reasonCode: 'F18_STUDENT_ELIGIBLE' };
+    }
+    if (pub.authorizedRecipientScope === 'subject' && Array.isArray(student.enrolledSubjects)) {
+      const normalizedSubjects = student.enrolledSubjects.map(s => s.trim().toLowerCase());
+      if (!normalizedSubjects.includes(pub.subject.trim().toLowerCase())) {
+        return { eligible: false, reasonCode: 'STUDENT_NOT_ENROLLED_IN_SUBJECT', reasonMessage: `Student is not enrolled in ${pub.subject}.` };
+      }
+      return { eligible: true, reasonCode: 'F18_STUDENT_ELIGIBLE' };
+    }
+    if (student.classGrade.trim().toLowerCase() !== pub.classGrade.trim().toLowerCase()) {
+      return { eligible: false, reasonCode: 'STUDENT_CLASS_MISMATCH', reasonMessage: `Student class (${student.classGrade}) does not match publication class (${pub.classGrade}).` };
+    }
+    return { eligible: true, reasonCode: 'F18_STUDENT_ELIGIBLE' };
+  }
+
+  /**
+   * Retrieves the exact approved PDF snapshot bytes for an active F18 publication.
+   * Never exposes private teacher workspace storage keys.
+   */
+  getApprovedF18PdfArtifact(
+    publicationId: string,
+    publicationVersion?: number,
+    nowMs = Date.now()
+  ): { filename: string; mimeType: 'application/pdf'; checksumSha256: string; byteLength: number; buffer: Buffer } | null {
+    const pub = this.f18Publications.get(publicationId);
+    if (!pub || pub.status !== 'published') return null;
+    if (pub.expiresAt && new Date(pub.expiresAt).getTime() <= nowMs) return null;
+    if (publicationVersion !== undefined && pub.publicationVersion !== publicationVersion) return null;
+    const stored = this.documents.get(pub.documentId);
+    if (!stored) return null;
+    const safeSlug = pub.title.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64) || 'lesson_note';
+    return {
+      filename: `${safeSlug}_v${pub.publicationVersion}.pdf`,
+      mimeType: 'application/pdf',
+      checksumSha256: stored.record.checksumSha256,
+      byteLength: stored.record.byteLength,
+      buffer: Buffer.from(stored.buffer)
+    };
+  }
+
+  getF18PublicationById(publicationId: string): F18StudentPublicationRecord | null {
+    const pub = this.f18Publications.get(publicationId);
+    return pub ? structuredClone(pub) : null;
   }
 
   withdrawF18Publication(
@@ -1442,7 +1723,16 @@ export class TeachersSuiteContentService {
       reasonCode: 'F18_WITHDRAWN',
       details: `Withdrew F18 publication '${publicationId}': ${pub.withdrawnReason}`
     });
-    return structuredClone(pub);
+
+    const snapshot = structuredClone(pub);
+    for (const listener of this.f18WithdrawalListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Listener isolation
+      }
+    }
+    return snapshot;
   }
 
   listTeacherF18Publications(sessionToken: string, opts?: { nowMs?: number }): F18StudentPublicationRecord[] {
@@ -1494,27 +1784,28 @@ export class TeachersSuiteContentService {
 
     const portalAccessSummary = `New approved ${pub.subject} Lecture Notes ("${pub.title}") are available in your Curriculum Flow Student Library for ${pub.classGrade} (${pub.academicSession}, ${pub.term}). Sign in to Curriculum Flow to read or download.`;
 
-    let status: F18WhatsAppDistributionRecord['status'] = 'queued';
-    let cmagMessageIds: string[] = [];
-
-    if (this.whatsAppDispatchPort) {
-      const dispatchResult = await this.whatsAppDispatchPort.dispatchPublicationNotice({
-        tenantId: pub.tenantId,
-        schoolId: pub.schoolId,
-        classGrade: pub.classGrade,
-        publicationId: pub.publicationId,
-        title: pub.title,
-        subject: pub.subject,
-        topic: pub.topic,
-        recipients: validRecipients,
-        portalAccessSummary
-      });
-      status = dispatchResult.status;
-      cmagMessageIds = dispatchResult.cmagMessageIds;
-    } else {
-      status = 'dispatched';
-      cmagMessageIds = validRecipients.map(r => `cmag_wa_${pub.publicationId.slice(-6)}_${r.studentId}`);
+    const dispatchPort = this.runtimeWhatsAppDispatchPort ?? this.whatsAppDispatchPort;
+    if (!dispatchPort) {
+      throw new TeachersSuiteContentError(
+        'F18_CMAG_ECD_NOT_CONFIGURED',
+        'CMAG WhatsApp Educational Content Distribution gateway is not wired in this runtime. Direct simulated delivery is prohibited.',
+        503
+      );
     }
+
+    const dispatchResult = await dispatchPort.dispatchPublicationNotice({
+      tenantId: pub.tenantId,
+      schoolId: pub.schoolId,
+      classGrade: pub.classGrade,
+      publicationId: pub.publicationId,
+      title: pub.title,
+      subject: pub.subject,
+      topic: pub.topic,
+      recipients: validRecipients,
+      portalAccessSummary
+    });
+    const status: F18WhatsAppDistributionRecord['status'] = dispatchResult.status;
+    const cmagMessageIds: string[] = dispatchResult.cmagMessageIds;
 
     const record: F18WhatsAppDistributionRecord = {
       distributionId: `f18wa_${randomUUID()}`,
