@@ -325,12 +325,41 @@ export function createHrManagementRouter(deps: HrRouterDependencies): {
     }
   });
 
+  router.get('/hr/documents', auth.requirePermission(PERMISSIONS.hrDocumentsRead), async (req, res) => {
+    try {
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+      const staffId = typeof req.query.staffId === 'string' ? req.query.staffId : undefined;
+      const data = await getService().listEmployeeDocuments(tenant, actor, resolveInstanceId(req, tenant), staffId);
+      sendOk(req, res, data);
+    } catch (err) {
+      sendErr(req, res, err);
+    }
+  });
+
   router.post('/hr/documents', auth.requirePermission(PERMISSIONS.hrDocumentsManage), async (req, res) => {
     try {
       const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
       const actor = req.authorizedPrincipal as AuthorizedPrincipal;
       const data = await getService().uploadEmployeeDocument(tenant, actor, resolveInstanceId(req, tenant), req.body || {});
       sendOk(req, res, data, 201);
+    } catch (err) {
+      sendErr(req, res, err);
+    }
+  });
+
+  router.post('/hr/documents/:documentId/rescan', auth.requirePermission(PERMISSIONS.hrDocumentsManage), async (req, res) => {
+    try {
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+      const data = await getService().rescanQuarantinedDocument(
+        tenant,
+        actor,
+        resolveInstanceId(req, tenant),
+        req.params.documentId,
+        req.body || {}
+      );
+      sendOk(req, res, data);
     } catch (err) {
       sendErr(req, res, err);
     }
@@ -379,6 +408,17 @@ export function createHrManagementRouter(deps: HrRouterDependencies): {
       const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
       const actor = req.authorizedPrincipal as AuthorizedPrincipal;
       const data = await getService().recordLeaveRequest(tenant, actor, resolveInstanceId(req, tenant), req.body || {});
+      sendOk(req, res, data, 201);
+    } catch (err) {
+      sendErr(req, res, err);
+    }
+  });
+
+  router.post('/hr/lifecycle/training', auth.requirePermission(PERMISSIONS.hrLifecycleManage), async (req, res) => {
+    try {
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+      const data = await getService().recordTrainingRecord(tenant, actor, resolveInstanceId(req, tenant), req.body || {});
       sendOk(req, res, data, 201);
     } catch (err) {
       sendErr(req, res, err);
@@ -446,6 +486,17 @@ export function createHrManagementRouter(deps: HrRouterDependencies): {
       const actor = req.authorizedPrincipal as AuthorizedPrincipal;
       const data = await getService().sendSchoolHrCommunication(tenant, actor, resolveInstanceId(req, tenant), req.body || {});
       sendOk(req, res, data, 201);
+    } catch (err) {
+      sendErr(req, res, err);
+    }
+  });
+
+  router.post('/hr/communications/retry', auth.requirePermission(PERMISSIONS.hrCommunicationsManage), async (req, res) => {
+    try {
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+      const data = await getService().retryScheduledHrCommunications(tenant, actor, resolveInstanceId(req, tenant), req.body || {});
+      sendOk(req, res, data);
     } catch (err) {
       sendErr(req, res, err);
     }

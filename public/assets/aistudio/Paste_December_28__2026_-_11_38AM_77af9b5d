@@ -1,0 +1,895 @@
+ENGINEERING DIRECTIVE
+
+RESTORE AND COMPLETE THE EXISTING LANDING PAGE MANAGEMENT ENGINE, INTEGRATE SCHOOL INSTANCE LANDING PAGES INTO F0, AND ESTABLISH CENTRAL MANAGEMENT OF CURRICULUM SERVER AND CURRICULUM FLOW PUBLIC WEBSITES
+
+1. MISSION
+
+Undertake a repository-wide engineering investigation, restoration, integration and production-readiness implementation of the existing Curriculum Server Landing Page Management System.
+
+The assignment has three primary objectives:
+
+OBJECTIVE A — SCHOOL INSTANCE LANDING PAGE RESTORATION
+
+Restore the existing school-instance landing-page editor and make it an integral component of F0, ensuring that every successfully provisioned school instance receives an independently configurable, branded and operational public landing page.
+
+OBJECTIVE B — CENTRAL PUBLIC WEBSITE MANAGEMENT
+
+Install and activate an appropriately adapted version of the same landing-page management engine for managing the two central EastForte education-platform websites:
+
+1. Curriculum Server public website: "curriculumserver.com.ng"
+2. Curriculum Flow public website: "curriculumflow.com"
+
+Access to this central website-management environment must be restricted to authorized administrators through the Curriculum Server Control Plane administrative dashboard.
+
+OBJECTIVE C — SHARED ENGINE, INDEPENDENT GOVERNANCE
+
+Establish one maintainable landing-page editing architecture serving three distinct website-management environments:
+
+- School-instance websites.
+- Curriculum Server corporate/product website.
+- Curriculum Flow corporate/product website.
+
+These environments must share reusable editing components and supporting services while maintaining completely independent content, branding, access policies, publishing permissions, domains and version histories.
+
+Do not build three unrelated website editors.
+
+Do not merge their website configurations.
+
+Do not create an architecture that allows an administrator of one school instance to modify another school's website.
+
+---
+
+2. MANDATORY INITIAL REPOSITORY INVESTIGATION
+
+Before changing anything, inspect the current repository and establish the actual implementation state.
+
+Inspect, at minimum:
+
+- "src/components/HomepageVisualEditor.tsx"
+- "src/components/InstanceHomepageContainer.tsx"
+- "src/components/InstanceBrandedHomepage.tsx"
+- "src/components/LandingPageGeneratorPanel.tsx"
+- "src/components/SchoolLandingGovernanceTab.tsx"
+- "src/services/homepageClient.ts"
+- "src/utils/homepageAccessPolicy.ts"
+- "server/homepageEngineManager.ts"
+- "server/homepageRoutes.ts"
+- "server/capabilities/homepageEngine.test.ts"
+- "server/capabilities/productionCapabilityRegistry.ts"
+- "src/components/ProvisionSchoolModal.tsx"
+- "apps/curriculum-server/src/App.tsx"
+- "apps/curriculum-flow/src/App.tsx"
+- "apps/curriculum-server/server"
+- "apps/curriculum-flow/server"
+
+Also inspect:
+
+1. The F0 implementation and its authentication architecture.
+2. The authoritative school-provisioning lifecycle.
+3. Existing instance registry and tenant-identification mechanisms.
+4. Existing PostgreSQL repositories and migrations.
+5. Existing Control Plane administrative dashboard.
+6. Existing public landing-page components for both products.
+7. Existing domain-routing and custom-domain infrastructure.
+8. Existing CI/CD and Cloud Build deployment configuration.
+
+Determine which existing components are operational, partially implemented, disconnected, duplicated or broken.
+
+Do not assume previous implementation reports represent current repository reality.
+
+Produce a baseline report before making modifications.
+
+Preserve all working functionality.
+
+---
+
+3. ARCHITECTURE: THREE INDEPENDENT WEBSITE MANAGEMENT ENVIRONMENTS
+
+Implement the following architecture.
+
+          CURRICULUM SERVER CONTROL PLANE
+                       |
+                       |
+             WEBSITE MANAGEMENT
+                 ADMINISTRATION
+                       |
+             --------------------
+             |                  |
+             v                  v
+      CURRICULUM SERVER    CURRICULUM FLOW
+       WEBSITE EDITOR       WEBSITE EDITOR
+             |                  |
+             v                  v
+     curriculumserver     curriculumflow
+          .com.ng              .com
+             |                  |
+             v                  v
+      PUBLIC WEBSITE       PUBLIC WEBSITE
+
+
+              SHARED HOMEPAGE ENGINE
+                       |
+          -----------------------------
+          |                           |
+          v                           v
+    SCHOOL INSTANCE             SHARED EDITOR
+    MANAGEMENT                  COMPONENTS
+          |
+          v
+    F0 SCHOOL INSTANCE
+    ACCESS FOUNDATION
+          |
+          v
+    INDIVIDUAL SCHOOL
+    WEBSITE EDITOR
+          |
+          v
+    SCHOOL PUBLIC DOMAIN
+
+The architecture must distinguish:
+
+Management environment: Who can edit and publish.
+
+Website configuration: Which website is being edited.
+
+Website renderer: How the public website is displayed.
+
+Persistence: Where configurations and versions are stored.
+
+Identity and authorization: Which principal is permitted to perform each operation.
+
+---
+
+4. WORKSTREAM A — RESTORE THE SCHOOL INSTANCE LANDING PAGE ENGINE
+
+Preserve and restore the existing:
+
+"HomepageVisualEditor.tsx"
+
+Do not replace it with a simplified implementation.
+
+Retain and repair its existing functionality:
+
+1. Template selection.
+2. Institutional branding.
+3. Logo and image management.
+4. Hero-section editing.
+5. Homepage section management.
+6. Navigation configuration.
+7. Authentication presentation.
+8. Institutional contact information.
+9. Footer management.
+10. Homepage preview.
+11. Draft saving.
+12. Publishing.
+13. Version history.
+14. Rollback.
+15. Approval workflows.
+
+Ensure that the existing:
+
+- "InstanceHomepageContainer"
+- "InstanceBrandedHomepage"
+- "LandingPageGeneratorPanel"
+- "SchoolLandingGovernanceTab"
+
+continue to operate with the restored engine.
+
+The school-instance website must remain independently configurable.
+
+Each school must have its own:
+
+- Homepage identifier.
+- Tenant identifier.
+- School-instance identifier.
+- Domain configuration.
+- Branding.
+- Template.
+- Navigation.
+- Sections.
+- Media assets.
+- Drafts.
+- Published configuration.
+- Version history.
+- Audit records.
+
+Never share mutable homepage configuration between tenants.
+
+---
+
+5. WORKSTREAM B — INTEGRATE SCHOOL HOMEPAGE INITIALIZATION INTO F0
+
+Make school-instance homepage identity and initialization an explicit part of F0.
+
+First inspect the existing F0 feature and identify its precise responsibilities.
+
+Do not redefine F0 or weaken its existing authentication requirements.
+
+F0 must remain responsible for ensuring that only the authenticated and entitled owner of the individual school-instance or Teacher's Suite PWA environment can access that protected environment.
+
+The school public homepage is a separate public-facing layer.
+
+Do not require public visitors to authenticate merely to view a school's public homepage.
+
+5.1 Provisioning integration
+
+Integrate homepage initialization into the authoritative school-provisioning lifecycle.
+
+Required sequence:
+
+1. School provisioning request accepted.
+2. School identity created.
+3. Unique tenant and instance identifiers confirmed.
+4. School domain and slug registered.
+5. Initial homepage configuration generated.
+6. Institutional template assigned.
+7. School identity and branding bound.
+8. Initial homepage version persisted.
+9. Homepage publication/activation completed according to provisioning policy.
+10. Public homepage routing verified.
+11. Homepage readiness recorded in provisioning verification.
+
+The process must be idempotent.
+
+Retrying provisioning must not generate duplicate homepages or overwrite existing school customizations.
+
+5.2 Initial homepage
+
+Every newly provisioned school must receive a functional default homepage.
+
+Use the information collected during provisioning.
+
+Where information is unavailable, use controlled placeholders rather than inventing institutional information.
+
+The default homepage should contain:
+
+- School name.
+- Institutional logo or approved placeholder.
+- School introduction.
+- Welcome section.
+- Available academic offerings.
+- Approved institutional contact information.
+- School address where available.
+- Admission or enquiry information where configured.
+- School navigation.
+- Appropriate authentication entry points.
+- Footer.
+
+The school must be able to customize the homepage after provisioning.
+
+5.3 F0 access controls
+
+The public homepage must not expose the F0-protected private school workspace.
+
+Enforce separation between:
+
+- Public website visitors.
+- Authenticated school owners.
+- Proprietors.
+- Principals.
+- ICT administrators.
+- ICT technicians.
+- Teachers.
+- Students.
+- Parents.
+
+The school homepage editor must only be available to authorized school administrators.
+
+Preserve the existing Proprietor and ICT approval model.
+
+---
+
+6. WORKSTREAM C — CREATE THE CENTRAL WEBSITE MANAGEMENT ENVIRONMENT
+
+Create a centrally managed website-editing environment inside the Curriculum Server Control Plane.
+
+This environment is for two websites only:
+
+Website 1: Curriculum Server
+
+Canonical domain: "curriculumserver.com.ng"
+
+Public landing-page component:
+
+"src/components/CurriculumServerPublicHome.tsx"
+
+Website 2: Curriculum Flow
+
+Canonical domain: "curriculumflow.com"
+
+Public landing-page component:
+
+"src/components/CurriculumFlowPublicHome.tsx"
+
+These two components must remain the authoritative public landing-page entry points for their respective products.
+
+Do not replace either component with the generic school-instance homepage renderer.
+
+Do not allow the shared editor to silently change which component is selected as the public entry point.
+
+The editor must manage the content and configuration of these websites while preserving their designated public application entry points.
+
+6.1 Control Plane navigation
+
+Create a dedicated administrative dashboard entry:
+
+Website Management
+
+Suggested location:
+
+Control Plane → Administration → Website Management
+
+Within this workspace, provide two independently managed destinations:
+
+- Curriculum Server Website
+- Curriculum Flow Website
+
+Each destination must open its own editor context.
+
+Display:
+
+- Website name.
+- Canonical domain.
+- Publication status.
+- Current published version.
+- Last modification.
+- Last publication.
+- Current draft status.
+- Pending approval status.
+- Domain verification status.
+- Publishing readiness.
+
+6.2 Central administrator authorization
+
+Access must be gated by the existing Control Plane authentication and authorization system.
+
+Do not introduce a separate login system.
+
+Do not create a new administrator identity merely to facilitate this feature.
+
+Use existing authenticated Control Plane identities and the established RBAC/permission infrastructure.
+
+Create explicit permissions for:
+
+- Viewing website management.
+- Editing Curriculum Server website.
+- Editing Curriculum Flow website.
+- Saving website drafts.
+- Previewing changes.
+- Publishing website changes.
+- Rolling back website versions.
+- Managing website media assets.
+- Viewing website audit history.
+
+Enforce authorization on the backend.
+
+Hiding the dashboard button is not sufficient.
+
+Every administrative API operation must independently verify authorization.
+
+School-level administrators must never gain access to these central website-management resources through school-instance permissions.
+
+Central website-management permissions must not automatically grant access to school-instance administration.
+
+---
+
+7. WORKSTREAM D — ADAPT THE EDITOR FOR CENTRAL PRODUCT WEBSITES
+
+Reuse the existing visual editor architecture.
+
+However, central product websites need capabilities appropriate to SaaS platform marketing.
+
+Extend the shared editor with reusable configurable sections.
+
+7.1 Global website sections
+
+Support:
+
+- Header and navigation.
+- Hero section.
+- Product introduction.
+- Platform features.
+- Feature categories.
+- Product screenshots.
+- Product demonstrations.
+- Video sections.
+- Benefits and value propositions.
+- Target audiences.
+- Pricing information.
+- Subscription calls to action.
+- Testimonials.
+- Frequently asked questions.
+- Contact information.
+- Footer.
+- Legal and policy links.
+
+7.2 Website-specific content
+
+Curriculum Server and Curriculum Flow must have independent content schemas.
+
+Curriculum Server should be able to describe the broader platform, its infrastructure, services, education technology capabilities and institutional solutions.
+
+Curriculum Flow should be able to describe its school operating environment, academic administration capabilities, teaching and learning functions, and related offerings.
+
+Do not hardcode either website's content into the shared editor.
+
+7.3 Preserve the existing public landing pages
+
+The editor must integrate with:
+
+"CurriculumServerPublicHome.tsx"
+
+and:
+
+"CurriculumFlowPublicHome.tsx"
+
+Preserve their existing layouts, content, components and design systems during initial migration.
+
+Do not redesign either website simply because an editor is being installed.
+
+First establish a faithful editable representation of the existing pages.
+
+All existing public links and navigation must continue to work.
+
+In particular, preserve the established separation between:
+
+- Curriculum Server public landing page.
+- Curriculum Flow public landing page.
+- School-instance public landing pages.
+
+---
+
+8. WORKSTREAM E — WEBSITE CONTENT AND PERSISTENCE ARCHITECTURE
+
+Resolve the existing JSON-based production persistence problem.
+
+The existing homepage engine must not depend on local Cloud Run filesystem storage as its authoritative production database.
+
+Inspect the existing Curriculum Server PostgreSQL architecture and select the appropriate existing database allocation.
+
+Do not introduce another database or cloud infrastructure allocation without demonstrating necessity and obtaining the required architectural approval.
+
+Implement durable persistence for:
+
+1. Website registry.
+2. Website configuration.
+3. Draft content.
+4. Published content.
+5. Version history.
+6. Rollback snapshots.
+7. Approval records.
+8. Audit logs.
+9. Media asset references.
+10. Domain configuration.
+11. Publication metadata.
+
+Use explicit website scopes:
+
+- "school_instance"
+- "curriculum_server"
+- "curriculum_flow"
+
+Every record must carry the appropriate ownership and scope identifiers.
+
+For school websites, enforce tenant isolation.
+
+For central websites, enforce platform-level authorization.
+
+Use transactions where multiple related records must be committed atomically.
+
+Implement optimistic concurrency or equivalent protection against overwriting another administrator's changes.
+
+Maintain version identifiers and immutable published snapshots.
+
+A rollback must create a new publication based on a previous version rather than destroying the intervening audit history.
+
+8.1 Media storage
+
+Do not store large image or video files inside PostgreSQL records.
+
+Use the existing approved object-storage architecture.
+
+Persist asset metadata and references.
+
+Validate:
+
+- File type.
+- File size.
+- Upload permissions.
+- Ownership.
+- Access scope.
+- Asset availability.
+
+Do not allow one school to reference another school's private media assets.
+
+---
+
+9. WORKSTREAM F — DRAFT, APPROVAL AND PUBLISHING WORKFLOWS
+
+Preserve the school-instance approval model.
+
+For central websites, establish a separate administrative publication policy using existing Control Plane authorization.
+
+Recommended central workflow:
+
+Authorized Administrator
+          |
+          v
+      Open Website
+          |
+          v
+      Edit Content
+          |
+          v
+      Save Draft
+          |
+          v
+      Preview Draft
+          |
+          v
+   Validate Publication
+          |
+          v
+  Authorized Publisher
+          |
+          v
+      Publish
+          |
+          v
+  Immutable Version Created
+          |
+          v
+   Public Website Updated
+          |
+          v
+    Audit Event Recorded
+
+For central websites, allow publication only to identities holding the explicit publishing permission.
+
+Where the existing Control Plane supports approval separation, retain independent author and publisher responsibilities.
+
+Never publish unsaved or unvalidated draft changes.
+
+Publishing must be atomic from the public visitor's perspective.
+
+The public website must never display a partially updated configuration.
+
+Provide rollback.
+
+---
+
+10. WORKSTREAM G — PUBLIC WEBSITE RENDERING AND DOMAIN ROUTING
+
+Maintain three independent public rendering contexts.
+
+Curriculum Server
+
+"curriculumserver.com.ng"
+
+Must resolve to:
+
+"CurriculumServerPublicHome.tsx"
+
+Curriculum Flow
+
+"curriculumflow.com"
+
+Must resolve to:
+
+"CurriculumFlowPublicHome.tsx"
+
+School instances
+
+Must resolve through the existing domain router to:
+
+"InstanceHomepageContainer"
+
+and:
+
+"InstanceBrandedHomepage"
+
+Do not allow the school-instance renderer to replace either central product landing page.
+
+Do not allow a central product website configuration to resolve through a school tenant identifier.
+
+Validate custom-domain routing, canonical domains, HTTPS, fallback behavior and domain ownership.
+
+A missing or invalid homepage configuration must produce a controlled failure or approved fallback, not expose another tenant's website.
+
+---
+
+11. WORKSTREAM H — PRODUCTION SECURITY AND GOVERNANCE
+
+Implement:
+
+- Backend RBAC.
+- Tenant isolation.
+- Platform-level website authorization.
+- CSRF protection where applicable.
+- Input validation.
+- Safe HTML/content rendering.
+- URL and media validation.
+- Audit logging.
+- Version immutability.
+- Rate limiting.
+- Secure draft access.
+- Publishing authorization.
+- Concurrency protection.
+
+Do not permit arbitrary executable scripts through homepage content fields.
+
+Do not expose unpublished drafts to public visitors.
+
+Do not expose administrative APIs to unauthenticated users.
+
+Record the following audit information:
+
+- Actor identifier.
+- Website identifier.
+- Tenant identifier where applicable.
+- Operation.
+- Previous version.
+- New version.
+- Timestamp.
+- Publication outcome.
+- Approval information.
+- Relevant request correlation identifier.
+
+Never record credentials, access tokens or sensitive secrets in homepage audit logs.
+
+---
+
+12. WORKSTREAM I — TESTING AND ACCEPTANCE
+
+Create independent tests for all three website environments.
+
+A. School-instance tests
+
+1. Provision a new school.
+2. Confirm automatic homepage initialization.
+3. Confirm correct school identity.
+4. Open the public homepage.
+5. Authenticate as Proprietor.
+6. Open the visual editor.
+7. Edit branding.
+8. Save draft.
+9. Publish.
+10. Verify the public result.
+11. Submit an ICT change.
+12. Approve the change as Proprietor.
+13. Roll back a version.
+14. Restart the backend.
+15. Confirm persistence.
+16. Verify isolation from another school's website.
+
+B. Curriculum Server tests
+
+1. Authenticate as an authorized Control Plane administrator.
+2. Open Website Management.
+3. Select Curriculum Server.
+4. Confirm the canonical domain.
+5. Open the visual editor.
+6. Edit a draft.
+7. Preview the draft.
+8. Publish.
+9. Verify the public page.
+10. Roll back.
+11. Verify audit history.
+
+C. Curriculum Flow tests
+
+Repeat the equivalent process independently for Curriculum Flow.
+
+Verify that modifying Curriculum Flow does not change Curriculum Server.
+
+D. Authorization tests
+
+Verify that:
+
+- Unauthenticated users cannot access the editor.
+- Teachers cannot edit school homepages.
+- Students cannot edit school homepages.
+- ICT administrators cannot publish directly.
+- School Proprietors cannot edit another school's homepage.
+- School administrators cannot edit central product websites.
+- Unauthorized Control Plane users cannot access central website management.
+- Administrators without publishing permission cannot publish.
+- Public visitors cannot retrieve unpublished drafts.
+
+E. Production persistence tests
+
+Verify:
+
+- No authoritative production writes to local JSON files.
+- Restart persistence.
+- Multi-replica consistency.
+- Concurrent editing protection.
+- Transactional publishing.
+- Rollback integrity.
+- Correct HTTP 503 handling when durable persistence is unavailable.
+
+---
+
+13. WORKSTREAM J — DEPLOYMENT AND PRODUCTION READINESS
+
+Integrate all changes into the existing authoritative Google Cloud Build deployment architecture.
+
+Do not introduce GitHub Actions as an alternative production deployment mechanism.
+
+Do not create unnecessary Cloud Run services.
+
+Do not change runtime service accounts or grant broad IAM permissions to make the feature work.
+
+Use existing approved runtime identities and least-privilege access.
+
+Do not deploy until:
+
+1. Database migrations have passed.
+2. Existing application tests pass.
+3. New homepage tests pass.
+4. Authorization tests pass.
+5. Production persistence tests pass.
+6. Domain-routing checks pass.
+7. Build validation passes.
+8. Deployment configuration has been reviewed.
+
+Any new infrastructure, privileged IAM change or destructive database operation requires explicit human approval.
+
+---
+
+14. REQUIRED IMPLEMENTATION PHASES
+
+Execute the engineering assignment in the following independently verifiable phases.
+
+PHASE 1 — Repository discovery and baseline
+
+Map the existing editor, F0, provisioning, authentication, database and public website architectures.
+
+Produce an exact gap report.
+
+PHASE 2 — Persistence restoration
+
+Implement durable homepage persistence and migrations.
+
+PHASE 3 — Shared engine restoration
+
+Repair the existing editor, homepage engine, routes and rendering integration.
+
+PHASE 4 — F0 and provisioning integration
+
+Make school homepage initialization a verified provisioning lifecycle responsibility.
+
+PHASE 5 — School-instance governance
+
+Restore school editing, ICT submission, Proprietor approval, publishing and rollback.
+
+PHASE 6 — Central website registry
+
+Register Curriculum Server and Curriculum Flow as independent centrally managed website resources.
+
+PHASE 7 — Control Plane administration
+
+Create the Website Management dashboard entry and enforce backend permissions.
+
+PHASE 8 — Central visual editor integration
+
+Adapt the shared editor for the two central product websites while preserving their existing public landing-page components.
+
+PHASE 9 — Security, routing and acceptance testing
+
+Run all school, central website, tenant-isolation, publishing and persistence tests.
+
+PHASE 10 — Production readiness and deployment
+
+Complete Cloud Build validation and prepare the deployment evidence.
+
+Do not report a phase as complete merely because its files or interfaces exist.
+
+---
+
+15. ENGINEERING GOVERNANCE REQUIREMENTS
+
+Follow these non-negotiable rules:
+
+1. Inspect before modifying.
+2. Preserve existing working functionality.
+3. Prefer minimal, reversible changes.
+4. Do not create duplicate homepage engines.
+5. Do not introduce an unnecessary database.
+6. Do not create unnecessary infrastructure.
+7. Do not bypass F0 authentication.
+8. Do not weaken existing RBAC.
+9. Do not permit cross-tenant editing.
+10. Do not change the authoritative public landing-page component paths.
+11. Do not silently replace existing content.
+12. Do not treat local browser storage as authoritative production persistence.
+13. Do not claim a successful deployment without Cloud Build evidence.
+14. Do not claim production readiness without integration and acceptance-test evidence.
+15. Obtain human approval before privileged or destructive cloud operations.
+
+Where an architectural decision is unresolved, document the alternatives and request approval rather than guessing.
+
+---
+
+16. FINAL DELIVERABLES
+
+Produce:
+
+1. Repository baseline inspection report.
+2. Existing editor restoration report.
+3. F0 integration report.
+4. School provisioning integration report.
+5. Database schema and migration report.
+6. Shared editor architecture report.
+7. Central website-management implementation report.
+8. Control Plane RBAC and security report.
+9. Public domain-routing report.
+10. Test execution report.
+11. Cloud Build validation report.
+12. Remaining production-readiness gaps.
+
+Include exact file paths, migrations, API endpoints, test results, commit references and deployment evidence.
+
+Clearly distinguish:
+
+- Implemented.
+- Tested.
+- Build-validated.
+- Deployed.
+- Production-verified.
+- Pending approval.
+- Not implemented.
+
+Do not describe proposed functionality as completed functionality.
+
+---
+
+17. FINAL ACCEPTANCE CRITERIA
+
+The assignment is successful only when all the following conditions are satisfied.
+
+SCHOOL INSTANCE WEBSITE MANAGEMENT
+
+Every successfully provisioned school has its own branded, independently configurable public homepage.
+
+The existing visual editor is accessible to authorized school administrators.
+
+F0 authentication and school-instance isolation remain intact.
+
+Drafts, approvals, publication and rollback work with durable persistence.
+
+CURRICULUM SERVER WEBSITE MANAGEMENT
+
+The Control Plane administrator can open the Curriculum Server website editor.
+
+Changes can be saved, previewed, published and rolled back.
+
+The public landing page remains "CurriculumServerPublicHome.tsx".
+
+CURRICULUM FLOW WEBSITE MANAGEMENT
+
+The Control Plane administrator can independently open the Curriculum Flow website editor.
+
+Changes can be saved, previewed, published and rolled back.
+
+The public landing page remains "CurriculumFlowPublicHome.tsx".
+
+CENTRAL GOVERNANCE
+
+Only authorized Control Plane administrators can access central website management.
+
+School-instance administrators cannot access or modify central product websites.
+
+All website changes are versioned and auditable.
+
+PRODUCTION READINESS
+
+All three website environments use durable production persistence.
+
+All critical authorization, routing, isolation and publishing tests pass.
+
+The authoritative Cloud Build pipeline validates the implementation.
+
+No unapproved infrastructure or privileged IAM changes are introduced.
+
+The final result must be one unified, reusable and production-ready website management architecture serving three independently governed website categories within Curriculum Server.

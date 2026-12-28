@@ -5,8 +5,12 @@ import type {
   PublicCommercialPlan,
   PublicPlanSelectionPayload
 } from '../../packages/shared-types/src/commercialBillingArchitecture';
-import type { LandingFooterConfig } from '../types/homepageEngine';
+import type {
+  CentralWebsiteConfiguration,
+  LandingFooterConfig
+} from '../types/homepageEngine';
 import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
+import { createDefaultCentralWebsiteConfig } from '../data/centralWebsiteDefaults';
 import { homepageClient } from '../services/homepageClient';
 import {
   commercialBillingClient,
@@ -32,6 +36,7 @@ interface CurriculumServerPublicHomeProps {
   onNavigateToControlPlaneTab?: (tab: ServerControlPlaneTabId) => void;
   initialFooter?: LandingFooterConfig;
   initialCatalog?: PublicCommercialCatalog | null;
+  websiteConfigOverride?: CentralWebsiteConfiguration;
 }
 
 const BILLING_CYCLES: { id: PublicCommercialBillingCycle; label: string }[] = [
@@ -50,12 +55,16 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
   onOpenControlPlaneLogin,
   onNavigateToConsole,
   initialFooter,
-  initialCatalog
+  initialCatalog,
+  websiteConfigOverride
 }) => {
   const [studentCount, setStudentCount] = useState<number>(800);
   const [billingCycle, setBillingCycle] = useState<PublicCommercialBillingCycle>('yearly');
+  const [centralConfig, setCentralConfig] = useState<CentralWebsiteConfiguration>(
+    websiteConfigOverride || createDefaultCentralWebsiteConfig('curriculum_server')
+  );
   const [footer, setFooter] = useState<LandingFooterConfig>(
-    initialFooter || createDefaultLandingFooter('curriculum_server')
+    websiteConfigOverride?.footer || initialFooter || createDefaultLandingFooter('curriculum_server')
   );
   const [publishedCatalog, setPublishedCatalog] = useState<PublicCommercialCatalog | null>(
     initialCatalog ?? null
@@ -77,7 +86,24 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       }
     };
 
-    if (!initialFooter) {
+    if (websiteConfigOverride) {
+      setCentralConfig(websiteConfigOverride);
+      if (websiteConfigOverride.footer) setFooter(websiteConfigOverride.footer);
+    } else {
+      void homepageClient
+        .getPublicCentralWebsite('curriculum_server')
+        .then(cfg => {
+          if (active && cfg) {
+            setCentralConfig(cfg);
+            if (!initialFooter && cfg.footer) setFooter(cfg.footer);
+          }
+        })
+        .catch(() => {
+          // Retain default canonical configuration when offline
+        });
+    }
+
+    if (!initialFooter && !websiteConfigOverride) {
       setFooter(homepageClient.getCachedPlatformFooter('curriculum_server'));
       void homepageClient
         .getPlatformFooter('curriculum_server')
@@ -89,8 +115,15 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
         });
     }
 
+    const unsubCentral = homepageClient.subscribeCentralWebsite('curriculum_server', next => {
+      if (active && !websiteConfigOverride) {
+        setCentralConfig(next);
+        if (next.footer) setFooter(next.footer);
+      }
+    });
+
     const unsubFooter = homepageClient.subscribePlatformFooter('curriculum_server', next => {
-      if (active) setFooter(next);
+      if (active && !websiteConfigOverride) setFooter(next);
     });
 
     if (initialCatalog === undefined) {
@@ -103,10 +136,11 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
 
     return () => {
       active = false;
+      unsubCentral();
       unsubFooter();
       unsubscribePricing();
     };
-  }, [initialFooter, initialCatalog]);
+  }, [initialFooter, initialCatalog, websiteConfigOverride]);
 
   const isDedicatedRecommended = studentCount >= 3000;
 
@@ -183,23 +217,16 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                 strokeLinejoin="round"
               />
             </svg>
-            <span>Curriculum Server</span>
+            <span>{centralConfig.header.brandLabel || 'Curriculum Server'}</span>
           </a>
 
           {/* Center Navigation */}
           <nav className="hidden items-center gap-7 text-sm font-medium text-slate-300 md:flex">
-            <a href="#products" className="transition hover:text-white">
-              Products
-            </a>
-            <a href="#security" className="transition hover:text-white">
-              Security &amp; Infrastructure
-            </a>
-            <a href="#pricing" className="transition hover:text-white">
-              Pricing
-            </a>
-            <a href="#faq" className="transition hover:text-white">
-              Docs
-            </a>
+            {centralConfig.header.navLinks.map(link => (
+              <a key={link.id} href={link.href} className="transition hover:text-white">
+                {link.label}
+              </a>
+            ))}
           </nav>
 
           {/* Actions */}
@@ -209,14 +236,14 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               onClick={openControlPlaneLogin}
               className="rounded-lg border border-white/15 bg-white/[0.04] px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-white/25 hover:bg-white/10 hover:text-white"
             >
-              Admin Login
+              {centralConfig.header.secondaryCtaLabel || 'Admin Login'}
             </button>
             <button
               type="button"
               onClick={() => onGetStarted()}
               className="rounded-lg bg-[#9333ea] px-4 py-2 text-sm font-semibold text-white shadow-[0_0_20px_rgba(147,51,234,0.45)] transition hover:bg-[#a855f7]"
             >
-              Get Started
+              {centralConfig.header.primaryCtaLabel || 'Get Started'}
             </button>
           </div>
         </div>
@@ -296,16 +323,15 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
           <div className="relative mx-auto max-w-4xl px-5 text-center">
             <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-[#a855f7]/35 bg-[#151226]/85 px-4 py-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-slate-200 shadow-[0_0_24px_rgba(147,51,234,0.28)]">
               <span className="h-2 w-2 rounded-full bg-[#22c55e]" />
-              NERDC 2026 ALIGNED &bull; BUILT FOR SCHOOLS &amp; EDUCATION BOARDS
+              {centralConfig.hero.badgeText}
             </div>
 
             <h1 className="mx-auto max-w-4xl bg-gradient-to-r from-[#b8bfd4] via-white to-[#b8bfd4] bg-clip-text text-4xl font-extrabold tracking-tight text-transparent sm:text-5xl lg:text-[3.6rem] lg:leading-[1.12]">
-              Run your entire school—or an entire district—on one secure platform.
+              {centralConfig.hero.headline}
             </h1>
 
             <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-slate-300/90 sm:text-lg">
-              Deploy and manage lesson plans, student attendance, exams, results, and school fees
-              across any educational institution without spreadsheets or data privacy worries.
+              {centralConfig.hero.subheadline}
             </p>
 
             <div className="mt-9 flex flex-col items-center justify-center gap-4 sm:flex-row">
@@ -314,35 +340,32 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                 onClick={() => onGetStarted()}
                 className="w-full rounded-full bg-gradient-to-r from-[#8b3dff] to-[#a855f7] px-8 py-3.5 text-sm font-semibold text-white shadow-[0_0_34px_rgba(168,85,247,0.72)] transition hover:brightness-110 sm:w-auto sm:text-base"
               >
-                Get Started &rarr;
+                {centralConfig.hero.primaryCtaLabel}
               </button>
               <a
                 href="#products"
                 className="w-full rounded-full border border-white/18 bg-[#181722]/90 px-8 py-3.5 text-sm font-semibold text-slate-100 transition hover:border-white/25 hover:bg-white/10 sm:w-auto sm:text-base"
               >
-                Explore Platform Modules
+                {centralConfig.hero.secondaryCtaLabel}
               </a>
             </div>
 
             <p className="mt-4 text-xs text-slate-400">
-              Free institutional trial &middot; No setup fees
+              {centralConfig.hero.supportingNote || 'Free institutional trial · No setup fees'}
             </p>
 
             {/* 3-Column Trust Card */}
             <div className="relative mx-auto mt-14 grid max-w-3xl grid-cols-1 items-center gap-5 overflow-hidden rounded-2xl border border-white/12 bg-[#141320]/75 px-6 py-6 shadow-[0_0_40px_rgba(147,51,234,0.14),0_25px_50px_-12px_rgba(0,0,0,0.7)] backdrop-blur-md sm:grid-cols-3 sm:gap-0">
               <div className="pointer-events-none absolute inset-x-12 bottom-0 h-px bg-gradient-to-r from-transparent via-[#a855f7]/45 to-transparent" />
-              <div className="px-4 py-1 sm:border-r sm:border-white/10">
-                <div className="text-xl font-bold text-white sm:text-2xl">99.98%</div>
-                <div className="mt-1 text-xs text-slate-400">Always-on reliability</div>
-              </div>
-              <div className="px-4 py-1 sm:border-r sm:border-white/10">
-                <div className="text-xl font-bold text-white sm:text-2xl">100% Private</div>
-                <div className="mt-1 text-xs text-slate-400">Isolated, locked data per school</div>
-              </div>
-              <div className="px-4 py-1">
-                <div className="text-xl font-bold text-white sm:text-2xl">Flexible Ownership</div>
-                <div className="mt-1 text-xs text-slate-400">Subscribe or Lease-to-Own</div>
-              </div>
+              {centralConfig.hero.trustHighlights.slice(0, 3).map((item, idx) => (
+                <div
+                  key={`${item.label}-${idx}`}
+                  className={`px-4 py-1 ${idx < 2 ? 'sm:border-r sm:border-white/10' : ''}`}
+                >
+                  <div className="text-xl font-bold text-white sm:text-2xl">{item.label}</div>
+                  <div className="mt-1 text-xs text-slate-400">{item.sublabel}</div>
+                </div>
+              ))}
             </div>
           </div>
         </section>

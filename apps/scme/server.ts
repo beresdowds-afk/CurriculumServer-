@@ -60,6 +60,8 @@ import {
   ScmeOperationalAuditBackend
 } from '../../server/scme/scmeAuditSink';
 import { ScmeError } from '../../server/scme/scmeErrors';
+import { CsIamIdentityService } from '../../server/scme/csIamIdentityService';
+import type { CsIamPersistencePort } from '../../server/scme/csIamDurableRepository';
 
 export interface StandaloneScmeRuntimeOptions {
   env?: NodeJS.ProcessEnv;
@@ -71,6 +73,8 @@ export interface StandaloneScmeRuntimeOptions {
   secretManager?: ScmeSecretManagerClient;
   piamAdapter?: PiamVerificationAdapter;
   repository?: ScmeRepository;
+  csIamService?: CsIamIdentityService;
+  csIamPersistencePort?: CsIamPersistencePort;
   getPool?: () => DatabasePool | undefined;
   PoolType?: PoolConstructor;
   verifyServiceToken?: (token: string, expectedAudience: string) => Promise<GoogleServiceIdentity | undefined>;
@@ -98,6 +102,7 @@ export interface StandaloneScmeRuntime {
   app: Express;
   config: ScmeRuntimeConfig;
   scmeService: ScmeService;
+  csIamService: CsIamIdentityService;
   dbRuntime: ScmeDatabaseRuntime | null;
   auditBackend: ScmeOperationalAuditBackend;
   allowedCallerServiceAccounts: string[];
@@ -248,6 +253,15 @@ export async function createStandaloneScmeRuntime(
   if (options.installAuditBackend !== false) {
     TamperEvidentAuditService.setServerBackend(auditBackend);
   }
+
+  // Step 9b: Instantiate embedded CS-IAM Identity Governance Engine inside standalone SCME
+  const csIamService =
+    options.csIamService ??
+    new CsIamIdentityService({
+      signingSecret,
+      auditBackend,
+      persistencePort: options.csIamPersistencePort
+    });
 
   // Step 10: Prepare initialization routine (hydration, schema/migration verification, outbox recovery & worker)
   let initialized = false;
@@ -470,11 +484,12 @@ export async function createStandaloneScmeRuntime(
     })
   );
 
-  // Mount SCME API router at canonical `/api/v1/scme`
+  // Mount SCME API router at canonical `/api/v1/scme` (includes embedded `/cs-iam/*` governance)
   app.use(
     SCME_API_PREFIX,
     createScmeRouter({
       scmeService,
+      csIamService,
       authorizationMiddleware,
       verifyServiceToken: options.verifyServiceToken
     })
@@ -530,6 +545,7 @@ export async function createStandaloneScmeRuntime(
     app,
     config,
     scmeService,
+    csIamService,
     dbRuntime,
     auditBackend,
     allowedCallerServiceAccounts,

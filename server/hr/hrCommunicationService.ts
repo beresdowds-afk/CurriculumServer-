@@ -106,6 +106,22 @@ const DEFAULT_TEMPLATES: Record<HrCommunicationEventType, { subject: string; bod
     subject: 'Contract Renewal Notice — {{schoolName}}',
     body: 'Dear {{recipientName}}, your employment contract ({{contractNumber}}) expires on {{endDate}}.'
   },
+  leave_notification: {
+    subject: 'Leave Status Update — {{schoolName}}',
+    body: 'Dear {{recipientName}}, your {{leaveType}} leave request ({{startDate}} to {{endDate}}) status is: {{status}}.'
+  },
+  employment_notification: {
+    subject: 'Employment Record Update — {{schoolName}}',
+    body: 'Dear {{recipientName}}, {{schoolName}} HR has recorded an employment lifecycle update: {{eventType}}.'
+  },
+  probation_confirmation: {
+    subject: 'Probation Confirmation — {{schoolName}}',
+    body: 'Dear {{recipientName}}, {{schoolName}} confirms your appointment effective {{effectiveDate}}.'
+  },
+  separation_notification: {
+    subject: 'Employment Separation Notice — {{schoolName}}',
+    body: 'Dear {{recipientName}}, {{schoolName}} has recorded your {{separationType}} effective {{effectiveDate}}.'
+  },
   hr_announcement: {
     subject: 'HR Notice from {{schoolName}}',
     body: '{{message}}'
@@ -461,6 +477,155 @@ export class SchoolHrCommunicationService {
     );
 
     return mapCommLog(inserted.rows[0]);
+  }
+
+  /**
+   * Processes due school-local HR messages in `retry_scheduled` status using exponential backoff.
+   * Exhausted messages transition honestly to terminal `failed` status; never fakes delivery and never invokes CMAG.
+   */
+  async retryScheduledMessagesInTransaction(
+    client: DatabaseClient,
+    params: {
+      tenantId: string;
+      schoolId: string;
+      applicationInstanceId: string;
+      maxBatch?: number;
+      maxAttempts?: number;
+    }
+  ): Promise<{
+    processed: number;
+    delivered: number;
+    rescheduled: number;
+    permanentlyFailed: number;
+    logs: HrCommunicationLogRecord[];
+  }> {
+    const limit = Math.max(1, Math.min(50, params.maxBatch ?? 20));
+    const maxAttempts = Math.max(1, Math.min(10, params.maxAttempts ?? 3));
+
+    const pendingRes = await client.query<Record<string, unknown>>(
+      `SELECT * FROM production.hr_communication_logs
+       WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
+         AND delivery_status = 'retry_scheduled'
+       ORDER BY created_at ASC
+       LIMIT $4`,
+      [params.tenantId, params.schoolId, params.applicationInstanceId, limit]
+    );
+
+    let delivered = 0;
+    let rescheduled = 0;
+    let permanentlyFailed = 0;
+    const logs: HrCommunicationLogRecord[] = [];
+
+    for (const row of pendingRes.rows) {
+      const channel = String(row.channel) as HrCommunicationChannel;
+      const attemptCount = Number(row.attempt_count ?? 1) + 1;
+      const channelRes = await client.query<{
+        provider_type: HrChannelProviderType;
+        sender_name: string;
+        sender_address: string;
+        provider_endpoint: string | null;
+        encrypted_credentials_json: string | { envelope: string } | null;
+        enabled: boolean;
+      }>(
+        `SELECT provider_type, sender_name, sender_address, provider_endpoint, encrypted_credentials_json, enabled
+         FROM production.hr_communication_channels
+         WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3 AND channel = $4
+         LIMIT 1`,
+        [params.tenantId, params.schoolId, params.applicationInstanceId, channel]
+      );
+      const ch = channelRes.rows[0];
+
+      let nextStatus: HrCommunicationLogRecord['deliveryStatus'] =
+        attemptCount >= maxAttempts ? 'failed' : 'retry_scheduled';
+      let providerMessageId: string | null = null;
+      let lastError: string | null = null;
+      let sentAt: Date | null = null;
+      let nextRetryAt: Date | null =
+        nextStatus === 'retry_scheduled'
+          ? new Date(Date.now() + Math.pow(2, attemptCount) * 5 * 60 * 1000)
+          : null;
+
+      if (!ch || !ch.enabled || !ch.provider_endpoint || !ch.encrypted_credentials_json) {
+        lastError = `School-instance ${channel} provider is not configured or enabled.`;
+      } else {
+        try {
+          const stored = (
+            typeof ch.encrypted_credentials_json === 'string'
+              ? JSON.parse(ch.encrypted_credentials_json)
+              : ch.encrypted_credentials_json
+          ) as { envelope: string };
+          const decrypted = JSON.parse(this.decryptFn(stored.envelope)) as {
+            scope?: string;
+            apiKey?: string;
+          };
+          const expectedScope = `${params.tenantId}:${params.applicationInstanceId}:hr:${channel}`;
+          if (decrypted.scope !== expectedScope || !decrypted.apiKey) {
+            throw new Error('SCHOOL_CHANNEL_CREDENTIAL_SCOPE_MISMATCH');
+          }
+          const outcome = await this.transport({
+            channel,
+            providerType: ch.provider_type,
+            providerEndpoint: ch.provider_endpoint,
+            apiKey: decrypted.apiKey,
+            senderName: ch.sender_name,
+            senderAddress: ch.sender_address,
+            recipientAddress: String(row.recipient_address),
+            subject: String(row.subject),
+            body: String(row.body_preview || row.subject)
+          });
+          if (outcome.delivered) {
+            nextStatus = 'sent';
+            providerMessageId = outcome.providerMessageId ?? null;
+            sentAt = new Date();
+            nextRetryAt = null;
+            lastError = null;
+          } else {
+            lastError = outcome.error || 'Provider retry dispatch failed.';
+          }
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : 'Retry credential or dispatch error.';
+        }
+      }
+
+      if (nextStatus === 'sent') delivered++;
+      else if (nextStatus === 'failed') permanentlyFailed++;
+      else rescheduled++;
+
+      const updated = await client.query<Record<string, unknown>>(
+        `UPDATE production.hr_communication_logs
+         SET delivery_status = $1,
+             attempt_count = $2,
+             provider_message_id = COALESCE($3, provider_message_id),
+             last_error = $4,
+             next_retry_at = $5,
+             sent_at = COALESCE($6, sent_at)
+         WHERE tenant_id = $7 AND school_id = $8 AND application_instance_id = $9 AND id = $10
+         RETURNING *`,
+        [
+          nextStatus,
+          attemptCount,
+          providerMessageId,
+          lastError,
+          nextRetryAt,
+          sentAt,
+          params.tenantId,
+          params.schoolId,
+          params.applicationInstanceId,
+          String(row.id)
+        ]
+      );
+      if (updated.rows[0]) {
+        logs.push(mapCommLog(updated.rows[0]));
+      }
+    }
+
+    return {
+      processed: pendingRes.rows.length,
+      delivered,
+      rescheduled,
+      permanentlyFailed,
+      logs
+    };
   }
 }
 

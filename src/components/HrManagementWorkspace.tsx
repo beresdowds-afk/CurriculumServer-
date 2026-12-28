@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   Building2,
@@ -9,18 +9,25 @@ import {
   Mail,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   Shield,
   UserCheck,
   Users
 } from 'lucide-react';
 import {
+  HR_DOCUMENT_CATEGORIES,
+  HR_LEAVE_TYPES,
   HR_RECRUITMENT_STAGES,
   type HrApplicationRecord,
   type HrAuditLogRecord,
+  type HrCommunicationLogRecord,
+  type HrDocumentCategory,
+  type HrDocumentRecord,
   type HrEmployeeProfileRecord,
   type HrEmploymentCategory,
   type HrEmploymentType,
+  type HrLeaveType,
   type HrReportsBundle,
   type HrSchoolConfigurationRecord,
   type HrVacancyRecord
@@ -45,6 +52,8 @@ export interface HrManagementWorkspaceProps {
     vacancies?: HrVacancyRecord[];
     applications?: HrApplicationRecord[];
     employees?: HrEmployeeProfileRecord[];
+    documents?: HrDocumentRecord[];
+    communicationLogs?: HrCommunicationLogRecord[];
     reports?: HrReportsBundle | null;
     auditLogs?: HrAuditLogRecord[];
   };
@@ -67,8 +76,16 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
   const [vacancies, setVacancies] = useState<HrVacancyRecord[]>(initialData?.vacancies ?? []);
   const [applications, setApplications] = useState<HrApplicationRecord[]>(initialData?.applications ?? []);
   const [employees, setEmployees] = useState<HrEmployeeProfileRecord[]>(initialData?.employees ?? []);
+  const [documents, setDocuments] = useState<HrDocumentRecord[]>(initialData?.documents ?? []);
+  const [communicationLogs, setCommunicationLogs] = useState<HrCommunicationLogRecord[]>(
+    initialData?.communicationLogs ?? []
+  );
   const [reports, setReports] = useState<HrReportsBundle | null>(initialData?.reports ?? null);
   const [auditLogs, setAuditLogs] = useState<HrAuditLogRecord[]>(initialData?.auditLogs ?? []);
+
+  // Employee directory search & filter
+  const [employeeSearch, setEmployeeSearch] = useState('');
+  const [employeeStatusFilter, setEmployeeStatusFilter] = useState<'all' | 'active' | 'suspended' | 'departed'>('all');
 
   // New Vacancy form state
   const [vacancyTitle, setVacancyTitle] = useState('');
@@ -77,10 +94,31 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
   const [vacancyDescription, setVacancyDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Personnel document upload form state
+  const [docStaffId, setDocStaffId] = useState('');
+  const [docCategory, setDocCategory] = useState<HrDocumentCategory>('educational_certificate');
+  const [docConfidential, setDocConfidential] = useState(true);
+  const [docFileName, setDocFileName] = useState('');
+  const [docMimeType, setDocMimeType] = useState('application/pdf');
+  const [docBase64, setDocBase64] = useState('');
+
   // Lifecycle transition state
   const [selectedStaffId, setSelectedStaffId] = useState('');
   const [transitionType, setTransitionType] = useState('promotion');
   const [transitionReason, setTransitionReason] = useState('');
+  const [confirmSensitiveTransition, setConfirmSensitiveTransition] = useState(false);
+
+  // Leave & Training state
+  const [leaveStaffId, setLeaveStaffId] = useState('');
+  const [leaveType, setLeaveType] = useState<HrLeaveType>('annual');
+  const [leaveStartDate, setLeaveStartDate] = useState('');
+  const [leaveEndDate, setLeaveEndDate] = useState('');
+  const [leaveDays, setLeaveDays] = useState(1);
+  const [trainingStaffId, setTrainingStaffId] = useState('');
+  const [trainingTitle, setTrainingTitle] = useState('');
+  const [trainingProvider, setTrainingProvider] = useState('');
+  const [trainingDate, setTrainingDate] = useState('');
+  const [trainingHours, setTrainingHours] = useState(4);
 
   // Principal assignment state
   const [assignmentStaffId, setAssignmentStaffId] = useState('');
@@ -96,11 +134,13 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const [cfgRes, vacRes, appRes, empRes, repRes, audRes] = await Promise.allSettled([
+      const [cfgRes, vacRes, appRes, empRes, docRes, commRes, repRes, audRes] = await Promise.allSettled([
         unifiedApiClient.getSchoolHrConfig(applicationInstanceId),
         unifiedApiClient.listHrVacancies(applicationInstanceId),
         unifiedApiClient.listHrApplications(applicationInstanceId),
         unifiedApiClient.listHrEmployees(applicationInstanceId, 'full'),
+        unifiedApiClient.listHrEmployeeDocuments(applicationInstanceId),
+        unifiedApiClient.listHrCommunicationLogs(applicationInstanceId),
         unifiedApiClient.getHrReportsBundle(applicationInstanceId),
         unifiedApiClient.listHrAuditLogs(applicationInstanceId)
       ]);
@@ -108,10 +148,14 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
       if (vacRes.status === 'fulfilled') setVacancies(vacRes.value);
       if (appRes.status === 'fulfilled') setApplications(appRes.value);
       if (empRes.status === 'fulfilled') setEmployees(empRes.value);
+      if (docRes.status === 'fulfilled') setDocuments(docRes.value);
+      if (commRes.status === 'fulfilled') setCommunicationLogs(commRes.value);
       if (repRes.status === 'fulfilled') setReports(repRes.value);
       if (audRes.status === 'fulfilled') setAuditLogs(audRes.value);
 
-      const allRejected = [cfgRes, vacRes, appRes, empRes, repRes, audRes].every(r => r.status === 'rejected');
+      const allRejected = [cfgRes, vacRes, appRes, empRes, docRes, commRes, repRes, audRes].every(
+        r => r.status === 'rejected'
+      );
       if (allRejected) {
         setError('Unable to load school HR records. Confirm your school-local HR permissions and connection.');
       }
@@ -128,6 +172,17 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
       void loadWorkspace();
     }
   }, [initialData, loadWorkspace]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = employeeSearch.trim().toLowerCase();
+    return employees.filter(emp => {
+      if (employeeStatusFilter !== 'all' && emp.status !== employeeStatusFilter) return false;
+      if (!q) return true;
+      return `${emp.firstName} ${emp.lastName} ${emp.staffNumber} ${emp.designation}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [employees, employeeSearch, employeeStatusFilter]);
 
   const handleCreateVacancy = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,6 +232,10 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
   const handleRecordTransition = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStaffId || !transitionReason.trim()) return;
+    if (transitionType === 'suspension' && !confirmSensitiveTransition) {
+      setError('Confirm the suspension safeguard checkbox before applying a suspension.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setNotice(null);
@@ -187,11 +246,106 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
         reason: transitionReason.trim()
       });
       setTransitionReason('');
+      setConfirmSensitiveTransition(false);
       setNotice('Employment lifecycle transition appended to immutable history.');
       await loadWorkspace();
     } catch (err: unknown) {
       const errObj = (err ?? {}) as { error?: string; message?: string };
       setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not record transition.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUploadDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!docStaffId || !docFileName.trim() || !docBase64.trim()) return;
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const uploaded = await unifiedApiClient.uploadHrEmployeeDocument(applicationInstanceId, {
+        staffId: docStaffId,
+        category: docCategory,
+        fileName: docFileName.trim(),
+        mimeType: docMimeType,
+        contentBase64: docBase64.trim(),
+        confidential: docConfidential
+      });
+      setDocuments(prev => [uploaded, ...prev]);
+      setDocFileName('');
+      setDocBase64('');
+      setNotice(
+        uploaded.scanStatus === 'quarantined'
+          ? `Document "${uploaded.fileName}" stored in QUARANTINE pending external malware scan (download blocked).`
+          : `Document "${uploaded.fileName}" scanned clean and stored in school personnel vault.`
+      );
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not upload personnel document.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDownloadCheck = async (documentId: string) => {
+    setError(null);
+    setNotice(null);
+    try {
+      const authz = await unifiedApiClient.authorizeHrDocumentDownload(applicationInstanceId, documentId);
+      setNotice(`Download authorized for ${authz.fileName} (SHA-256 ${authz.sha256Hex.slice(0, 12)}..., verified by ${authz.scanEngine}).`);
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Download blocked by security policy.');
+    }
+  };
+
+  const handleRecordLeave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leaveStaffId || !leaveStartDate || !leaveEndDate) return;
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await unifiedApiClient.recordHrLeaveRequest(applicationInstanceId, {
+        staffId: leaveStaffId,
+        leaveType,
+        startDate: leaveStartDate,
+        endDate: leaveEndDate,
+        daysCount: Math.max(1, leaveDays),
+        status: 'pending'
+      });
+      setNotice(`Leave request recorded (status: ${res.status}).`);
+      await loadWorkspace();
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not record leave request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRecordTraining = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trainingStaffId || !trainingTitle.trim() || !trainingProvider.trim() || !trainingDate) return;
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await unifiedApiClient.recordHrTrainingRecord(applicationInstanceId, {
+        staffId: trainingStaffId,
+        programTitle: trainingTitle.trim(),
+        providerName: trainingProvider.trim(),
+        completedDate: trainingDate,
+        cpdHours: trainingHours
+      });
+      setTrainingTitle('');
+      setTrainingProvider('');
+      setNotice(`Training record "${res.programTitle}" (${res.cpdHours} CPD hrs) saved.`);
+      await loadWorkspace();
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not record training.');
     } finally {
       setSubmitting(false);
     }
@@ -231,13 +385,31 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
         providerType: channelProvider,
         senderName: `${schoolName} Human Resources`,
         senderAddress: channelSenderEmail.trim(),
-        endpointUrl: channelEndpoint.trim() || undefined,
+        providerEndpoint: channelEndpoint.trim() || undefined,
         enabled: true
       });
       setNotice('School-local HR communication channel saved (encrypted per school instance).');
     } catch (err: unknown) {
       const errObj = (err ?? {}) as { error?: string; message?: string };
       setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not save HR communication channel.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRetryCommunications = async () => {
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await unifiedApiClient.retryHrCommunications(applicationInstanceId);
+      setNotice(
+        `Processed ${res.processed} queued HR messages: ${res.delivered} delivered, ${res.rescheduled} rescheduled, ${res.permanentlyFailed} permanently failed.`
+      );
+      await loadWorkspace();
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not process communication retries.');
     } finally {
       setSubmitting(false);
     }
@@ -601,13 +773,43 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
         {/* TAB 3: EMPLOYEES & DIRECTORY */}
         {activeTab === 'employees' && (
           <section className="mt-6 bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">School Employees ({employees.length})</h3>
-              <span className="text-xs text-slate-500">Scoped to {schoolName}</span>
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  School Employees ({filteredEmployees.length} of {employees.length})
+                </h3>
+                <span className="text-xs text-slate-500">Scoped strictly to {schoolName}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                  <input
+                    type="search"
+                    aria-label="Search school employees"
+                    value={employeeSearch}
+                    onChange={e => setEmployeeSearch(e.target.value)}
+                    placeholder="Search name, staff no, role..."
+                    className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md"
+                  />
+                </div>
+                <select
+                  aria-label="Filter employees by status"
+                  value={employeeStatusFilter}
+                  onChange={e => setEmployeeStatusFilter(e.target.value as 'all' | 'active' | 'suspended' | 'departed')}
+                  className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="active">Active</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="departed">Departed</option>
+                </select>
+              </div>
             </div>
-            {employees.length === 0 ? (
+            {filteredEmployees.length === 0 ? (
               <div className="p-6 text-sm text-slate-500">
-                No employees onboarded yet. Complete an accepted offer to create a school employee profile.
+                {employees.length === 0
+                  ? 'No employees onboarded yet. Complete an accepted offer to create a school employee profile.'
+                  : 'No employees match the current search and status filter.'}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -622,7 +824,7 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {employees.map(emp => (
+                    {filteredEmployees.map(emp => (
                       <tr key={emp.id}>
                         <td className="px-5 py-3 font-mono text-xs text-slate-600">{emp.staffNumber}</td>
                         <td className="px-5 py-3 font-medium text-slate-900">
@@ -642,106 +844,401 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
 
         {/* TAB 4: SCANNED PERSONNEL DOCUMENTS */}
         {activeTab === 'documents' && (
-          <section className="mt-6 bg-white border border-slate-200 rounded-lg p-6 space-y-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <FileText className="w-4 h-4" /> Personnel Document Vault
+          <section className="mt-6 space-y-6">
+            <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <FileText className="w-4 h-4" /> Personnel Document Vault
+              </div>
+              <p className="text-sm text-slate-600">
+                Every uploaded CV, qualification certificate, contract, and verification file undergoes byte-level signature validation and malware scanning before storage. Files failing inspection or quarantined without an external scanner are blocked from download.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+                <div className="border border-slate-200 rounded-md p-4">
+                  <div className="text-xs text-slate-500 uppercase">Employees with Qualifications</div>
+                  <div className="mt-1 text-xl font-semibold tabular-nums">
+                    {reports?.qualifications?.employeesWithQualifications ?? 0}
+                  </div>
+                </div>
+                <div className="border border-slate-200 rounded-md p-4">
+                  <div className="text-xs text-slate-500 uppercase">Verified Certifications</div>
+                  <div className="mt-1 text-xl font-semibold tabular-nums">
+                    {reports?.qualifications?.totalVerifiedCertifications ?? 0}
+                  </div>
+                </div>
+                <div className="border border-slate-200 rounded-md p-4">
+                  <div className="text-xs text-slate-500 uppercase">Max Upload Size</div>
+                  <div className="mt-1 text-xl font-semibold tabular-nums">
+                    {config?.maxDocumentSizeMb ?? 10} MB
+                  </div>
+                </div>
+              </div>
             </div>
-            <p className="text-sm text-slate-600">
-              Every uploaded CV, qualification certificate, contract, and verification file undergoes byte-level signature validation and malware scanning before storage. Files failing inspection are blocked from download.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <div className="border border-slate-200 rounded-md p-4">
-                <div className="text-xs text-slate-500 uppercase">Employees with Qualifications</div>
-                <div className="mt-1 text-xl font-semibold tabular-nums">
-                  {reports?.qualifications?.employeesWithQualifications ?? 0}
+
+            <form onSubmit={handleUploadDocument} className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+              <div className="text-sm font-semibold text-slate-900">Upload & Scan Personnel Document</div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="hr-doc-staff" className="block text-xs font-medium text-slate-700 mb-1">
+                    Employee
+                  </label>
+                  <select
+                    id="hr-doc-staff"
+                    value={docStaffId}
+                    onChange={e => setDocStaffId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="">Select staff member</option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName} ({emp.staffNumber})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="hr-doc-category" className="block text-xs font-medium text-slate-700 mb-1">
+                    Document Category
+                  </label>
+                  <select
+                    id="hr-doc-category"
+                    value={docCategory}
+                    onChange={e => setDocCategory(e.target.value as HrDocumentCategory)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    {HR_DOCUMENT_CATEGORIES.map(cat => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="hr-doc-file" className="block text-xs font-medium text-slate-700 mb-1">
+                    File Name & MIME
+                  </label>
+                  <input
+                    id="hr-doc-file"
+                    type="text"
+                    required
+                    value={docFileName}
+                    onChange={e => setDocFileName(e.target.value)}
+                    placeholder="e.g., trcn-certificate.pdf"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
                 </div>
               </div>
-              <div className="border border-slate-200 rounded-md p-4">
-                <div className="text-xs text-slate-500 uppercase">Verified Certifications</div>
-                <div className="mt-1 text-xl font-semibold tabular-nums">
-                  {reports?.qualifications?.totalVerifiedCertifications ?? 0}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="hr-doc-mime" className="block text-xs font-medium text-slate-700 mb-1">
+                    Content Type
+                  </label>
+                  <select
+                    id="hr-doc-mime"
+                    value={docMimeType}
+                    onChange={e => setDocMimeType(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="application/pdf">PDF (application/pdf)</option>
+                    <option value="image/png">PNG (image/png)</option>
+                    <option value="image/jpeg">JPEG (image/jpeg)</option>
+                    <option value="text/plain">Plain Text (text/plain)</option>
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <label htmlFor="hr-doc-file-input" className="block text-xs font-medium text-slate-700 mb-1">
+                    Select File to Scan
+                  </label>
+                  <input
+                    id="hr-doc-file-input"
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.txt"
+                    onChange={e => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      setDocFileName(file.name);
+                      if (file.type) setDocMimeType(file.type);
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const result = typeof reader.result === 'string' ? reader.result : '';
+                        const b64 = result.includes(',') ? result.split(',')[1] : result;
+                        setDocBase64(b64);
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                    className="w-full text-xs text-slate-700"
+                  />
                 </div>
               </div>
-              <div className="border border-slate-200 rounded-md p-4">
-                <div className="text-xs text-slate-500 uppercase">Max Upload Size</div>
-                <div className="mt-1 text-xl font-semibold tabular-nums">
-                  {config?.maxDocumentSizeMb ?? 10} MB
-                </div>
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={docConfidential}
+                  onChange={e => setDocConfidential(e.target.checked)}
+                />
+                Mark document as confidential (requires confidential HR read permission)
+              </label>
+              <div>
+                <button
+                  type="submit"
+                  disabled={submitting || !docStaffId || !docBase64}
+                  className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Scan & Store Document
+                </button>
               </div>
+            </form>
+
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 text-sm font-semibold text-slate-900">
+                Stored Personnel Documents ({documents.length})
+              </div>
+              {documents.length === 0 ? (
+                <div className="p-6 text-sm text-slate-500">No personnel documents stored for this school yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="px-5 py-3">File</th>
+                        <th className="px-5 py-3">Category</th>
+                        <th className="px-5 py-3">Scan Status</th>
+                        <th className="px-5 py-3">Engine</th>
+                        <th className="px-5 py-3">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {documents.map(doc => (
+                        <tr key={doc.id}>
+                          <td className="px-5 py-3 font-medium text-slate-900">{doc.fileName}</td>
+                          <td className="px-5 py-3 text-slate-600">{doc.category}</td>
+                          <td className="px-5 py-3 font-mono text-xs text-slate-700">{doc.scanStatus}</td>
+                          <td className="px-5 py-3 text-xs text-slate-500">{doc.scanEngine}</td>
+                          <td className="px-5 py-3">
+                            <button
+                              type="button"
+                              disabled={doc.scanStatus !== 'clean'}
+                              onClick={() => void handleDownloadCheck(doc.id)}
+                              className="px-2.5 py-1 text-xs font-medium border border-slate-300 rounded text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                            >
+                              {doc.scanStatus === 'clean' ? 'Authorize Download' : 'Download Blocked'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </section>
         )}
 
         {/* TAB 5: EMPLOYMENT LIFECYCLE */}
         {activeTab === 'lifecycle' && (
-          <section className="mt-6 bg-white border border-slate-200 rounded-lg p-6 space-y-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <ClipboardCheck className="w-4 h-4" /> Record Immutable Employment Lifecycle Event
+          <section className="mt-6 space-y-6">
+            <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <ClipboardCheck className="w-4 h-4" /> Record Immutable Employment Lifecycle Event
+              </div>
+              <p className="text-sm text-slate-600">
+                Promotions, transfers, confirmations, contract renewals, suspensions, and separations append immutable records to this school's employment history ledger.
+              </p>
+              <form onSubmit={handleRecordTransition} className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="hr-life-staff" className="block text-xs font-medium text-slate-700 mb-1">
+                    Employee
+                  </label>
+                  <select
+                    id="hr-life-staff"
+                    value={selectedStaffId}
+                    onChange={e => setSelectedStaffId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="">Select staff member</option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName} ({emp.staffNumber})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="hr-life-event" className="block text-xs font-medium text-slate-700 mb-1">
+                    Event Type
+                  </label>
+                  <select
+                    id="hr-life-event"
+                    value={transitionType}
+                    onChange={e => {
+                      setTransitionType(e.target.value);
+                      setConfirmSensitiveTransition(false);
+                    }}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="confirmation">Probation Confirmation</option>
+                    <option value="promotion">Promotion</option>
+                    <option value="department_transfer">Department Transfer</option>
+                    <option value="contract_renewed">Contract Renewal</option>
+                    <option value="suspension">Suspension</option>
+                    <option value="reinstatement">Reinstatement</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="hr-life-reason" className="block text-xs font-medium text-slate-700 mb-1">
+                    Reason / Decision Reference
+                  </label>
+                  <input
+                    id="hr-life-reason"
+                    type="text"
+                    required
+                    value={transitionReason}
+                    onChange={e => setTransitionReason(e.target.value)}
+                    placeholder="Formal HR rationale"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                </div>
+                {transitionType === 'suspension' && (
+                  <div className="md:col-span-3">
+                    <label className="inline-flex items-center gap-2 text-xs text-rose-700 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={confirmSensitiveTransition}
+                        onChange={e => setConfirmSensitiveTransition(e.target.checked)}
+                      />
+                      I confirm this staff suspension has formal human leadership approval.
+                    </label>
+                  </div>
+                )}
+                <div className="md:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={submitting || !selectedStaffId}
+                    className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    Append Lifecycle Record
+                  </button>
+                </div>
+              </form>
             </div>
-            <p className="text-sm text-slate-600">
-              Promotions, transfers, confirmations, contract renewals, suspensions, and separations append immutable records to this school's employment history ledger.
-            </p>
-            <form onSubmit={handleRecordTransition} className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label htmlFor="hr-life-staff" className="block text-xs font-medium text-slate-700 mb-1">
-                  Employee
-                </label>
-                <select
-                  id="hr-life-staff"
-                  value={selectedStaffId}
-                  onChange={e => setSelectedStaffId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-                >
-                  <option value="">Select staff member</option>
-                  {employees.map(emp => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName} ({emp.staffNumber})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="hr-life-event" className="block text-xs font-medium text-slate-700 mb-1">
-                  Event Type
-                </label>
-                <select
-                  id="hr-life-event"
-                  value={transitionType}
-                  onChange={e => setTransitionType(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-                >
-                  <option value="confirmation">Probation Confirmation</option>
-                  <option value="promotion">Promotion</option>
-                  <option value="department_transfer">Department Transfer</option>
-                  <option value="contract_renewed">Contract Renewal</option>
-                  <option value="suspension">Suspension</option>
-                  <option value="reinstatement">Reinstatement</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="hr-life-reason" className="block text-xs font-medium text-slate-700 mb-1">
-                  Reason / Decision Reference
-                </label>
-                <input
-                  id="hr-life-reason"
-                  type="text"
-                  required
-                  value={transitionReason}
-                  onChange={e => setTransitionReason(e.target.value)}
-                  placeholder="Formal HR rationale"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-                />
-              </div>
-              <div className="md:col-span-3">
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <form onSubmit={handleRecordLeave} className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+                <div className="text-sm font-semibold text-slate-900">Record Staff Leave Request</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <select
+                    aria-label="Leave employee"
+                    value={leaveStaffId}
+                    onChange={e => setLeaveStaffId(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="">Select staff member</option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Leave type"
+                    value={leaveType}
+                    onChange={e => setLeaveType(e.target.value as HrLeaveType)}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    {HR_LEAVE_TYPES.map(t => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label="Leave start date"
+                    type="date"
+                    value={leaveStartDate}
+                    onChange={e => setLeaveStartDate(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                  <input
+                    aria-label="Leave end date"
+                    type="date"
+                    value={leaveEndDate}
+                    onChange={e => setLeaveEndDate(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                  <input
+                    aria-label="Leave days count"
+                    type="number"
+                    min={1}
+                    value={leaveDays}
+                    onChange={e => setLeaveDays(Number(e.target.value))}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                </div>
                 <button
                   type="submit"
-                  disabled={submitting || !selectedStaffId}
+                  disabled={submitting || !leaveStaffId || !leaveStartDate || !leaveEndDate}
                   className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50"
                 >
-                  Append Lifecycle Record
+                  Save Leave Request
                 </button>
-              </div>
-            </form>
+              </form>
+
+              <form onSubmit={handleRecordTraining} className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+                <div className="text-sm font-semibold text-slate-900">Record Staff Training & CPD</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <select
+                    aria-label="Training employee"
+                    value={trainingStaffId}
+                    onChange={e => setTrainingStaffId(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="">Select staff member</option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label="Training completion date"
+                    type="date"
+                    value={trainingDate}
+                    onChange={e => setTrainingDate(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                  <input
+                    aria-label="Training program title"
+                    type="text"
+                    value={trainingTitle}
+                    onChange={e => setTrainingTitle(e.target.value)}
+                    placeholder="Program title"
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                  <input
+                    aria-label="Training provider name"
+                    type="text"
+                    value={trainingProvider}
+                    onChange={e => setTrainingProvider(e.target.value)}
+                    placeholder="Provider name"
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                  <input
+                    aria-label="CPD hours"
+                    type="number"
+                    min={0}
+                    value={trainingHours}
+                    onChange={e => setTrainingHours(Number(e.target.value))}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting || !trainingStaffId || !trainingTitle.trim()}
+                  className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Save Training Record
+                </button>
+              </form>
+            </div>
           </section>
         )}
 
@@ -871,14 +1368,59 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
                   />
                 </div>
               </div>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50"
-              >
-                Save School HR Channel
-              </button>
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Save School HR Channel
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleRetryCommunications()}
+                  className="px-4 py-2 text-sm font-medium bg-white border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Retry Scheduled Deliveries
+                </button>
+              </div>
             </form>
+
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+                <span className="text-sm font-semibold text-slate-900">
+                  School HR Communication Delivery Log ({communicationLogs.length})
+                </span>
+                <span className="text-xs text-slate-500">Honest provider delivery outcomes</span>
+              </div>
+              {communicationLogs.length === 0 ? (
+                <div className="p-6 text-sm text-slate-500">No HR communications sent for this school yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="px-5 py-3">Event</th>
+                        <th className="px-5 py-3">Recipient</th>
+                        <th className="px-5 py-3">Status</th>
+                        <th className="px-5 py-3">Attempts</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {communicationLogs.slice(0, 20).map(log => (
+                        <tr key={log.id}>
+                          <td className="px-5 py-3 font-medium text-slate-900">{log.eventType}</td>
+                          <td className="px-5 py-3 text-slate-600">{log.recipientAddress}</td>
+                          <td className="px-5 py-3 font-mono text-xs text-slate-700">{log.deliveryStatus}</td>
+                          <td className="px-5 py-3 tabular-nums text-slate-600">{log.attemptCount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
 
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">

@@ -23,6 +23,8 @@ import {
   type TeachersSuiteAiGeneratorPort
 } from './teachersSuiteContentService';
 
+import type { CsIamIdentityService } from '../scme/csIamIdentityService';
+
 export interface TeachersSuiteRuntime {
   f0Identity: F0TeacherIdentityService;
   curriculumResolver: CurriculumIntelligenceResolver;
@@ -31,10 +33,14 @@ export interface TeachersSuiteRuntime {
 
 export function createTeachersSuiteRuntime(options?: {
   signingSecret?: string;
+  csIamService?: CsIamIdentityService;
   aiGeneratorPort?: TeachersSuiteAiGeneratorPort;
   whatsAppDispatchPort?: F18WhatsAppDispatchPort;
 }): TeachersSuiteRuntime {
-  const f0Identity = new F0TeacherIdentityService({ signingSecret: options?.signingSecret });
+  const f0Identity = new F0TeacherIdentityService({
+    signingSecret: options?.signingSecret,
+    csIamService: options?.csIamService
+  });
   const curriculumResolver = new CurriculumIntelligenceResolver();
   const contentService = new TeachersSuiteContentService(
     f0Identity,

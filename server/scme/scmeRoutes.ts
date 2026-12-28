@@ -36,6 +36,8 @@ import {
 import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 import { isScmeError, ScmeError } from './scmeErrors';
 import { SCME_WORKLOAD_ASSERTION_HEADER } from './f0WorkloadBinding';
+import { CsIamIdentityService } from './csIamIdentityService';
+import { createCsIamRouter } from './csIamRoutes';
 import { ScmeService } from './scmeService';
 import type {
   ScmeActorContext,
@@ -46,6 +48,7 @@ import type {
 
 export interface ScmeRouterDependencies {
   scmeService?: ScmeService;
+  csIamService?: CsIamIdentityService;
   authorizationMiddleware?: Pick<AuthorizationMiddleware, 'requirePlatformPermission' | 'platformAdministrator'>;
   /**
    * @deprecated Prefer passing `authorizationMiddleware` so granular platform-level
@@ -123,6 +126,7 @@ function handleScmeError(res: Response, err: unknown, req?: Request): void {
 export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
   const router = Router();
   const service = deps.scmeService ?? new ScmeService();
+  const csIamService = deps.csIamService ?? new CsIamIdentityService();
   const verifyToken = deps.verifyServiceToken ?? verifyGoogleServiceIdentityToken;
 
   /**
@@ -1056,6 +1060,18 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
         handleScmeError(res, err, req);
       }
     }
+  );
+
+  // 7. Embedded CS-IAM Universal Identity, Policy, Custody & Service-to-Service Governance
+  router.use(
+    '/cs-iam',
+    createCsIamRouter({
+      csIamService,
+      requireScmePermission,
+      extractVerifiedPlatformActorContext,
+      verifyServiceToken: verifyToken,
+      getServiceAudience: () => service.config.serviceAudience
+    })
   );
 
   return router;

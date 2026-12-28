@@ -65,7 +65,7 @@ export const HR_DOCUMENT_CATEGORIES = [
 ] as const;
 export type HrDocumentCategory = (typeof HR_DOCUMENT_CATEGORIES)[number];
 
-export const HR_DOCUMENT_SCAN_STATUSES = ['pending', 'clean', 'blocked'] as const;
+export const HR_DOCUMENT_SCAN_STATUSES = ['pending', 'clean', 'quarantined', 'blocked'] as const;
 export type HrDocumentScanStatus = (typeof HR_DOCUMENT_SCAN_STATUSES)[number];
 
 export const HR_DOCUMENT_VERIFICATION_STATUSES = [
@@ -120,10 +120,16 @@ export type HrSeparationType = (typeof HR_SEPARATION_TYPES)[number];
 export const HR_LOCAL_ROLE_CODES = [
   'proprietor',
   'principal',
+  'school_admin',
+  'ict_system_administrator',
   'hr_administrator',
   'hr_officer',
+  'recruitment_officer',
+  'restricted_hr_reviewer',
   'department_head',
   'interview_panel_member',
+  'teacher',
+  'non_teaching_staff',
   'staff',
   'hr_auditor'
 ] as const;
@@ -143,6 +149,10 @@ export const HR_COMMUNICATION_EVENT_TYPES = [
   'offer_acceptance_confirmation',
   'onboarding_instructions',
   'contract_expiry_reminder',
+  'leave_notification',
+  'employment_notification',
+  'probation_confirmation',
+  'separation_notification',
   'hr_announcement'
 ] as const;
 export type HrCommunicationEventType = (typeof HR_COMMUNICATION_EVENT_TYPES)[number];
@@ -155,6 +165,38 @@ export const HR_READINESS_CLASSIFICATIONS = [
   'production_ready'
 ] as const;
 export type HrReadinessClassification = (typeof HR_READINESS_CLASSIFICATIONS)[number];
+
+export const CANONICAL_CAPABILITY_READINESS_STATES = [
+  'not_started',
+  'implemented',
+  'configured',
+  'ready',
+  'degraded',
+  'disabled'
+] as const;
+export type CanonicalCapabilityReadinessState =
+  (typeof CANONICAL_CAPABILITY_READINESS_STATES)[number];
+
+export interface LayeredReadinessAssessment {
+  featureId: string;
+  displayName: string;
+  codeReadiness: CanonicalCapabilityReadinessState;
+  templateReadiness: CanonicalCapabilityReadinessState;
+  provisioningReadiness: CanonicalCapabilityReadinessState;
+  perSchoolOperationalReadiness: CanonicalCapabilityReadinessState;
+  platformWideReadiness: CanonicalCapabilityReadinessState;
+  overallState: CanonicalCapabilityReadinessState;
+  externalDependencies: Array<{
+    id: string;
+    requiredForProduction: boolean;
+    configured: boolean;
+    state: CanonicalCapabilityReadinessState;
+    detail: string;
+  }>;
+  blockingReasons: string[];
+  degradedReasons: string[];
+  evaluatedAt: string;
+}
 
 export interface HrManagementConfigSettings {
   schoolDisplayName: string;

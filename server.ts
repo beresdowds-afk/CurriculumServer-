@@ -66,12 +66,16 @@ import { costGovernanceManager } from './server/costGovernanceManager';
 import { productionHardeningEngine } from './server/productionHardeningEngine';
 import { homepageEngineManager } from './server/homepageEngineManager';
 import { createHomepageRouter } from './server/homepageRoutes';
+import { PostgresWebsiteRepository } from './server/homepage/durableWebsiteRepository';
+import { UnifiedWebsiteService } from './server/homepage/unifiedWebsiteService';
 import { createCommercialRouter } from './server/commercial/commercialRoutes';
 import { createCommercialAuthAdapters } from './server/commercial/commercialAuthAdapters';
 import {
+  CsIamIdentityService,
   createFailClosedUnconfiguredScmeRouter,
   createScmeBackendProxyRouter,
   createScmeRouter,
+  PostgresCsIamRepository,
   resolveUnifiedBackendScmeMode,
   ScmeService
 } from './server/scme';
@@ -7530,6 +7534,7 @@ const siratAuth = createSiratAuthRouter({
   getPool: () => postgresRuntime.getPool(),
   isConfigured: () => postgresRuntime.configured,
   getDeliveryEngine: () => cmagRouters.getDeliveryEngine(),
+  getCsIamService: () => sharedCsIamService,
   authorizationMiddleware
 });
 app.use('/api/v1/schools/auth/google/instance', authLoginRateLimiter);
@@ -9522,14 +9527,23 @@ app.get('/api/v1/cbt/health', (_req: Request, res: Response) => {
 });
 
 // -------------------------------------------------------------
-// MULTI-TENANT HOMEPAGE, LANDING FOOTER & GENERATOR ENGINE
+// MULTI-TENANT HOMEPAGE, CENTRAL WEBSITES & GENERATOR ENGINE
 // -------------------------------------------------------------
-app.use('/api/v1', createHomepageRouter({ manager: homepageEngineManager }));
+const getOptionalPool = () => (postgresRuntime.configured ? postgresRuntime.getPool() : undefined);
+const unifiedWebsiteService = new UnifiedWebsiteService({
+  repository: postgresRuntime.configured ? new PostgresWebsiteRepository(getOptionalPool) : null
+});
+app.use(
+  '/api/v1',
+  createHomepageRouter({
+    manager: homepageEngineManager,
+    unifiedWebsiteService
+  })
+);
 
 // -------------------------------------------------------------
 // REUSABLE SCHOOL FEATURES (5 INDEPENDENT PRODUCTION MODULES)
 // -------------------------------------------------------------
-const getOptionalPool = () => (postgresRuntime.configured ? postgresRuntime.getPool() : undefined);
 const getSharedCsIimeEngine = createSharedCsIimeEngineResolver({
   getPool: getOptionalPool
 });
@@ -10117,6 +10131,10 @@ app.post(
 );
 
 const scmeMode = resolveUnifiedBackendScmeMode();
+const sharedCsIamPool = getOptionalPool();
+const sharedCsIamService = new CsIamIdentityService({
+  persistencePort: sharedCsIamPool ? new PostgresCsIamRepository(sharedCsIamPool) : undefined
+});
 const embeddedScmeService: ScmeService | null =
   scmeMode.mode === 'embedded_fallback'
     ? new ScmeService({
@@ -10137,7 +10155,14 @@ if (scmeMode.mode === 'remote_proxy' && scmeMode.serviceUrl) {
     })
   );
 } else if (embeddedScmeService) {
-  app.use('/api/v1/scme', createScmeRouter({ scmeService: embeddedScmeService, authorizationMiddleware }));
+  app.use(
+    '/api/v1/scme',
+    createScmeRouter({
+      scmeService: embeddedScmeService,
+      csIamService: sharedCsIamService,
+      authorizationMiddleware
+    })
+  );
 } else {
   app.use('/api/v1/scme', createFailClosedUnconfiguredScmeRouter());
 }
@@ -10151,7 +10176,9 @@ app.use(
   })
 );
 
-const teachersSuiteRuntime = createTeachersSuiteRuntime();
+const teachersSuiteRuntime = createTeachersSuiteRuntime({
+  csIamService: sharedCsIamService
+});
 app.use('/api/v1', createTeachersSuiteRouter(teachersSuiteRuntime));
 
 let cachedCmagEcdService: CmagEducationalDistributionService | null = null;

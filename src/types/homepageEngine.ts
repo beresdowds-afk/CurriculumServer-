@@ -151,6 +151,7 @@ export interface HomepageConfiguration {
   contact: InstanceContactInfo;
   status: 'draft' | 'published';
   versionNumber: number;
+  draftRevision?: number;
   publishedAt?: string;
   updatedAt: string;
   updatedBy: string;
@@ -164,6 +165,7 @@ export interface HomepageVersionRecord {
   publishedBy: string;
   publishedAt: string;
   changelog: string;
+  rolledBackFromVersion?: number;
 }
 
 export interface HomepageTemplateDefinition {
@@ -189,11 +191,14 @@ export interface HomepageAuditRecord {
     | 'preset_applied'
     | 'change_submitted_for_approval'
     | 'change_approved_and_published'
-    | 'change_rejected';
+    | 'change_rejected'
+    | 'f0_initialized'
+    | 'media_uploaded';
   actorEmail: string;
   actorRole: string;
   timestamp: string;
   versionNumber: number;
+  previousVersionNumber?: number;
   notes: string;
   correlationId?: string;
 }
@@ -261,6 +266,7 @@ export interface ProvisionedInstanceSummary {
   presetType: InstitutionPresetType;
   status: 'draft' | 'published';
   versionNumber: number;
+  draftRevision?: number;
   updatedAt: string;
   copyrightText: string;
   institutionalAddress: string;
@@ -268,6 +274,234 @@ export interface ProvisionedInstanceSummary {
   phoneNumber: string;
   pendingApprovalCount?: number;
   isProprietorAlsoPrincipal?: boolean;
+  f0HomepageReady?: boolean;
 }
+
+// =============================================================================
+// UNIFIED WEBSITE SCOPE, CENTRAL WEBSITE CMS, MEDIA & F0 READINESS TYPES
+// =============================================================================
+
+export type WebsiteScope = 'school_instance' | 'curriculum_server' | 'curriculum_flow';
+
+export type CentralWebsiteKey = 'curriculum_server' | 'curriculum_flow';
+
+export type CentralWebsitePermissionKey =
+  | 'website_management.view'
+  | 'website_management.curriculum_server.edit'
+  | 'website_management.curriculum_flow.edit'
+  | 'website_management.draft.save'
+  | 'website_management.preview'
+  | 'website_management.publish'
+  | 'website_management.rollback'
+  | 'website_management.media.manage'
+  | 'website_management.audit.read';
+
+export type CentralWebsiteSectionType =
+  | 'product_intro'
+  | 'feature_categories'
+  | 'screenshots'
+  | 'product_demo'
+  | 'video_banner'
+  | 'value_propositions'
+  | 'target_audiences'
+  | 'pricing_highlights'
+  | 'subscription_cta'
+  | 'testimonials'
+  | 'faq';
+
+export interface CentralWebsiteSectionItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  description: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  linkUrl?: string;
+}
+
+export interface CentralWebsiteSection {
+  id: string;
+  type: CentralWebsiteSectionType;
+  enabled: boolean;
+  order: number;
+  eyebrow?: string;
+  title: string;
+  subtitle?: string;
+  ctaLabel?: string;
+  secondaryCtaLabel?: string;
+  mediaUrl?: string;
+  items: CentralWebsiteSectionItem[];
+}
+
+export interface CentralWebsiteConfiguration {
+  websiteId: string;
+  scope: CentralWebsiteKey;
+  siteKey: CentralWebsiteKey;
+  displayName: string;
+  canonicalDomain: string;
+  aliasDomains: string[];
+  canonicalComponent: 'CurriculumServerPublicHome' | 'CurriculumFlowPublicHome';
+  brandName: string;
+  tagline: string;
+  logoUrl?: string;
+  accentColor: string;
+  secondaryAccentColor: string;
+  header: {
+    brandLabel: string;
+    navLinks: Array<{ id: string; label: string; href: string }>;
+    secondaryCtaLabel: string;
+    primaryCtaLabel: string;
+  };
+  hero: {
+    badgeText: string;
+    headline: string;
+    subheadline: string;
+    primaryCtaLabel: string;
+    secondaryCtaLabel: string;
+    supportingNote?: string;
+    heroImageUrl?: string;
+    trustHighlights: Array<{ label: string; sublabel: string }>;
+  };
+  sections: CentralWebsiteSection[];
+  legalLinks: Array<{ label: string; href: string }>;
+  footer: LandingFooterConfig;
+  version: number;
+  draftRevision: number;
+  publishedAt: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface CentralWebsiteVersionRecord {
+  versionId: string;
+  websiteId: string;
+  siteKey: CentralWebsiteKey;
+  versionNumber: number;
+  snapshot: CentralWebsiteConfiguration;
+  publishedBy: string;
+  publishedByRole: string;
+  publishNote: string;
+  rolledBackFromVersion?: number;
+  approvalId?: string;
+  publishedAt: string;
+}
+
+export interface CentralWebsiteApprovalRecord {
+  approvalId: string;
+  websiteId: string;
+  siteKey: CentralWebsiteKey;
+  status: 'pending_approval' | 'approved' | 'rejected';
+  submittedBy: string;
+  submittedByRole: string;
+  submittedAt: string;
+  summary: string;
+  proposedConfig: CentralWebsiteConfiguration;
+  reviewedBy?: string;
+  reviewedByRole?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  resultingVersion?: number;
+}
+
+export interface CentralWebsiteAuditRecord {
+  auditId: string;
+  websiteId: string;
+  siteKey: CentralWebsiteKey;
+  actorId: string;
+  actorRole: string;
+  operation: string;
+  previousVersion?: number;
+  newVersion?: number;
+  approvalId?: string;
+  outcome: 'allowed' | 'denied' | 'conflict' | 'queued';
+  correlationId?: string;
+  summary: string;
+  occurredAt: string;
+}
+
+export type WebsiteMediaAssetKind =
+  | 'logo'
+  | 'hero_image'
+  | 'screenshot'
+  | 'video_poster'
+  | 'gallery'
+  | 'badge';
+
+export interface WebsiteMediaAssetRecord {
+  assetId: string;
+  websiteId: string;
+  scope: WebsiteScope;
+  tenantId: string;
+  assetKind: WebsiteMediaAssetKind;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  storageObjectKey: string;
+  publicUrl: string;
+  checksumSha256: string;
+  uploadedBy: string;
+  createdAt: string;
+}
+
+export interface CentralWebsitePermissions {
+  canView: boolean;
+  canEdit: boolean;
+  canSaveDraft: boolean;
+  canPreview: boolean;
+  canPublish: boolean;
+  canRollback: boolean;
+  canManageMedia: boolean;
+  canReadAudit: boolean;
+  grantedPermissions: CentralWebsitePermissionKey[];
+  denialReason?: string;
+}
+
+export interface CentralWebsiteSummary {
+  websiteId: string;
+  siteKey: CentralWebsiteKey;
+  displayName: string;
+  canonicalDomain: string;
+  aliasDomains: string[];
+  canonicalComponent: 'CurriculumServerPublicHome' | 'CurriculumFlowPublicHome';
+  publicationStatus: 'draft' | 'published' | 'unpublished';
+  publishedVersion: number;
+  draftRevision: number;
+  hasUnpublishedDraft: boolean;
+  lastModifiedAt: string;
+  lastModifiedBy: string;
+  lastPublishedAt: string;
+  lastPublishedBy: string;
+  pendingApprovalCount: number;
+  domainVerified: boolean;
+  readinessStatus: 'ready' | 'degraded';
+  permissions: CentralWebsitePermissions;
+}
+
+export interface CentralWebsiteAdminPayload {
+  summary: CentralWebsiteSummary;
+  published: CentralWebsiteConfiguration;
+  draft: CentralWebsiteConfiguration;
+  versions: CentralWebsiteVersionRecord[];
+  approvals: CentralWebsiteApprovalRecord[];
+  auditLogs: CentralWebsiteAuditRecord[];
+  mediaAssets: WebsiteMediaAssetRecord[];
+  permissions: CentralWebsitePermissions;
+}
+
+export interface SchoolHomepageProvisioningReadiness {
+  initialized: boolean;
+  createdNew: boolean;
+  websiteId: string;
+  instanceId: string;
+  tenantId: string;
+  schoolSlug: string;
+  domain: string;
+  publishedVersion: number;
+  status: 'draft' | 'published';
+  homepageReady: boolean;
+  verifiedAt: string;
+}
+
 
 

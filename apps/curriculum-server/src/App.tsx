@@ -39,6 +39,7 @@ import { CurriculumServerPublicHome } from '../../../src/components/CurriculumSe
 import { SchoolGovernanceModal } from '../../../src/components/SchoolGovernanceModal';
 import { LandingPageGeneratorPanel } from '../../../src/components/LandingPageGeneratorPanel';
 import { HomepageVisualEditor } from '../../../src/components/HomepageVisualEditor';
+import { ControlPlaneWebsiteManagementTab } from '../../../src/components/ControlPlaneWebsiteManagementTab';
 
 // Mock Data (operational fleet metrics & invoices; pricing is exclusively loaded from Authoritative Price Book)
 import {
@@ -364,6 +365,11 @@ export const CurriculumServerApp: React.FC = () => {
       hash === 'tenant_control_center') {
     setActiveTab('tenant_control_center');
   } else if (
+    hash === 'website-management' ||
+    hash === 'website_management'
+  ) {
+    setActiveTab('website_management');
+  } else if (
     hash === 'landing-page-generator' ||
     hash === 'landing_page_generator'
   ) {
@@ -516,6 +522,7 @@ export const CurriculumServerApp: React.FC = () => {
       'platform_overview',
       'universal_onboarding',
       'tenant_control_center',
+      'website_management',
       'landing_page_generator',
       'application_registry',
       'iiap_engine',
@@ -882,6 +889,10 @@ export const CurriculumServerApp: React.FC = () => {
                   onOpenGlossary={() => handleSelectTab('technical_glossary')}
                 />
               </div>
+            )}
+
+            {activeTab === 'website_management' && (
+              <ControlPlaneWebsiteManagementTab />
             )}
 
             {activeTab === 'landing_page_generator' && (

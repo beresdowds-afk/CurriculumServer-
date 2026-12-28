@@ -60,6 +60,14 @@ import {
   type F0LocalSecurityContext,
   type F0ScmeSecurityBoundaryManager
 } from './f0ScmeSecurityBoundary';
+import {
+  CsIamIdentityService,
+  isValidCsuidFormat
+} from '../scme/csIamIdentityService';
+import type {
+  Csuid,
+  SignedIdentityPolicyAssertion
+} from '../../packages/shared-types/src/universalIdentity';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SCHOOL_ROLE_SET = new Set<string>(SCHOOL_ROLE_CODES);
@@ -141,6 +149,7 @@ export interface SiratAuthServiceDependencies {
   jwksLoader?: GoogleJwksLoader;
   googleCodeExchange?: GoogleCodeExchangeAdapter;
   f0ScmeBoundary?: F0ScmeSecurityBoundaryManager;
+  csIamService?: CsIamIdentityService;
   nowFn?: () => number;
 }
 
@@ -460,6 +469,7 @@ export class SiratAuthService {
   private readonly jwksLoader: GoogleJwksLoader;
   private readonly googleCodeExchange: GoogleCodeExchangeAdapter;
   private readonly f0ScmeBoundary?: F0ScmeSecurityBoundaryManager;
+  private readonly csIamService?: CsIamIdentityService;
   private readonly nowFn: () => number;
 
   constructor(deps: SiratAuthServiceDependencies) {
@@ -468,7 +478,87 @@ export class SiratAuthService {
     this.jwksLoader = deps.jwksLoader ?? defaultGoogleJwksLoader;
     this.googleCodeExchange = deps.googleCodeExchange ?? defaultGoogleCodeExchange;
     this.f0ScmeBoundary = deps.f0ScmeBoundary;
+    this.csIamService = deps.csIamService;
     this.nowFn = deps.nowFn ?? (() => Date.now());
+  }
+
+  /**
+   * Verifies a short-lived CS-IAM signed policy assertion locally inside F0 so ordinary
+   * school authentication does not depend on synchronous per-login round trips to SCME,
+   * while immediately enforcing expiration, emergency-deny, suspension, and epoch bumps.
+   */
+  verifyCsuidPolicyAssertionLocally(assertion: SignedIdentityPolicyAssertion): {
+    valid: boolean;
+    reasonCode: string;
+  } {
+    if (!this.csIamService) {
+      return { valid: false, reasonCode: 'CSIAM_NOT_WIRED_FAIL_CLOSED' };
+    }
+    return this.csIamService.verifySignedPolicyAssertion(assertion);
+  }
+
+  /**
+   * Enforces CS-IAM universal identity governance inside F0 school contexts:
+   *  - Rejects malformed or machine identifiers passed as CSUIDs.
+   *  - Rejects suspended, deactivated, or emergency-denied CSUIDs immediately.
+   *  - Validates an optional short-lived signed policy assertion bound to the same CSUID.
+   */
+  assertCsuidPermittedForSchoolContext(input: {
+    csuid: string;
+    tenantId: string;
+    policyAssertion?: SignedIdentityPolicyAssertion | null;
+  }): {
+    csuid: Csuid;
+    assuranceLevel: string;
+    revocationEpoch: number;
+  } {
+    if (!isValidCsuidFormat(input.csuid)) {
+      throw new SiratAuthError(
+        'F0_INVALID_CSUID',
+        'A valid opaque human CSUID is required for universal identity verification.',
+        400
+      );
+    }
+    if (!this.csIamService) {
+      throw new SiratAuthError(
+        'F0_CSIAM_UNAVAILABLE',
+        'CS-IAM governance service is not configured on this F0 runtime.',
+        503
+      );
+    }
+    const identity = this.csIamService.getIdentity(input.csuid);
+    if (!identity) {
+      throw new SiratAuthError('F0_CSUID_NOT_FOUND', 'Universal human identity was not found.', 404);
+    }
+    if (identity.status !== 'active' || this.csIamService.isEmergencyDenied(input.csuid)) {
+      throw new SiratAuthError(
+        'F0_CSUID_EMERGENCY_DENIED_OR_SUSPENDED',
+        'Universal human identity is suspended or under emergency deny and cannot access school sessions.',
+        403
+      );
+    }
+    if (input.policyAssertion) {
+      if (input.policyAssertion.csuid !== input.csuid) {
+        throw new SiratAuthError(
+          'F0_POLICY_ASSERTION_SUBJECT_MISMATCH',
+          'Policy assertion subject does not match the requested CSUID.',
+          403
+        );
+      }
+      const verified = this.csIamService.verifySignedPolicyAssertion(input.policyAssertion);
+      if (!verified.valid) {
+        throw new SiratAuthError(
+          `F0_${verified.reasonCode}`,
+          `CS-IAM policy assertion rejected (${verified.reasonCode}).`,
+          403
+        );
+      }
+    }
+    return {
+      csuid: identity.csuid,
+      assuranceLevel: identity.assuranceLevel,
+      revocationEpoch: identity.revocationEpoch
+    };
   }
 
   /**

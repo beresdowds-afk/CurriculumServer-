@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import type { LandingFooterConfig } from '../types/homepageEngine';
+import type {
+  CentralWebsiteConfiguration,
+  LandingFooterConfig
+} from '../types/homepageEngine';
 import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
+import { createDefaultCentralWebsiteConfig } from '../data/centralWebsiteDefaults';
 import { homepageClient } from '../services/homepageClient';
 import type { SchoolInstitutionalIdentity } from '../../packages/shared-types/src/apiContracts';
 import { unifiedApiClient } from '../services/unifiedApiClient';
@@ -34,6 +38,7 @@ interface CurriculumFlowPublicHomeProps {
   onSwitchToServer: () => void;
   onOpenFlowAdminConsole?: () => void;
   initialFooter?: LandingFooterConfig;
+  websiteConfigOverride?: CentralWebsiteConfiguration;
 }
 
 type DemoTabKey = 'academics' | 'admin' | 'finance' | 'operations' | 'parents';
@@ -122,10 +127,14 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
   onOpenSchoolSignIn,
   onOpenUniversalOnboarding: _onOpenUniversalOnboarding,
   onSwitchToServer,
-  initialFooter
+  initialFooter,
+  websiteConfigOverride
 }) => {
+  const [centralConfig, setCentralConfig] = useState<CentralWebsiteConfiguration>(
+    websiteConfigOverride || createDefaultCentralWebsiteConfig('curriculum_flow')
+  );
   const [footer, setFooter] = useState<LandingFooterConfig>(
-    initialFooter || createDefaultLandingFooter('curriculum_flow')
+    websiteConfigOverride?.footer || initialFooter || createDefaultLandingFooter('curriculum_flow')
   );
   const [activeDemoTab, setActiveDemoTab] = useState<DemoTabKey>('academics');
 
@@ -138,7 +147,25 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
 
   useEffect(() => {
     let active = true;
-    if (!initialFooter) {
+
+    if (websiteConfigOverride) {
+      setCentralConfig(websiteConfigOverride);
+      if (websiteConfigOverride.footer) setFooter(websiteConfigOverride.footer);
+    } else {
+      void homepageClient
+        .getPublicCentralWebsite('curriculum_flow')
+        .then(cfg => {
+          if (active && cfg) {
+            setCentralConfig(cfg);
+            if (!initialFooter && cfg.footer) setFooter(cfg.footer);
+          }
+        })
+        .catch(() => {
+          // Retain canonical default configuration when offline
+        });
+    }
+
+    if (!initialFooter && !websiteConfigOverride) {
       setFooter(homepageClient.getCachedPlatformFooter('curriculum_flow'));
       void homepageClient
         .getPlatformFooter('curriculum_flow')
@@ -149,14 +176,21 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
           // Retain cached/default platform footer when offline
         });
     }
+    const unsubCentral = homepageClient.subscribeCentralWebsite('curriculum_flow', next => {
+      if (active && !websiteConfigOverride) {
+        setCentralConfig(next);
+        if (next.footer) setFooter(next.footer);
+      }
+    });
     const unsubFooter = homepageClient.subscribePlatformFooter('curriculum_flow', next => {
-      if (active) setFooter(next);
+      if (active && !websiteConfigOverride) setFooter(next);
     });
     return () => {
       active = false;
+      unsubCentral();
       unsubFooter();
     };
-  }, [initialFooter]);
+  }, [initialFooter, websiteConfigOverride]);
 
   const activeDemo = DEMO_TABS.find(tab => tab.id === activeDemoTab) || DEMO_TABS[0];
 
@@ -261,22 +295,15 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                 d="M12 14l6.16-3.422A12.083 12.083 0 0112 21a12.083 12.083 0 01-6.16-10.422L12 14z"
               />
             </svg>
-            <span>Curriculum Flow</span>
+            <span>{centralConfig.header.brandLabel || 'Curriculum Flow'}</span>
           </a>
 
           <nav className="hidden items-center gap-7 text-sm font-medium text-slate-300 md:flex">
-            <a href="#features" className="transition hover:text-white">
-              Features
-            </a>
-            <a href="#demo" className="transition hover:text-white">
-              Interactive Demo
-            </a>
-            <a href="#security" className="transition hover:text-white">
-              Safety &amp; Roles
-            </a>
-            <a href="#faq" className="transition hover:text-white">
-              FAQ
-            </a>
+            {centralConfig.header.navLinks.map(link => (
+              <a key={link.id} href={link.href} className="transition hover:text-white">
+                {link.label}
+              </a>
+            ))}
           </nav>
 
           <div className="flex items-center gap-3">
@@ -286,7 +313,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
               onClick={onSwitchToServer}
               className="hidden rounded-lg border border-white/15 bg-[#0b1626]/80 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-white/25 hover:bg-white/10 hover:text-white sm:inline-flex sm:items-center sm:gap-1.5 sm:text-sm"
             >
-              Curriculum Server &#8599;
+              {centralConfig.header.secondaryCtaLabel || 'Curriculum Server ↗'}
             </button>
             <button
               type="button"
@@ -294,7 +321,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
               onClick={handleStartOnboarding}
               className="rounded-lg bg-[#10b981] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.35)] transition hover:bg-[#059669] sm:text-sm"
             >
-              Onboard School
+              {centralConfig.header.primaryCtaLabel || 'Onboard School'}
             </button>
           </div>
         </div>
@@ -334,16 +361,15 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
             <div className="lg:col-span-7">
               <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#10b981]/35 bg-[#072621]/80 px-4 py-1.5 text-[11px] font-semibold tracking-[0.07em] uppercase text-[#6ee7b7]">
                 <span className="h-2 w-2 rounded-full bg-[#34d399]" />
-                NERDC 2026 READY &bull; POWERED BY CURRICULUM SERVER
+                {centralConfig.hero.badgeText}
               </div>
 
               <h1 className="max-w-xl text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-[3.5rem] lg:leading-[1.08]">
-                One simple workspace for your entire school.
+                {centralConfig.hero.headline}
               </h1>
 
               <p className="mt-6 max-w-lg text-base leading-relaxed text-slate-300/90 sm:text-lg">
-                Run lesson notes, attendance, exams, report cards, school fees, and parent updates
-                in one secure place—built to keep working even when campus internet drops.
+                {centralConfig.hero.subheadline}
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -353,29 +379,23 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                   onClick={handleStartOnboarding}
                   className="rounded-xl bg-[#10b981] px-6 py-3.5 text-sm font-semibold text-white shadow-[0_0_28px_rgba(16,185,129,0.5)] transition hover:bg-[#059669]"
                 >
-                  Onboard Your School &rarr;
+                  {centralConfig.hero.primaryCtaLabel}
                 </button>
                 <a
                   href="#demo"
                   className="rounded-xl border border-white/15 bg-[#0e1726]/85 px-6 py-3.5 text-sm font-semibold text-slate-100 transition hover:border-white/25 hover:bg-white/10"
                 >
-                  Try Interactive Demo
+                  {centralConfig.hero.secondaryCtaLabel}
                 </a>
               </div>
 
               <div className="mt-12 grid max-w-md grid-cols-3 gap-6">
-                <div>
-                  <div className="text-base font-bold text-white sm:text-lg">5 Suites</div>
-                  <div className="mt-0.5 text-xs text-slate-400">Academics to fees</div>
-                </div>
-                <div>
-                  <div className="text-base font-bold text-white sm:text-lg">Offline Ready</div>
-                  <div className="mt-0.5 text-xs text-slate-400">Syncs when online</div>
-                </div>
-                <div>
-                  <div className="text-base font-bold text-white sm:text-lg">100% Private</div>
-                  <div className="mt-0.5 text-xs text-slate-400">Locked per school</div>
-                </div>
+                {centralConfig.hero.trustHighlights.slice(0, 3).map((item, idx) => (
+                  <div key={`${item.label}-${idx}`}>
+                    <div className="text-base font-bold text-white sm:text-lg">{item.label}</div>
+                    <div className="mt-0.5 text-xs text-slate-400">{item.sublabel}</div>
+                  </div>
+                ))}
               </div>
             </div>
 

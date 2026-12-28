@@ -88,7 +88,13 @@ export function buildSchoolInstanceUrl(
 
 export const PRODUCTION_DOMAINS = {
   SERVER: ['curriculumserver.com.ng', 'www.curriculumserver.com.ng', 'control.curriculumserver.com.ng'],
-  FLOW: ['curriculumflow.com.ng', 'www.curriculumflow.com.ng', 'app.curriculumflow.com.ng']
+  FLOW: [
+    'curriculumflow.com',
+    'www.curriculumflow.com',
+    'curriculumflow.com.ng',
+    'www.curriculumflow.com.ng',
+    'app.curriculumflow.com.ng'
+  ]
 };
 
 declare global {
@@ -172,11 +178,14 @@ export function isDevelopmentOrPreviewHost(hostname: string): boolean {
  */
 export function isTenantSubdomainHostname(hostname: string): boolean {
   const clean = hostname.toLowerCase();
-  if (!clean.endsWith('.curriculumflow.com.ng')) {
-    return false;
+  const suffixes = ['.curriculumflow.com.ng', '.curriculumflow.com'];
+  for (const suffix of suffixes) {
+    if (clean.endsWith(suffix)) {
+      const subdomain = clean.slice(0, -suffix.length);
+      return Boolean(subdomain && subdomain !== 'www' && subdomain !== 'app');
+    }
   }
-  const subdomain = clean.slice(0, -'.curriculumflow.com.ng'.length);
-  return Boolean(subdomain && subdomain !== 'www' && subdomain !== 'app');
+  return false;
 }
 
 function hasExplicitInstanceQueryParams(searchParams: URLSearchParams): boolean {

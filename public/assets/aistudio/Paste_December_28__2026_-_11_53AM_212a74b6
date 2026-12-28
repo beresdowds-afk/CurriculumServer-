@@ -1,0 +1,1334 @@
+MASTER IMPLEMENTATION PROMPT
+
+Curriculum Server Universal Identity, Security, IAM and Access Governance Architecture
+
+Including the proposed Teacher’s Suite, F0/SIRAT, PIAM, Institutional Authority and SCME
+
+---
+
+1. Your role and implementation mandate
+
+Act as the principal software architect, identity and access-management engineer, application security engineer, database architect and senior full-stack engineer responsible for implementing a unified security architecture across the existing Curriculum Server platform.
+
+Your task is to investigate the existing Curriculum Server repository and implement a coherent, production-oriented security architecture that establishes:
+
+1. A Universal Curriculum Server Human Identity system.
+2. A permanent Universal Curriculum Server User ID (CSUID) for every human user.
+3. Central identity governance through CS-IAM, embedded within the SCME security-governance architecture.
+4. SCME as the central security, identity-policy and machine-credential governance authority.
+5. PIAM for privileged human access and institutional authority assignments.
+6. F0/SIRAT for school-local authentication, membership, roles and authorization.
+7. Secure institutional ownership, custodianship and delegated authority.
+8. Independent Teacher’s Suite access, subscriptions, workspaces and data boundaries.
+9. Secure integration between central identity, school instances and other Curriculum Server products.
+10. Consistent authorization, audit, revocation, tenant isolation and credential protection across all relevant services.
+
+This is an implementation assignment, not a request to produce another conceptual proposal.
+
+However, do not assume that any proposed capability already exists. Inspect the repository and establish the actual implementation state before changing anything.
+
+The objective is to extend and integrate the existing platform, not to create competing identity systems, duplicate IAM engines or replace functioning infrastructure unnecessarily.
+
+---
+
+2. Mandatory implementation governance
+
+2.1 Repository-first investigation
+
+Before implementation:
+
+- Inspect the repository architecture, package structure, database schemas, migrations, authentication services, authorization middleware, security modules, API routes, service boundaries and deployment configurations.
+- Locate the existing SCME implementation and its interfaces.
+- Locate the existing F0/SIRAT implementation, including school-local authentication, user records, role management, sessions and permission enforcement.
+- Locate PIAM, institutional authority, school provisioning and tenant lifecycle functionality.
+- Inspect Teacher’s Suite-related code, including Lesson Notes, F16 Lecture Notes and F17 Teaching Guide.
+- Inspect the existing payment, subscription, entitlement and product-access infrastructure.
+- Inspect existing audit, notification, identity-verification, credential-management and secrets-management capabilities.
+- Identify existing database allocations, connection strategies, Cloud Run services, service accounts, Cloud Build configurations and Secret Manager/KMS integrations.
+
+Produce an evidence-based capability inventory identifying:
+
+Classification| Meaning
+Implemented| Functionality demonstrably present and working in the repository
+Partially implemented| Functionality exists but has gaps
+Missing| Required functionality has no established implementation
+Duplicated| Multiple implementations perform substantially the same function
+Insecure| Existing functionality violates the intended security architecture
+Infrastructure-dependent| Code can be prepared, but live GCP resources or configuration are required
+
+Do not classify a requirement as implemented merely because a database field, interface, configuration variable, placeholder, documentation entry or service name exists.
+
+2.2 Preservation and reuse
+
+Reuse existing:
+
+- Authentication and authorization engines.
+- Identity registries.
+- SCME policy and credential-management components.
+- PIAM capabilities.
+- F0/SIRAT school authentication and authorization.
+- School provisioning lifecycle and orchestration.
+- Subscription and entitlement services.
+- Database adapters and migration frameworks.
+- Audit infrastructure.
+- API gateways and middleware.
+- Cloud Run services and service accounts.
+- Cloud Build pipelines.
+
+Extend existing components where practical.
+
+Do not create a second central identity engine, a second school IAM engine, an alternative provisioning system or a competing subscription system.
+
+If an existing component cannot safely support the required architecture, document the specific limitation and implement the smallest compatible extension.
+
+2.3 Infrastructure and deployment restrictions
+
+The implementation must respect the following governance:
+
+- Google Cloud Build is the exclusive authoritative build, validation, deployment and infrastructure execution mechanism.
+- GitHub remains the source-code repository only.
+- Do not introduce GitHub Actions or make it an execution authority.
+- Do not perform live GCP infrastructure mutations.
+- Do not create new Cloud SQL instances, databases, service accounts, IAM bindings, KMS keys, Secret Manager resources or Cloud Run services without explicit approval.
+- Do not provision a school instance.
+- Do not execute production database migrations.
+- Do not deploy SCME or any other production service.
+- Do not change production IAM permissions or secrets.
+- Prepare infrastructure requirements as documented Cloud Build-compatible configurations and controlled proposals.
+- Require human approval for privileged, destructive, irreversible or infrastructure-changing operations.
+
+Code-level implementation, local tests, migration preparation, security validation and non-production simulation may proceed where the existing environment permits.
+
+---
+
+PART I — UNIVERSAL HUMAN IDENTITY
+
+3. Establish the Universal Curriculum Server User ID (CSUID)
+
+Implement a central, permanent identity identifier for every human who uses Curriculum Server.
+
+Call it:
+
+Universal Curriculum Server User ID (CSUID).
+
+Every human user must receive one CSUID regardless of how they first enter the platform.
+
+Possible entry points include:
+
+- A school-instance registration.
+- Teacher’s Suite registration.
+- A parent or student invitation.
+- A school administrator invitation.
+- A platform-managed registration process.
+- Another future Curriculum Server product.
+
+A person must not receive a different human identity merely because they use a different product or belong to another school.
+
+3.1 CSUID properties
+
+The CSUID must be:
+
+- Globally unique.
+- Opaque and non-semantic.
+- Randomly generated using a cryptographically secure mechanism.
+- Permanent and immutable.
+- Independent of email, phone number, name, school ID, role or subscription.
+- Non-secret and unsuitable as an authentication credential.
+
+The CSUID identifies a human identity. It does not grant access.
+
+Use the CSUID as the stable subject identifier across the platform.
+
+3.2 Universal identity profile
+
+Implement a centrally governed human identity profile containing, as appropriate:
+
+- CSUID.
+- Legal or full name, where required.
+- Preferred/display name.
+- Primary verified personal email address.
+- Additional verified email addresses.
+- Verified phone number, where used.
+- Identity registration date.
+- Account and identity status.
+- Contact-verification status.
+- Identity-verification status.
+- Authentication-method references.
+- Recovery-method references.
+- Identity relationship references.
+- Relevant audit metadata.
+
+Keep the data-minimization principle.
+
+Do not collect sensitive identity documents or personal attributes without a justified business, legal or security requirement.
+
+3.3 Personal identity versus institutional identity
+
+Keep personal identity distinct from school-specific information.
+
+For example:
+
+- A teacher's personal name and personal email belong to their universal identity profile.
+- Their school-assigned staff number belongs to the school domain.
+- Their institutional email belongs to the relevant school relationship.
+- Their role as principal belongs to a specific school membership or delegated authority relationship.
+- Their ownership or custodianship of a school belongs to a separately verified institutional authority relationship.
+
+A school must not overwrite a person's central identity profile when changing their employment information or institutional role.
+
+3.4 Email and identity association
+
+Implement secure email association:
+
+- Support multiple verified email addresses.
+- Maintain a clearly identified primary verified email.
+- Require secure verification before adding or changing an email.
+- Prevent unauthorized reassignment of an email already associated with another active identity.
+- Provide a secure recovery process when a user loses access to an email address.
+- Record identity-attribute changes in the audit system.
+- Do not automatically merge two identities merely because names, phone numbers or email values appear similar.
+- Require proof of control of the existing identity before account linking or identity consolidation.
+
+Email is an identity attribute and possible login identifier. It is not the permanent identity itself.
+
+3.5 Progressive verification
+
+Support proportionate identity assurance:
+
+1. Registered: CSUID created and initial contact method established.
+2. Contact verified: email or phone ownership verified.
+3. Identity verified: additional identity evidence verified when required.
+4. Authority verified: additional verification establishes entitlement to privileged institutional or platform authority.
+
+Do not impose government identity-document requirements on every student, parent or ordinary school user.
+
+Apply stronger verification to higher-risk actions.
+
+---
+
+PART II — CENTRAL SECURITY AND POLICY GOVERNANCE
+
+4. SCME as the central security authority
+
+Implement SCME as the central security, identity-policy and machine-credential governance authority for Curriculum Server.
+
+SCME must coordinate the central security framework without becoming the ordinary authentication engine for every human login or a synchronous authorization bottleneck for every application request.
+
+Its responsibilities must include:
+
+- Central security-policy administration and governance.
+- Trusted workload identity and tenant binding.
+- Machine credential registration and lifecycle.
+- Credential authorization and revocation.
+- Central secrets-access governance.
+- Cryptographic key-access governance.
+- Security policy versioning and distribution.
+- Privileged security-policy controls.
+- Security audit and threat monitoring.
+- Policy enforcement requirements for connected services.
+- Controlled security decisions for sensitive operations.
+
+4.1 SCME and CS-IAM
+
+Implement CS-IAM as the central identity-governance capability embedded within the SCME security architecture.
+
+CS-IAM must govern:
+
+- CSUID registration and lifecycle.
+- Universal human identity profiles.
+- Verified identity attributes.
+- Identity-to-product relationships.
+- Identity-to-school membership references.
+- Identity-to-institutional-authority relationships.
+- Central identity status and suspension.
+- Identity linking and recovery governance.
+- Central access-policy administration for human identity contexts.
+- Identity-policy versioning and audit.
+
+Do not turn CS-IAM into an independent competing authentication platform.
+
+Do not confuse central identity governance with school-local authentication.
+
+4.2 Policy administration and enforcement separation
+
+Implement a clear separation between:
+
+Policy Administration Point (PAP):
+SCME/CS-IAM governs central policy definitions, policy versions, approved relationships and distribution.
+
+Policy Decision Point (PDP):
+SCME may provide central authorization decisions for sensitive operations and security-governed resources.
+
+Policy Enforcement Points (PEPs):
+PIAM, F0/SIRAT, Teacher’s Suite and other product services enforce applicable policies at their own resource boundaries.
+
+Policy Information Points (PIPs):
+Relevant identity, membership, entitlement, institutional relationship, tenant, risk and authentication-assurance information supplies the facts needed for decisions.
+
+Do not route every ordinary application request through SCME.
+
+Use secure, versioned and appropriately short-lived policy assertions, cached policy information and locally enforceable decisions where appropriate.
+
+Define:
+
+- Policy freshness limits.
+- Assertion expiry.
+- Revocation propagation.
+- Emergency-deny mechanisms.
+- Cache invalidation.
+- Policy-version compatibility.
+- Fail-closed behaviour for sensitive actions.
+
+A service must not continue using an expired, revoked or invalid authorization assertion merely because it was previously cached.
+
+4.3 Central policy enforcement requirements
+
+Authorization must consider the actual requested operation and resource.
+
+Enforce:
+
+- Identity status.
+- Authentication assurance.
+- Resource ownership.
+- Tenant binding.
+- Membership status.
+- Assigned role and permissions.
+- Product entitlement.
+- Institutional authority.
+- Purpose of access.
+- Risk and required approval.
+- Policy validity and revocation status.
+
+Missing, ambiguous, mismatched, suspended or revoked authorization must fail closed.
+
+Investigate any existing logic where an absent matching policy might unintentionally permit access. Absence of an applicable policy must never be interpreted as permission.
+
+---
+
+PART III — PIAM AND INSTITUTIONAL AUTHORITY
+
+5. PIAM: Privileged Identity and Access Management
+
+Implement PIAM as the domain responsible for privileged human access and institutional authority assignments.
+
+PIAM must consume and enforce the applicable central SCME/CS-IAM policies.
+
+It must govern:
+
+- Platform administrators.
+- Privileged security operators.
+- Institutional custodians.
+- Verified proprietors or authorized institutional representatives.
+- Delegated principals.
+- Approved school-level privileged administrators.
+- Exceptional or elevated access.
+- Temporary privileged access.
+- Delegation and revocation.
+- Approval workflows.
+- Privileged access reviews.
+
+PIAM must not replace ordinary school-local role management.
+
+5.1 Institutional authority is not an ordinary school role
+
+Explicitly distinguish:
+
+- Being a registered user.
+- Being a member of a school.
+- Having an operational school role.
+- Having delegated institutional authority.
+- Being the verified institutional custodian or proprietor.
+- Having platform-wide administrative privileges.
+
+A principal may have delegated institutional authority without becoming the institutional owner.
+
+An ICT officer may have restricted technical administration rights without becoming an institutional custodian.
+
+A proprietor may have both ordinary school-user membership and a separately verified custodianship relationship.
+
+No ordinary role selection, school invitation, email address or CSUID grants institutional ownership.
+
+5.2 Institutional claim and custody workflows
+
+Implement distinct workflows for:
+
+A. Initial institutional claim
+
+- Identify the institution and its school-instance relationship.
+- Determine whether institutional custody has already been established.
+- Verify the claimant's identity.
+- Verify the claimant's authority to represent or own the institution.
+- Apply independent review where required.
+- Record evidence references and approval decisions.
+- Establish the verified institutional custodian.
+- Audit the complete process.
+
+B. Delegated authority
+
+- Require an authorized custodian or approved governance process.
+- Specify the delegated permissions.
+- Specify the institution and scope.
+- Specify duration where appropriate.
+- Support approval, suspension and revocation.
+- Preserve the distinction between delegated authority and ownership.
+
+C. Custody transfer
+
+- Authenticate the current custodian using strong authentication.
+- Verify the incoming custodian independently.
+- Apply additional review for disputed or high-risk transfers.
+- Transfer the institutional authority relationship.
+- Review privileged users, MFA, sessions and existing delegations.
+- Revoke obsolete authority and sessions as appropriate.
+- Preserve an immutable audit trail.
+
+D. Institutional control recovery
+
+- Provide a controlled recovery process for inaccessible or disputed institutional custody.
+- Require independent evidence and review.
+- Prevent a school administrator from unilaterally taking ownership through ordinary account privileges.
+
+Do not automatically delete the former custodian's personal identity when institutional custody changes.
+
+---
+
+PART IV — F0/SIRAT AND SCHOOL-LOCAL SECURITY
+
+6. F0/SIRAT: School Instance IAM and Authentication
+
+F0/SIRAT remains the school-local authentication, membership and authorization capability.
+
+Every school instance must have F0/SIRAT securely commissioned as a mandatory foundational capability.
+
+F0 is responsible for:
+
+- School-local user accounts and memberships.
+- School-local authentication.
+- Password verification.
+- School-local role assignments.
+- Permissions and RBAC.
+- Session creation and management.
+- MFA where required.
+- Password recovery.
+- Account suspension and deactivation.
+- School-local access revocation.
+- School-specific authorization.
+- School audit events.
+- Tenant isolation.
+
+F0 must consume relevant central identity and security policies without surrendering ordinary school-local authentication and authorization to SCME.
+
+6.1 School membership model
+
+A person may have multiple independent school memberships.
+
+Each membership must be explicitly linked to:
+
+- CSUID.
+- School/tenant identifier.
+- Membership identifier.
+- Membership status.
+- School-specific role assignments.
+- Permission assignments.
+- Effective dates.
+- Relevant audit metadata.
+
+A person may be:
+
+- A teacher in School A.
+- A principal in School B.
+- An ICT officer in School C.
+- A parent in School D.
+- A student in School E.
+
+These are independent relationships.
+
+Never allow a role, session or permission from one school to transfer automatically to another.
+
+6.2 F0 commissioning
+
+Integrate F0 commissioning into the existing school provisioning lifecycle.
+
+A school instance must not be considered securely commissioned until the required F0 components are operational and verified.
+
+Validate:
+
+- Authentication availability.
+- School-local identity/membership creation.
+- Tenant isolation.
+- Password-hash storage.
+- Session management.
+- Authorization middleware.
+- Role/permission enforcement.
+- Audit recording.
+- Secure recovery.
+- Applicable SCME policy bindings.
+
+Do not rely on a single boolean such as "scmeBoundaryIntact" as proof of complete security commissioning.
+
+Use explicit, verifiable commissioning evidence.
+
+---
+
+PART V — HUMAN AUTHENTICATION AND CREDENTIAL SECURITY
+
+7. Secure human authentication
+
+Implement secure authentication across the platform while preserving the distinction between central identity and school-local authentication.
+
+Requirements:
+
+- Never store plaintext passwords.
+- Use Argon2id or an appropriately configured equivalent password-hashing algorithm.
+- Use unique salts.
+- Protect any optional pepper separately using an appropriately governed secret/KMS mechanism.
+- Never expose password hashes through APIs, logs or administrative interfaces.
+- Never allow administrators to view a user's password.
+- Use secure password reset tokens that are single-use, time-limited and invalidated after use.
+- Apply rate limiting and abuse detection.
+- Prevent brute-force and credential-stuffing attacks.
+- Provide secure MFA enrollment, verification and recovery.
+- Protect against account enumeration.
+- Use secure session cookies or appropriately secured bearer tokens.
+- Rotate and revoke sessions after sensitive credential changes.
+- Record authentication and recovery events.
+
+Where existing F0 authentication already works, preserve it and integrate it with CSUID through secure identity mapping or federation.
+
+Do not force every school user to create a separate independent Teacher’s Suite account.
+
+Do not make central product registration a prerequisite for ordinary school access.
+
+7.1 Identity linking
+
+Implement secure account linking.
+
+If a teacher already has a school-local account and later registers for Teacher’s Suite:
+
+- Verify control of the existing school identity.
+- Verify control of the new registration identity where applicable.
+- Link both to the same CSUID only after successful verification.
+- Preserve the existing school membership.
+- Preserve the Teacher’s Suite subscription and workspace boundaries.
+- Record the linking event.
+
+Do not link accounts merely because their names or email addresses appear similar.
+
+---
+
+PART VI — TEACHER’S SUITE INTEGRATION
+
+8. Teacher’s Suite is an independent Curriculum Server product
+
+Implement Teacher’s Suite as an independent individual-teacher product within the universal identity architecture.
+
+It must not be treated as a school instance or as a feature that exists only because a teacher belongs to a subscribing school.
+
+Teacher’s Suite must be capable of operating independently of school subscriptions, school approval and school-instance provisioning.
+
+However, it must share the universal human identity system.
+
+8.1 Product scope
+
+The proposed Teacher’s Suite subscription covers:
+
+- Lesson Notes.
+- F16 — Lecture Notes.
+- F17 — Teaching Guide.
+
+These capabilities must be integrated as one coherent individual-teacher product experience.
+
+Preserve their existing feature identities and responsibilities.
+
+F16 is the teacher-facing lecture-notes preparation and authoring capability.
+
+F17 is the teacher-facing teaching and classroom-delivery guidance capability.
+
+Lesson Notes remain available through the appropriate school-instance route and the independent Teacher’s Suite route.
+
+Do not rename Teacher’s Suite as F17 or confuse the product with an individual feature.
+
+8.2 Teacher identity and access
+
+A teacher's Teacher’s Suite access must be based on:
+
+- Their CSUID.
+- Their Teacher’s Suite account/workspace relationship.
+- An active Teacher’s Suite entitlement.
+- Appropriate authentication assurance.
+- The specific requested operation.
+
+A teacher's school role must not automatically grant a Teacher’s Suite subscription.
+
+A Teacher’s Suite subscription must not automatically grant access to any school instance.
+
+A teacher may use Teacher’s Suite while:
+
+- Employed by a school.
+- Not currently employed by a school.
+- Belonging to multiple schools.
+- Changing schools.
+- Having no school membership at all.
+
+8.3 Teacher’s Suite workspace and data isolation
+
+Implement a clear data boundary for the independent Teacher’s Suite workspace.
+
+The architecture must distinguish:
+
+1. Personal Teacher’s Suite drafts and working materials.
+2. Teacher-authored lesson and lecture notes.
+3. Teaching guides generated for the teacher.
+4. School-specific academic records.
+5. Student information and school-owned records.
+6. Materials explicitly published or shared with a school.
+7. Jointly commissioned or institutionally owned content.
+
+A teacher's personal workspace must not become school-owned merely because the teacher belongs to that school.
+
+A teacher leaving a school must not lose their independent Teacher’s Suite identity or workspace.
+
+School academic records must remain governed by the relevant school and its data policies.
+
+Published or institutionally commissioned materials must follow explicit publication, licensing and ownership rules.
+
+8.4 Teacher’s Suite database architecture
+
+Respect the previously proposed direction of a separately isolated Teacher’s Suite data environment.
+
+Do not assume that this database has already been provisioned or that a final database technology has been approved.
+
+Investigate existing allocations and propose the smallest safe architecture that provides:
+
+- Separation from school-instance databases.
+- Separation from central Curriculum Server data where appropriate.
+- Tenant/user isolation.
+- Secure access to shared platform AI services.
+- Controlled document and content storage.
+- Appropriate backup and recovery.
+- Auditable access.
+- Independent product lifecycle.
+
+Preserve existing Supabase allocations and the central Curriculum Server database architecture.
+
+Do not provision a new database or cloud infrastructure without explicit approval.
+
+8.5 Teacher’s Suite subscription and entitlement
+
+Integrate Teacher’s Suite with the existing Curriculum Server subscription, payment and entitlement infrastructure.
+
+The proposed commercial model is:
+
+- Nigeria-first.
+- Subscription by academic term or academic session.
+- Three terms per academic session.
+- Four months of access per term subscription.
+- Twelve months of access per session subscription.
+- A single Teacher’s Suite subscription covering Lesson Notes, F16 and F17.
+- Generous AI usage subject to transparent fair-use and cost controls.
+
+Sample tariffs may be configured as editable commercial settings, not hard-coded prices.
+
+Do not introduce a competing payment engine or subscription registry.
+
+Ensure entitlement checks are enforced by the relevant product service and cannot be bypassed by changing client-side state.
+
+8.6 School portal activation
+
+Allow an eligible teacher to activate or associate Teacher’s Suite through an employer school portal using the approved teacher verification process, including TRCN registration number/code where applicable.
+
+This must establish or verify the teacher's relationship with the universal identity.
+
+It must not make the teacher's personal product access dependent on the employer's subscription or continued employment.
+
+A school administrator must not acquire ownership of the teacher's independent workspace through this activation process.
+
+8.7 Teacher departure and school changes
+
+When a teacher leaves a school:
+
+- Revoke the relevant school membership or permissions.
+- Revoke applicable school sessions and credentials.
+- Preserve the teacher's CSUID.
+- Preserve unrelated school memberships.
+- Preserve the independent Teacher’s Suite workspace.
+- Preserve the Teacher’s Suite entitlement according to its subscription status.
+- Preserve school-owned academic records and authorized published content.
+- Audit the membership termination and related access changes.
+
+Do not delete or transfer the central identity as a consequence of employment termination.
+
+---
+
+PART VII — ACCESS CONTROL MODEL
+
+9. Implement RBAC, ABAC and relationship-based authorization
+
+Use a coherent authorization model combining:
+
+Role-Based Access Control (RBAC):
+Permissions derived from assigned roles.
+
+Attribute-Based Access Control (ABAC):
+Permissions based on attributes such as tenant, membership status, resource ownership, subscription status, authentication assurance, risk and policy constraints.
+
+Relationship-Based Access Control (ReBAC):
+Permissions based on relationships such as:
+
+- Parent to student.
+- Teacher to class.
+- Teacher to school.
+- Custodian to institution.
+- Principal to delegated institution.
+- User to Teacher’s Suite workspace.
+
+Do not use roles alone to determine sensitive access.
+
+9.1 Resource-specific authorization
+
+Every request must be authorized against the actual target resource and operation.
+
+Examples:
+
+Identity relationship| Permitted context| Must not imply
+Teacher in School A| Authorized School A resources| Access to School B
+Principal in School B| Delegated School B operations| Institutional ownership
+ICT officer in School C| Approved technical administration| Access to platform master secrets
+Teacher’s Suite subscriber| Own subscribed workspace| Access to school databases
+Verified institutional custodian| Approved institutional controls| Unrestricted platform administration
+Platform administrator| Explicitly assigned platform permissions| Automatic access to every user's private content
+
+Enforce tenant isolation at the API, service, database and storage boundaries.
+
+Never rely solely on a client-supplied "schoolId", "tenantId", role or CSUID.
+
+Validate resource relationships against trusted server-side records and signed authorization context.
+
+---
+
+PART VIII — TOKENS, SESSIONS AND ACCESS CONTEXTS
+
+10. Context-bound authorization tokens
+
+Use CSUID as the stable human subject identifier in authenticated identity contexts.
+
+Where signed access tokens are used, include appropriately validated claims such as:
+
+- "sub": CSUID.
+- "aud": intended service or product.
+- "tenant_id": applicable school or tenant, where relevant.
+- "membership_id": applicable membership, where relevant.
+- "scope": permitted operation scope.
+- "auth_time": authentication time.
+- "exp": expiry.
+- Appropriate issuer and token identifiers.
+- Relevant policy/version or authorization context references.
+
+Do not place unnecessary sensitive personal data in tokens.
+
+Tokens must be:
+
+- Signed using approved cryptographic mechanisms.
+- Audience-restricted.
+- Short-lived.
+- Context-bound.
+- Validated server-side.
+- Revocable through appropriate session or token controls.
+- Protected against replay where required.
+
+Do not treat CSUID as a token, secret or bearer credential.
+
+A Teacher’s Suite token must not be accepted as proof of school membership.
+
+A School A token must not be accepted as authorization for School B.
+
+Institutional authority actions must require the relevant verified relationship and stronger authentication assurance.
+
+---
+
+PART IX — MACHINE IDENTITY AND SECRETS GOVERNANCE
+
+11. Separate human identity from machine identity
+
+Human users and machine workloads must have separate identity models.
+
+Human identities include:
+
+- Proprietors.
+- Principals.
+- ICT personnel.
+- Teachers.
+- Students.
+- Parents.
+- Administrative staff.
+
+Machine identities include:
+
+- Cloud Run services.
+- F0/SIRAT workloads.
+- SCME runtime.
+- Unified-backend.
+- Provisioning agents.
+- Payment workers.
+- Scheduled jobs.
+- Other approved integrations.
+
+Do not issue CSUIDs to service accounts.
+
+Use Google Cloud service accounts and supported workload identity mechanisms for machine authentication.
+
+11.1 SCME workload governance
+
+SCME must validate:
+
+- Workload identity.
+- Intended audience.
+- Service identity.
+- Approved tenant binding.
+- Requested operation.
+- Purpose of access.
+- Credential status.
+- Applicable policy.
+- Lease or expiry constraints.
+- Required PIAM approval for privileged operations.
+
+Google OIDC must be used for the approved unified-backend-to-SCME invocation boundary.
+
+OIDC caller identity alone does not establish a valid tenant relationship.
+
+Tenant binding must be verified through trusted policy and resource relationships.
+
+Do not permit frontend applications or school browsers to access SCME directly.
+
+11.2 Secret storage separation
+
+Enforce the following storage distinctions:
+
+Information| Appropriate security boundary
+CSUID| Central identity registry
+Human identity profile| CS-IAM identity store
+Password hashes| Protected authentication store
+MFA/recovery metadata| Protected identity/authentication store
+Database passwords and API credentials| Google Secret Manager
+Non-exportable cryptographic master keys| Google Cloud KMS
+Key identifiers and policy metadata| SCME-governed metadata store
+School-local memberships and roles| F0/SIRAT school domain
+Institutional authority relationships| PIAM/institutional authority domain
+Product subscriptions and entitlements| Existing subscription/entitlement system
+Audit events| Approved audit infrastructure
+
+Do not store ordinary human passwords as Secret Manager objects.
+
+Do not store cryptographic master keys as plaintext database values.
+
+Do not turn the SCME database into a catch-all password or secret repository.
+
+11.3 Service-specific secret isolation
+
+Enforce least privilege.
+
+At minimum, assess and enforce the following intended boundaries:
+
+- "scme-runtime": SCME's dedicated database credentials, authorized SCME secrets and required KMS permissions.
+- "backend-runtime": only its required application database credentials, approved OIDC invocation capability and assigned secrets.
+- "provisioning-agent-runtime": approved provisioning capabilities and scoped credentials, not unrestricted platform administration.
+- "cs-frontend-runtime": only the frontend runtime configuration and resources it demonstrably requires.
+- "cf-frontend-runtime": only the frontend runtime configuration and resources it demonstrably requires.
+- Payment provisioning worker: only its approved payment and provisioning credentials.
+- F0 workloads: only the school-specific credentials and cryptographic resources required for their assigned school.
+
+A service's permission to invoke SCME must not automatically grant access to SCME's secrets or master keys.
+
+School instances must never receive direct access to universal platform secrets.
+
+Schools must consume approved platform capabilities through controlled APIs.
+
+---
+
+PART X — DATABASE AND TENANT BOUNDARIES
+
+12. Preserve database separation
+
+Inspect the actual database architecture and enforce clear data ownership.
+
+Respect these established boundaries:
+
+1. The central Curriculum Server database remains on its existing Supabase PostgreSQL allocation.
+2. Curriculum Flow school-instance databases retain their separate approved database architecture.
+3. SCME requires its own dedicated, independently secured Cloud SQL PostgreSQL database.
+4. Teacher’s Suite requires a separately isolated data architecture according to the approved product direction; its final database provisioning and technology must not be assumed.
+5. F0 school-local authentication and membership data must remain within the appropriate school security boundary, unless an explicitly approved central identity reference is required.
+
+Do not share the SCME database with school-instance databases or other products.
+
+Do not move existing data between database platforms merely to simplify identity integration.
+
+12.1 Identity references
+
+Where appropriate, store CSUID references in product and school domains.
+
+The central identity registry must not become a reason to centralize every school's private records.
+
+Use stable identifiers and controlled references.
+
+Do not duplicate full personal identity profiles unnecessarily across school databases.
+
+Protect against cross-tenant queries, insecure direct object references and unauthorized joins.
+
+---
+
+PART XI — AUDIT, MONITORING AND SECURITY RESPONSE
+
+13. Unified security audit
+
+Implement auditable records for:
+
+- Identity creation.
+- Email and phone verification.
+- Identity attribute changes.
+- Authentication successes and failures.
+- MFA changes.
+- Password recovery.
+- Account linking.
+- School membership creation and termination.
+- Role and permission changes.
+- Institutional claims.
+- Custody transfers.
+- Delegation and revocation.
+- Teacher’s Suite subscription activation and expiry.
+- Product entitlement changes.
+- Token issuance and revocation.
+- SCME authorization decisions.
+- Workload credential registration and rotation.
+- Secret and KMS access decisions.
+- Policy changes.
+- Privileged operations.
+- Security incidents.
+
+Audit events should capture, where appropriate:
+
+- Actor identity.
+- Actor type: human or machine.
+- Target identity/resource.
+- Tenant and product context.
+- Action.
+- Decision and reason.
+- Timestamp.
+- Correlation/request identifier.
+- Relevant policy version.
+- Approval reference.
+- Outcome.
+
+Do not place passwords, tokens, private keys, secret values or unnecessary personal data in logs.
+
+Protect audit integrity and access.
+
+Implement alerting for suspicious activity, including:
+
+- Repeated failed authentication.
+- Unusual account recovery.
+- Unauthorized identity-linking attempts.
+- Institutional custody disputes.
+- Privilege escalation.
+- Cross-tenant access attempts.
+- Repeated SCME policy failures.
+- Abnormal credential access.
+- Suspicious token use.
+- Unexpected secret/KMS access.
+
+---
+
+PART XII — MIGRATION AND BACKWARD COMPATIBILITY
+
+14. Safe integration with existing users
+
+The platform may already contain school-local users, teachers, parents, students, administrators and other accounts.
+
+Implement a controlled identity migration strategy.
+
+Do not create a new CSUID for every existing account without checking for verified identity continuity.
+
+Do not merge accounts using unverified email/name matching.
+
+Use a staged process:
+
+1. Inventory existing user records and authentication methods.
+2. Identify existing stable identifiers.
+3. Determine which records can be securely linked.
+4. Define a verified identity-mapping process.
+5. Generate CSUIDs for eligible existing human identities.
+6. Preserve school-local memberships and permissions.
+7. Preserve existing password-verification compatibility where safe.
+8. Require identity verification for ambiguous or conflicting records.
+9. Maintain rollback and reconciliation capability.
+10. Record all migration actions.
+
+Do not invalidate all existing school accounts or force an uncontrolled password reset.
+
+Do not migrate machine identities into the human CSUID registry.
+
+Do not change production data during this implementation without explicit approval.
+
+---
+
+PART XIII — API AND SERVICE INTEGRATION
+
+15. Define secure service contracts
+
+Establish consistent interfaces for:
+
+- Universal identity lookup.
+- CSUID creation.
+- Identity verification.
+- Email association.
+- Identity linking.
+- Identity status and suspension.
+- School membership verification.
+- Product entitlement verification.
+- Institutional authority verification.
+- Privileged access approval.
+- SCME policy evaluation.
+- Workload identity validation.
+- Credential authorization.
+- Session and token revocation.
+- Audit event submission.
+
+Ensure each service uses only the interfaces it requires.
+
+Avoid exposing internal SCME or identity-store APIs directly to browsers.
+
+Use authenticated service-to-service communication.
+
+Validate request schemas and authorization context at every service boundary.
+
+Ensure sensitive operations cannot be performed by changing request-body values such as "userId", "schoolId", "role", "tenantId" or "isOwner".
+
+---
+
+PART XIV — TESTING AND SECURITY VALIDATION
+
+16. Mandatory implementation tests
+
+Create and execute automated tests for the following scenarios.
+
+16.1 Universal identity
+
+- New school user receives a CSUID.
+- New Teacher’s Suite subscriber receives a CSUID.
+- Same verified person can securely link both entry points to one CSUID.
+- CSUID remains unchanged after name or email changes.
+- Email collision does not cause automatic identity merging.
+- Unauthorized identity linking is rejected.
+- Suspended identity cannot establish new access contexts.
+
+16.2 Multiple school memberships
+
+- One CSUID can have independent memberships in multiple schools.
+- Teacher in School A cannot access School B.
+- Principal in School B cannot inherit School A permissions.
+- Removing School A membership does not delete School B membership.
+- Revoking one school's session does not unintentionally revoke unrelated valid access contexts.
+
+16.3 Institutional authority
+
+- Ordinary teacher cannot claim institutional ownership.
+- Principal role alone cannot establish ownership.
+- ICT role cannot acquire institutional custody.
+- Verified custodian can perform only authorized institutional actions.
+- Delegated authority is limited to its scope and duration.
+- Custody transfer requires the prescribed verification and approval.
+- Former custodian loses the transferred authority without losing their personal CSUID.
+
+16.4 Teacher’s Suite
+
+- A teacher can subscribe independently of school membership.
+- A teacher can access Teacher’s Suite without a school subscription.
+- A school subscription does not automatically grant a personal Teacher’s Suite entitlement.
+- Teacher’s Suite entitlement does not grant school-instance access.
+- Teacher's personal workspace remains available after school departure, subject to subscription status.
+- School-owned records remain protected after teacher departure.
+- Lesson Notes, F16 and F17 use the correct subscription and authorization boundaries.
+- Subscription expiry prevents unauthorized use without deleting the CSUID or improperly deleting personal content.
+- Client-side entitlement manipulation cannot bypass server-side authorization.
+
+16.5 F0/SIRAT
+
+- Every school instance must have valid F0 commissioning evidence.
+- School-local password hashes are securely stored.
+- Authentication and session revocation work correctly.
+- Role/permission checks are enforced server-side.
+- Cross-tenant access is denied.
+- Suspended or revoked memberships cannot access school resources.
+
+16.6 SCME and machine identity
+
+- Valid unified-backend OIDC invocation succeeds only for the intended audience and operation.
+- Invalid OIDC assertions are rejected.
+- OIDC identity without verified tenant binding is insufficient.
+- Unauthorized workloads cannot retrieve secrets.
+- A backend service that can invoke SCME cannot automatically access SCME secrets.
+- Missing or mismatched policy fails closed.
+- Revoked credentials cannot be reused.
+- Expired policy assertions are rejected.
+- Unauthorized KMS operations are denied.
+- Frontend applications cannot access internal SCME interfaces.
+
+16.7 Security regression
+
+Test for:
+
+- Broken access control.
+- Insecure direct object references.
+- Cross-tenant data leakage.
+- Privilege escalation.
+- Account enumeration.
+- Authentication bypass.
+- Session fixation.
+- Token replay.
+- CSRF and XSS risks where applicable.
+- Insecure password recovery.
+- Secret leakage in logs.
+- Insecure default permissions.
+- Race conditions in identity linking and custody transfer.
+
+Use the existing repository test framework and security tooling where possible.
+
+---
+
+PART XV — IMPLEMENTATION SEQUENCE
+
+17. Execute in controlled phases
+
+Implement in the following order, adjusting only where repository evidence establishes a dependency.
+
+Phase 1 — Repository security assessment
+
+- Map existing identity, authentication, IAM, SCME, PIAM, F0, provisioning and Teacher’s Suite capabilities.
+- Identify security gaps and dependencies.
+- Produce an implementation plan grounded in actual code.
+
+Phase 2 — Identity architecture and data model
+
+- Establish CSUID.
+- Implement universal human identity profile.
+- Implement verified email associations.
+- Implement identity lifecycle and status.
+- Establish central identity-to-domain references.
+
+Phase 3 — CS-IAM and SCME integration
+
+- Integrate CS-IAM within the SCME architecture.
+- Establish policy administration and versioning.
+- Establish secure policy distribution and validation.
+- Separate identity governance from machine-secret management.
+- Preserve SCME's internal-only security boundary.
+
+Phase 4 — PIAM and institutional authority
+
+- Integrate privileged identity governance.
+- Implement institutional claims, delegation, custody transfer and recovery.
+- Establish independent verification and audit.
+
+Phase 5 — F0/SIRAT integration
+
+- Link school-local identities to CSUID securely.
+- Preserve school-local authentication and permissions.
+- Implement tenant-bound memberships.
+- Integrate security-policy consumption.
+- Strengthen F0 commissioning evidence.
+
+Phase 6 — Teacher’s Suite integration
+
+- Integrate Lesson Notes, F16 and F17 with the universal identity.
+- Establish independent Teacher’s Suite account/workspace relationships.
+- Integrate subscription entitlements.
+- Implement school portal activation and teacher verification.
+- Enforce workspace and school-data separation.
+- Preserve the independent teacher lifecycle.
+
+Phase 7 — Machine identity and secret governance
+
+- Validate service-account boundaries.
+- Implement approved SCME workload authorization.
+- Enforce Secret Manager and KMS separation.
+- Validate tenant-bound school credentials.
+- Document infrastructure-dependent requirements.
+
+Phase 8 — Authorization, audit and revocation
+
+- Implement RBAC/ABAC/ReBAC enforcement.
+- Establish context-bound token and session rules.
+- Integrate unified audit and security alerts.
+- Test revocation and policy freshness.
+
+Phase 9 — Migration and regression validation
+
+- Prepare safe existing-user migration.
+- Run automated tests.
+- Run security regression tests.
+- Validate backward compatibility.
+- Prepare rollback and recovery procedures.
+
+Phase 10 — Production-readiness and approval package
+
+- Produce a deployment-ready implementation report.
+- Identify all remaining infrastructure dependencies.
+- Prepare Cloud Build-compatible execution configurations.
+- Require explicit approval before production migrations, infrastructure changes or deployments.
+
+Do not skip a phase merely because a related interface or placeholder already exists.
+
+---
+
+PART XVI — ACCEPTANCE CRITERIA
+
+18. Conditions for implementation completion
+
+The implementation is not complete merely because the application compiles or a CSUID database table exists.
+
+Demonstrate all of the following with repository evidence and test results:
+
+1. Every newly registered human receives one stable CSUID.
+2. Existing human identities can be linked safely without uncontrolled account merging.
+3. Personal identity remains separate from school-specific identity attributes.
+4. Multiple school memberships can coexist under one CSUID.
+5. School-local F0 authentication and authorization remain operational.
+6. PIAM controls privileged and institutional authority assignments.
+7. SCME governs central security and identity policy.
+8. CS-IAM operates as the central identity-governance capability within SCME.
+9. SCME does not become the ordinary synchronous login service for every user.
+10. Machine identities remain distinct from human identities.
+11. Teacher’s Suite operates independently of school subscriptions and memberships.
+12. Teacher’s Suite shares CSUID without sharing school authorization or data boundaries.
+13. Lesson Notes, F16 and F17 use the correct product entitlement model.
+14. Institutional ownership cannot be obtained through ordinary school roles.
+15. Secrets, password hashes and cryptographic keys are stored in their appropriate security boundaries.
+16. Cross-tenant access is denied.
+17. Identity, membership, entitlement, policy and credential revocation work as specified.
+18. Security events are audited.
+19. Existing application functionality remains compatible.
+20. No unapproved production infrastructure changes have occurred.
+
+---
+
+PART XVII — REQUIRED FINAL DELIVERABLES
+
+19. Implementation evidence report
+
+At completion, provide:
+
+A. Executive implementation summary
+
+Explain what was implemented and how the components work together.
+
+B. Before-and-after capability matrix
+
+For each requirement, identify:
+
+- Previous state.
+- Implemented change.
+- Relevant files/modules.
+- Tests proving the change.
+- Remaining limitation.
+
+C. Architecture map
+
+Show the relationship between:
+
+- SCME.
+- Embedded CS-IAM.
+- Universal CSUID registry.
+- PIAM.
+- Institutional Authority.
+- F0/SIRAT.
+- Teacher’s Suite.
+- Other product services.
+- Subscription and entitlement services.
+- Human authentication.
+- Machine identity.
+- Secret Manager.
+- Cloud KMS.
+- Central and product databases.
+
+D. Database and migration report
+
+Identify all schema changes, migration files, data ownership boundaries and any migrations requiring production approval.
+
+E. Security report
+
+Document:
+
+- Authentication controls.
+- Authorization enforcement.
+- Tenant isolation.
+- Password and recovery protection.
+- Token/session security.
+- Secret and KMS boundaries.
+- Revocation.
+- Audit and monitoring.
+- Remaining risks.
+
+F. Teacher’s Suite integration report
+
+Demonstrate:
+
+- Independent teacher identity and subscription.
+- CSUID linkage.
+- Workspace isolation.
+- School membership independence.
+- Teacher departure behaviour.
+- Lesson Notes, F16 and F17 entitlement enforcement.
+
+G. Test evidence
+
+Provide exact test commands, pass/fail results and any outstanding failures.
+
+H. Infrastructure dependency register
+
+Identify every item that requires:
+
+- GCP infrastructure.
+- Cloud SQL.
+- Secret Manager.
+- Cloud KMS.
+- Service-account or IAM configuration.
+- OIDC configuration.
+- Cloud Run configuration.
+- External provider configuration.
+- Production migration or deployment approval.
+
+Separate code-complete items from infrastructure-dependent items.
+
+I. Cloud Build execution plan
+
+Document the build, validation and deployment stages that would be required when explicitly approved.
+
+Cloud Build must remain the sole execution authority.
+
+J. Approval register
+
+List all outstanding actions that require human approval. Do not execute them.
+
+---
+
+20. Final engineering instructions
+
+- Implement real functionality, not mock interfaces or placeholder success responses.
+- Do not claim a security control exists without enforcement and test evidence.
+- Do not confuse identity registration with authentication.
+- Do not confuse authentication with authorization.
+- Do not confuse school membership with institutional authority.
+- Do not confuse a Teacher’s Suite subscription with school access.
+- Do not confuse a CSUID with a credential or access token.
+- Do not confuse human identity with workload identity.
+- Do not confuse SCME policy governance with ordinary F0 authentication.
+- Do not centralize every school's private records.
+- Do not expose SCME or privileged identity-management interfaces to the frontend.
+- Do not introduce duplicate engines where existing ones can be extended.
+- Do not hard-code commercial tariffs, tenant IDs, secret values or privileged identities.
+- Do not bypass existing approval, provisioning or deployment controls.
+- Do not make live infrastructure changes without explicit approval.
+
+The desired outcome is one coherent Curriculum Server security architecture in which every human has one persistent universal identity, each product and institution maintains its own independently governed access relationships, privileged authority is separately verified, machine workloads are independently authenticated, and SCME provides central security-policy governance without compromising the autonomy or isolation of F0/SIRAT, Teacher’s Suite or individual school instances.
+
+Begin with repository investigation. Then implement the architecture in controlled, testable increments, reporting actual evidence and outstanding dependencies throughout.

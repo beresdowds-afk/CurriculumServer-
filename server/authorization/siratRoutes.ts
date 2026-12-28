@@ -11,11 +11,13 @@ import {
   SiratAuthService,
   createSiratWorkerPrincipal
 } from './siratAuthService';
+import type { CsIamIdentityService } from '../scme/csIamIdentityService';
 
 export interface SiratRouterDependencies {
   getPool: () => DatabasePool;
   isConfigured: () => boolean;
   getDeliveryEngine?: () => CmagDeliveryEngine;
+  getCsIamService?: () => CsIamIdentityService | undefined;
   authorizationMiddleware: AuthorizationMiddleware;
   serviceOverride?: SiratAuthService;
 }
@@ -168,7 +170,11 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
       const otpService = deps.getDeliveryEngine
         ? new CmagOtpService(pool, deps.getDeliveryEngine())
         : undefined;
-      cachedService = new SiratAuthService({ pool, otpService });
+      cachedService = new SiratAuthService({
+        pool,
+        otpService,
+        csIamService: deps.getCsIamService?.()
+      });
     }
     return cachedService;
   };

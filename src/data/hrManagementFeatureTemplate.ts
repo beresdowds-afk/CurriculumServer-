@@ -86,10 +86,16 @@ export const DEFAULT_HR_MANAGEMENT_SETTINGS: HrManagementConfigSettings = {
   roleMappings: {
     proprietor: ['hr.config.read', 'hr.config.manage', 'hr.appointments.approve', 'hr.reports.read', 'hr.audit.read'],
     principal: ['hr.recruitment.manage', 'hr.appointments.approve', 'hr.assignments.manage', 'hr.assignments.approve', 'hr.employees.read', 'hr.reports.read'],
+    school_admin: ['hr.directory.read'],
+    ict_system_administrator: ['hr.directory.read'],
     hr_administrator: ['hr.config.read', 'hr.config.manage', 'hr.recruitment.manage', 'hr.applicants.manage', 'hr.employees.manage', 'hr.documents.manage', 'hr.lifecycle.manage', 'hr.communications.manage', 'hr.reports.read', 'hr.audit.read'],
     hr_officer: ['hr.recruitment.read', 'hr.recruitment.manage', 'hr.applicants.read', 'hr.applicants.manage', 'hr.interviews.manage', 'hr.employees.read', 'hr.documents.read', 'hr.documents.manage'],
+    recruitment_officer: ['hr.recruitment.read', 'hr.recruitment.manage', 'hr.applicants.read', 'hr.applicants.manage', 'hr.interviews.manage', 'hr.documents.read', 'hr.communications.manage', 'hr.directory.read'],
+    restricted_hr_reviewer: ['hr.applicants.read', 'hr.interviews.assess', 'hr.directory.read'],
     department_head: ['hr.recruitment.read', 'hr.interviews.assess', 'hr.assignments.manage', 'hr.directory.read'],
     interview_panel_member: ['hr.interviews.assess'],
+    teacher: ['hr.directory.read'],
+    non_teaching_staff: ['hr.directory.read'],
     staff: ['hr.directory.read'],
     hr_auditor: ['hr.reports.read', 'hr.audit.read', 'hr.directory.read']
   }
@@ -272,7 +278,7 @@ export const HR_MANAGEMENT_FEATURE_TEMPLATE: ProvisionableFeatureTemplate<HrMana
     'production.hr_communication_logs',
     'production.hr_audit_logs'
   ],
-  requiredMigrations: [8, 9, 10, 34, 41, 47, 52, 53],
+  requiredMigrations: [8, 9, 10, 34, 41, 47, 52, 53, 107],
   requiredStorageCapabilities: ['school_instance_document_storage_hr_management_namespace'],
   authRequirements: {
     authentication: 'tenant_user_session',
@@ -327,12 +333,12 @@ export const HR_MANAGEMENT_FEATURE_TEMPLATE: ProvisionableFeatureTemplate<HrMana
     },
     {
       integrationId: 'school_hr_malware_scanner',
-      label: 'Optional External ClamAV / ICAP Malware Scanner Hook',
+      label: 'External ClamAV / ICAP Malware Scanner (Production Policy)',
       requiredForCoreProvisioning: false,
-      requiredForLiveActivation: false,
+      requiredForLiveActivation: true,
       requiredEnvVars: ['HR_CLAMAV_SCAN_URL'],
       failClosedBehavior:
-        'Built-in byte-level magic-byte, EICAR, executable, and active-content scanner runs unconditionally; documents never become downloadable unless scan_status=clean.'
+        'Built-in byte-level magic-byte, EICAR, executable, and active-content inspection runs unconditionally. Under production or strict external-scanner policy, missing or unreachable HR_CLAMAV_SCAN_URL fails closed into scan_status=quarantined and blocks download until verified clean.'
     }
   ],
   defaultSettings: DEFAULT_HR_MANAGEMENT_SETTINGS,

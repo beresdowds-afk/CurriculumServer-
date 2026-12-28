@@ -406,6 +406,105 @@ const SCME_HUMAN_ADMIN_ROUTE_RULES: readonly ScmeProxyRouteRule[] = [
     permissions: [PLATFORM_PERMISSIONS.scmeCredentialsRead, PLATFORM_PERMISSIONS.scmeAuditRead],
     operation: 'scme_operations_list',
     resourceType: 'scme_operation'
+  },
+  // Embedded CS-IAM Platform Administration Routes (forwarded with OIDC + signed platform principal)
+  {
+    method: 'POST',
+    path: '/cs-iam/identities',
+    permissions: PLATFORM_PERMISSIONS.scmeCredentialsManage,
+    operation: 'csiam_identity_register',
+    resourceType: 'csiam_identity'
+  },
+  {
+    method: 'GET',
+    path: '/cs-iam/identities/:csuid',
+    permissions: [PLATFORM_PERMISSIONS.scmeCredentialsRead, PLATFORM_PERMISSIONS.scmeAuditRead],
+    operation: 'csiam_identity_read',
+    resourceType: 'csiam_identity'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/identities/:csuid/suspend',
+    permissions: PLATFORM_PERMISSIONS.scmeCredentialsRevoke,
+    operation: 'csiam_identity_suspend',
+    resourceType: 'csiam_identity'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/identities/:csuid/reactivate',
+    permissions: PLATFORM_PERMISSIONS.scmeCredentialsManage,
+    operation: 'csiam_identity_reactivate',
+    resourceType: 'csiam_identity'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/policies',
+    permissions: PLATFORM_PERMISSIONS.scmePoliciesManage,
+    operation: 'csiam_policy_register',
+    resourceType: 'csiam_policy'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/policies/:policyId/revoke',
+    permissions: PLATFORM_PERMISSIONS.scmePoliciesManage,
+    operation: 'csiam_policy_revoke',
+    resourceType: 'csiam_policy'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/custody/claim',
+    permissions: PLATFORM_PERMISSIONS.scmePoliciesManage,
+    operation: 'csiam_custody_claim',
+    resourceType: 'csiam_custody'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/custody/delegate',
+    permissions: PLATFORM_PERMISSIONS.scmePoliciesManage,
+    operation: 'csiam_custody_delegate',
+    resourceType: 'csiam_custody'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/custody/transfer',
+    permissions: PLATFORM_PERMISSIONS.scmePoliciesManage,
+    operation: 'csiam_custody_transfer',
+    resourceType: 'csiam_custody'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/custody/recover',
+    permissions: PLATFORM_PERMISSIONS.scmePoliciesManage,
+    operation: 'csiam_custody_recover',
+    resourceType: 'csiam_custody'
+  },
+  {
+    method: 'GET',
+    path: '/cs-iam/custody/:institutionId',
+    permissions: [PLATFORM_PERMISSIONS.scmePoliciesManage, PLATFORM_PERMISSIONS.scmeAuditRead],
+    operation: 'csiam_custody_read',
+    resourceType: 'csiam_custody'
+  },
+  {
+    method: 'POST',
+    path: '/cs-iam/migration/plan',
+    permissions: PLATFORM_PERMISSIONS.scmePoliciesManage,
+    operation: 'csiam_migration_plan',
+    resourceType: 'csiam_migration'
+  },
+  {
+    method: 'GET',
+    path: '/cs-iam/audit',
+    permissions: PLATFORM_PERMISSIONS.scmeAuditRead,
+    operation: 'csiam_audit_read',
+    resourceType: 'csiam_audit'
+  },
+  {
+    method: 'GET',
+    path: '/cs-iam/alerts',
+    permissions: PLATFORM_PERMISSIONS.scmeAuditRead,
+    operation: 'csiam_alerts_read',
+    resourceType: 'csiam_audit'
   }
 ];
 

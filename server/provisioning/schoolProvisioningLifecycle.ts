@@ -367,6 +367,10 @@ export interface SchoolConfigurationEvidence {
   brandingApplied: boolean;
   academicCalendarConfigured: boolean;
   enabledFeaturesConfigured: string[];
+  homepageReady?: boolean;
+  homepageWebsiteId?: string;
+  homepageDomain?: string;
+  homepagePublishedVersion?: number;
   completedAt: string;
 }
 

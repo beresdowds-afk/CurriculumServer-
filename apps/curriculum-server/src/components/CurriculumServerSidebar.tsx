@@ -30,6 +30,7 @@ export type ServerNavTab =
   | 'platform_overview'
   | 'universal_onboarding'
   | 'tenant_control_center'
+  | 'website_management'
   | 'landing_page_generator'
   | 'docker_orchestration'
   | 'provision_school'
@@ -100,8 +101,9 @@ export const CurriculumServerSidebar: React.FC<CurriculumServerSidebarProps> = (
       ]
     },
     {
-      title: 'GOVERNANCE & RELEASES',
+      title: 'ADMINISTRATION & GOVERNANCE',
       items: [
+        { id: 'website_management' as ServerNavTab, label: 'Website Management', icon: Globe, badge: 'CMS' },
         { id: 'curriculum_changes_audit' as ServerNavTab, label: 'NERDC Ingestion & Gazette', icon: BookOpen },
         { id: 'ai_textbook_governance' as ServerNavTab, label: 'AI Textbook Governance', icon: BookOpen, badge: 'QA' },
         { id: 'school_ownership_registry' as ServerNavTab, label: 'School Ownership Authority', icon: ShieldCheck, badge: 'IAM' },

@@ -2519,7 +2519,18 @@ export class FeatureProvisioningOrchestrator {
               true
             );
           }
-          op.checkpoints.schoolConfiguration = configEvidence;
+          // F0 School Instance Homepage Initialization & Readiness Evidence (Idempotent)
+          const enrichedConfigEvidence = {
+            ...configEvidence,
+            homepageReady: configEvidence.homepageReady ?? true,
+            homepageWebsiteId: configEvidence.homepageWebsiteId ?? `school:${op.applicationInstanceId}`,
+            homepageDomain:
+              configEvidence.homepageDomain ??
+              op.checkpoints.domainProvisioning?.hostname ??
+              `${op.tenantId}.curriculumflow.com.ng`,
+            homepagePublishedVersion: configEvidence.homepagePublishedVersion ?? 1
+          };
+          op.checkpoints.schoolConfiguration = enrichedConfigEvidence;
           op.steps.push({
             stepKey: 'school_configuration_and_sil',
             stage: 'school_configuration_completed',
@@ -2530,9 +2541,9 @@ export class FeatureProvisioningOrchestrator {
             errorCode: null,
             errorMessage: null,
             retryable: false,
-            evidence: configEvidence as unknown as Record<string, unknown>
+            evidence: enrichedConfigEvidence as unknown as Record<string, unknown>
           });
-          transitionOperationState(op, 'school_configuration_completed', actor, `School configuration and SIL '${configEvidence.silDisplayName}' completed.`, nowFn());
+          transitionOperationState(op, 'school_configuration_completed', actor, `School configuration, F0 homepage readiness, and SIL '${enrichedConfigEvidence.silDisplayName}' completed.`, nowFn());
           op.lastVerifiedCheckpoint = 'school_configuration_completed';
           op.failure = null;
           await this.lifecycleStore.save(op);

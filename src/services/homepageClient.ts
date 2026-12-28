@@ -7,12 +7,20 @@ import {
   FooterEditableFields,
   ProvisionedInstanceSummary,
   HomepagePendingApproval,
-  SchoolHomepageAccessPolicy
+  SchoolHomepageAccessPolicy,
+  CentralWebsiteKey,
+  CentralWebsiteConfiguration,
+  CentralWebsiteSummary,
+  CentralWebsiteAdminPayload,
+  CentralWebsiteApprovalRecord,
+  WebsiteMediaAssetKind,
+  WebsiteMediaAssetRecord
 } from '../types/homepageEngine';
 import {
   createDefaultLandingFooter,
   createDefaultPresetConfiguration
 } from '../data/homepageTemplatesData';
+import { createDefaultCentralWebsiteConfig } from '../data/centralWebsiteDefaults';
 import { INITIAL_PROVISIONED_TENANTS, INITIAL_CLONED_TENANTS } from '../mockCurriculumServerData';
 import { unifiedApiClient } from './unifiedApiClient';
 import { evaluateSchoolHomepageAccess, isSuperAdminRole } from '../utils/homepageAccessPolicy';
@@ -999,6 +1007,160 @@ export class HomepageClient {
     if (!cpRes.data) throw new Error(res.error || cpRes.error || 'Failed to rollback homepage');
     return cpRes.data;
   }
+
+  // =========================================================================
+  // CENTRAL WEBSITE MANAGEMENT (CURRICULUM SERVER & CURRICULUM FLOW)
+  // =========================================================================
+
+  public async getPublicCentralWebsite(siteKey: CentralWebsiteKey): Promise<CentralWebsiteConfiguration> {
+    try {
+      const res = await fetch(`/api/v1/websites/public/${encodeURIComponent(siteKey)}`);
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && json.data) {
+        const cfg = json.data as CentralWebsiteConfiguration;
+        if (cfg.footer) {
+          writeStorage(`${PLATFORM_FOOTER_STORAGE_PREFIX}${siteKey}`, cfg.footer);
+        }
+        return cfg;
+      }
+    } catch {
+      // Fallback cleanly to canonical default configuration when offline
+    }
+    return createDefaultCentralWebsiteConfig(siteKey);
+  }
+
+  public subscribeCentralWebsite(
+    siteKey: CentralWebsiteKey,
+    listener: (config: CentralWebsiteConfiguration) => void
+  ): () => void {
+    if (typeof window === 'undefined') return () => {};
+    const eventName = `cs_central_website_updated_${siteKey}`;
+    const handler = (ev: Event) => {
+      const custom = ev as CustomEvent<CentralWebsiteConfiguration>;
+      if (custom.detail) listener(custom.detail);
+    };
+    window.addEventListener(eventName, handler);
+    return () => window.removeEventListener(eventName, handler);
+  }
+
+  public async listCentralWebsites(): Promise<CentralWebsiteSummary[]> {
+    const res = await unifiedApiClient.get<CentralWebsiteSummary[]>('/api/v1/server/websites', 'control_plane');
+    if (res.success && Array.isArray(res.data)) {
+      return res.data;
+    }
+    throw new Error(res.error || 'Unable to load central websites. Confirm Control Plane authentication and permissions.');
+  }
+
+  public async getCentralWebsiteAdmin(siteKey: CentralWebsiteKey): Promise<CentralWebsiteAdminPayload> {
+    const res = await unifiedApiClient.get<CentralWebsiteAdminPayload>(
+      `/api/v1/server/websites/${encodeURIComponent(siteKey)}`,
+      'control_plane'
+    );
+    if (res.success && res.data) {
+      return res.data;
+    }
+    throw new Error(res.error || `Unable to load central website '${siteKey}'.`);
+  }
+
+  public async saveCentralWebsiteDraft(
+    siteKey: CentralWebsiteKey,
+    draftPatch: Partial<CentralWebsiteConfiguration> & { expectedDraftRevision?: number }
+  ): Promise<CentralWebsiteConfiguration> {
+    const res = await fetch(`/api/v1/server/websites/${encodeURIComponent(siteKey)}/draft`, {
+      method: 'PUT',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(draftPatch)
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.success && json.data) {
+      return json.data as CentralWebsiteConfiguration;
+    }
+    throw new Error(json.error || `Failed to save draft for '${siteKey}'.`);
+  }
+
+  public async publishCentralWebsite(
+    siteKey: CentralWebsiteKey,
+    options?: {
+      publishNote?: string;
+      expectedPublishedVersion?: number;
+      expectedDraftRevision?: number;
+      requirePublisherSeparation?: boolean;
+    }
+  ): Promise<CentralWebsiteConfiguration> {
+    const res = await unifiedApiClient.post<CentralWebsiteConfiguration>(
+      `/api/v1/server/websites/${encodeURIComponent(siteKey)}/publish`,
+      options || {},
+      'control_plane'
+    );
+    if (res.success && res.data) {
+      if (res.data.footer) {
+        writeStorage(`${PLATFORM_FOOTER_STORAGE_PREFIX}${siteKey}`, res.data.footer);
+        emitBrowserEvent(PLATFORM_FOOTER_EVENT, res.data.footer);
+      }
+      emitBrowserEvent(`cs_central_website_updated_${siteKey}`, res.data);
+      return res.data;
+    }
+    throw new Error(res.error || `Failed to publish '${siteKey}'.`);
+  }
+
+  public async submitCentralWebsiteForApproval(
+    siteKey: CentralWebsiteKey,
+    summary: string
+  ): Promise<CentralWebsiteApprovalRecord> {
+    const res = await unifiedApiClient.post<CentralWebsiteApprovalRecord>(
+      `/api/v1/server/websites/${encodeURIComponent(siteKey)}/approvals/submit`,
+      { summary },
+      'control_plane'
+    );
+    if (res.success && res.data) {
+      return res.data;
+    }
+    throw new Error(res.error || `Failed to submit '${siteKey}' draft for review.`);
+  }
+
+  public async rollbackCentralWebsite(
+    siteKey: CentralWebsiteKey,
+    targetVersionNumber: number,
+    note?: string
+  ): Promise<CentralWebsiteConfiguration> {
+    const res = await unifiedApiClient.post<CentralWebsiteConfiguration>(
+      `/api/v1/server/websites/${encodeURIComponent(siteKey)}/rollback`,
+      { targetVersionNumber, note },
+      'control_plane'
+    );
+    if (res.success && res.data) {
+      if (res.data.footer) {
+        writeStorage(`${PLATFORM_FOOTER_STORAGE_PREFIX}${siteKey}`, res.data.footer);
+        emitBrowserEvent(PLATFORM_FOOTER_EVENT, res.data.footer);
+      }
+      emitBrowserEvent(`cs_central_website_updated_${siteKey}`, res.data);
+      return res.data;
+    }
+    throw new Error(res.error || `Failed to roll back '${siteKey}' to version v${targetVersionNumber}.`);
+  }
+
+  public async registerCentralWebsiteMedia(
+    siteKey: CentralWebsiteKey,
+    input: {
+      assetKind: WebsiteMediaAssetKind;
+      fileName: string;
+      mimeType: string;
+      byteSize: number;
+      storageObjectKey: string;
+      publicUrl: string;
+    }
+  ): Promise<WebsiteMediaAssetRecord> {
+    const res = await unifiedApiClient.post<WebsiteMediaAssetRecord>(
+      `/api/v1/server/websites/${encodeURIComponent(siteKey)}/media`,
+      input,
+      'control_plane'
+    );
+    if (res.success && res.data) {
+      return res.data;
+    }
+    throw new Error(res.error || `Failed to register media asset for '${siteKey}'.`);
+  }
 }
 
 export const homepageClient = HomepageClient.getInstance();
+

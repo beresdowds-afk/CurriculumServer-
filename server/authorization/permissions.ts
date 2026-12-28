@@ -394,13 +394,263 @@ export const TENANT_ROLES = {
   libraryAdministrator: 'library_administrator',
   hrAdministrator: 'hr_administrator',
   hrOfficer: 'hr_officer',
+  recruitmentOfficer: 'recruitment_officer',
+  restrictedHrReviewer: 'restricted_hr_reviewer',
   interviewPanelMember: 'interview_panel_member',
-  hrAuditor: 'hr_auditor'
+  hrAuditor: 'hr_auditor',
+  schoolAdmin: 'school_admin',
+  nonTeachingStaff: 'non_teaching_staff'
 } as const;
 
 export type TenantRoleCode = typeof TENANT_ROLES[keyof typeof TENANT_ROLES];
 
 export const SCHOOL_ROLE_CODES: readonly TenantRoleCode[] = Object.values(TENANT_ROLES);
+
+/**
+ * Canonical 12-role School Administration, School Identity, and HR least-privilege
+ * permission baseline. Authoritative runtime grants live in PostgreSQL
+ * (production.role_permissions, migrations 008, 034, 053, 107).
+ * No job title implicitly inherits administrative or confidential HR permissions,
+ * and platform roles (super_admin) are explicitly excluded.
+ */
+export const CANONICAL_SCHOOL_ADMIN_AND_HR_ROLE_MATRIX: Readonly<
+  Record<
+    | 'proprietor'
+    | 'principal'
+    | 'ict_system_administrator'
+    | 'school_admin'
+    | 'teacher'
+    | 'non_teaching_staff'
+    | 'parent'
+    | 'student'
+    | 'hr_administrator'
+    | 'hr_officer'
+    | 'recruitment_officer'
+    | 'restricted_hr_reviewer',
+    readonly PermissionCode[]
+  >
+> = Object.freeze({
+  proprietor: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.schoolProfileUpdate,
+    PERMISSIONS.schoolConfigurationRead,
+    PERMISSIONS.schoolConfigurationManage,
+    PERMISSIONS.membershipRead,
+    PERMISSIONS.membershipRolesAssign,
+    PERMISSIONS.departmentsRead,
+    PERMISSIONS.departmentsManage,
+    PERMISSIONS.sessionsRead,
+    PERMISSIONS.sessionsManage,
+    PERMISSIONS.classesRead,
+    PERMISSIONS.classesManage,
+    PERMISSIONS.studentsRead,
+    PERMISSIONS.studentsManage,
+    PERMISSIONS.staffRead,
+    PERMISSIONS.staffManage,
+    PERMISSIONS.staffCreate,
+    PERMISSIONS.staffUpdate,
+    PERMISSIONS.staffAppoint,
+    PERMISSIONS.identityInvite,
+    PERMISSIONS.identityManage,
+    PERMISSIONS.identitySessionsManage,
+    PERMISSIONS.permissionsManage,
+    PERMISSIONS.auditRead,
+    PERMISSIONS.studentLifecycleManage,
+    PERMISSIONS.hrConfigRead,
+    PERMISSIONS.hrConfigManage,
+    PERMISSIONS.hrRecruitmentRead,
+    PERMISSIONS.hrRecruitmentManage,
+    PERMISSIONS.hrApplicantsRead,
+    PERMISSIONS.hrApplicantsManage,
+    PERMISSIONS.hrInterviewsManage,
+    PERMISSIONS.hrInterviewsAssess,
+    PERMISSIONS.hrAppointmentsApprove,
+    PERMISSIONS.hrEmployeesRead,
+    PERMISSIONS.hrEmployeesManage,
+    PERMISSIONS.hrDocumentsRead,
+    PERMISSIONS.hrDocumentsManage,
+    PERMISSIONS.hrDocumentsVerify,
+    PERMISSIONS.hrDocumentsDelete,
+    PERMISSIONS.hrLifecycleManage,
+    PERMISSIONS.hrAssignmentsManage,
+    PERMISSIONS.hrAssignmentsApprove,
+    PERMISSIONS.hrConfidentialRead,
+    PERMISSIONS.hrConfidentialManage,
+    PERMISSIONS.hrReportsRead,
+    PERMISSIONS.hrCommunicationsManage,
+    PERMISSIONS.hrAuditRead,
+    PERMISSIONS.hrDirectoryRead
+  ],
+  principal: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.schoolProfileUpdate,
+    PERMISSIONS.schoolConfigurationRead,
+    PERMISSIONS.membershipRead,
+    PERMISSIONS.membershipRolesAssign,
+    PERMISSIONS.departmentsRead,
+    PERMISSIONS.departmentsManage,
+    PERMISSIONS.sessionsRead,
+    PERMISSIONS.sessionsManage,
+    PERMISSIONS.classesRead,
+    PERMISSIONS.classesManage,
+    PERMISSIONS.studentsRead,
+    PERMISSIONS.studentsManage,
+    PERMISSIONS.staffRead,
+    PERMISSIONS.staffManage,
+    PERMISSIONS.staffCreate,
+    PERMISSIONS.staffUpdate,
+    PERMISSIONS.staffAppoint,
+    PERMISSIONS.identityInvite,
+    PERMISSIONS.identityManage,
+    PERMISSIONS.identitySessionsManage,
+    PERMISSIONS.auditRead,
+    PERMISSIONS.studentLifecycleManage,
+    PERMISSIONS.hrConfigRead,
+    PERMISSIONS.hrRecruitmentRead,
+    PERMISSIONS.hrRecruitmentManage,
+    PERMISSIONS.hrApplicantsRead,
+    PERMISSIONS.hrApplicantsManage,
+    PERMISSIONS.hrInterviewsManage,
+    PERMISSIONS.hrInterviewsAssess,
+    PERMISSIONS.hrAppointmentsApprove,
+    PERMISSIONS.hrEmployeesRead,
+    PERMISSIONS.hrEmployeesManage,
+    PERMISSIONS.hrDocumentsRead,
+    PERMISSIONS.hrDocumentsVerify,
+    PERMISSIONS.hrLifecycleManage,
+    PERMISSIONS.hrAssignmentsManage,
+    PERMISSIONS.hrAssignmentsApprove,
+    PERMISSIONS.hrConfidentialRead,
+    PERMISSIONS.hrConfidentialManage,
+    PERMISSIONS.hrReportsRead,
+    PERMISSIONS.hrCommunicationsManage,
+    PERMISSIONS.hrAuditRead,
+    PERMISSIONS.hrDirectoryRead
+  ],
+  ict_system_administrator: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.schoolConfigurationRead,
+    PERMISSIONS.schoolConfigurationManage,
+    PERMISSIONS.membershipRead,
+    PERMISSIONS.identityInvite,
+    PERMISSIONS.identityManage,
+    PERMISSIONS.identitySessionsManage,
+    PERMISSIONS.identityMfaManage,
+    PERMISSIONS.authConfigRead,
+    PERMISSIONS.authConfigManage,
+    PERMISSIONS.staffRead,
+    PERMISSIONS.hrDirectoryRead,
+    PERMISSIONS.auditRead
+  ],
+  school_admin: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.schoolProfileUpdate,
+    PERMISSIONS.schoolConfigurationRead,
+    PERMISSIONS.membershipRead,
+    PERMISSIONS.membershipRolesAssign,
+    PERMISSIONS.departmentsRead,
+    PERMISSIONS.departmentsManage,
+    PERMISSIONS.sessionsRead,
+    PERMISSIONS.sessionsManage,
+    PERMISSIONS.classesRead,
+    PERMISSIONS.classesCreate,
+    PERMISSIONS.classesUpdate,
+    PERMISSIONS.studentsRead,
+    PERMISSIONS.studentsCreate,
+    PERMISSIONS.studentsUpdate,
+    PERMISSIONS.admissionsRead,
+    PERMISSIONS.admissionsManage,
+    PERMISSIONS.guardiansRead,
+    PERMISSIONS.guardiansManage,
+    PERMISSIONS.guardiansVerify,
+    PERMISSIONS.staffRead,
+    PERMISSIONS.staffCreate,
+    PERMISSIONS.staffUpdate,
+    PERMISSIONS.identityInvite,
+    PERMISSIONS.identityManage,
+    PERMISSIONS.identitySessionsManage,
+    PERMISSIONS.studentLifecycleManage,
+    PERMISSIONS.hrDirectoryRead,
+    PERMISSIONS.auditRead
+  ],
+  teacher: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.classesRead,
+    PERMISSIONS.studentsRead,
+    PERMISSIONS.hrDirectoryRead
+  ],
+  non_teaching_staff: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.hrDirectoryRead
+  ],
+  parent: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.guardiansRead
+  ],
+  student: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.assessmentsResultsReadOwn
+  ],
+  hr_administrator: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.staffRead,
+    PERMISSIONS.staffCreate,
+    PERMISSIONS.staffUpdate,
+    PERMISSIONS.hrConfigRead,
+    PERMISSIONS.hrConfigManage,
+    PERMISSIONS.hrRecruitmentRead,
+    PERMISSIONS.hrRecruitmentManage,
+    PERMISSIONS.hrApplicantsRead,
+    PERMISSIONS.hrApplicantsManage,
+    PERMISSIONS.hrInterviewsManage,
+    PERMISSIONS.hrInterviewsAssess,
+    PERMISSIONS.hrEmployeesRead,
+    PERMISSIONS.hrEmployeesManage,
+    PERMISSIONS.hrDocumentsRead,
+    PERMISSIONS.hrDocumentsManage,
+    PERMISSIONS.hrDocumentsVerify,
+    PERMISSIONS.hrDocumentsDelete,
+    PERMISSIONS.hrLifecycleManage,
+    PERMISSIONS.hrAssignmentsManage,
+    PERMISSIONS.hrConfidentialRead,
+    PERMISSIONS.hrConfidentialManage,
+    PERMISSIONS.hrReportsRead,
+    PERMISSIONS.hrCommunicationsManage,
+    PERMISSIONS.hrAuditRead,
+    PERMISSIONS.hrDirectoryRead
+  ],
+  hr_officer: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.staffRead,
+    PERMISSIONS.hrRecruitmentRead,
+    PERMISSIONS.hrRecruitmentManage,
+    PERMISSIONS.hrApplicantsRead,
+    PERMISSIONS.hrApplicantsManage,
+    PERMISSIONS.hrInterviewsManage,
+    PERMISSIONS.hrEmployeesRead,
+    PERMISSIONS.hrDocumentsRead,
+    PERMISSIONS.hrDocumentsManage,
+    PERMISSIONS.hrCommunicationsManage,
+    PERMISSIONS.hrDirectoryRead
+  ],
+  recruitment_officer: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.hrRecruitmentRead,
+    PERMISSIONS.hrRecruitmentManage,
+    PERMISSIONS.hrApplicantsRead,
+    PERMISSIONS.hrApplicantsManage,
+    PERMISSIONS.hrInterviewsManage,
+    PERMISSIONS.hrDocumentsRead,
+    PERMISSIONS.hrCommunicationsManage,
+    PERMISSIONS.hrDirectoryRead
+  ],
+  restricted_hr_reviewer: [
+    PERMISSIONS.schoolProfileRead,
+    PERMISSIONS.hrApplicantsRead,
+    PERMISSIONS.hrInterviewsAssess,
+    PERMISSIONS.hrDirectoryRead
+  ]
+});
 
 // Platform administration is deliberately not a tenant role.
 export const PLATFORM_ADMIN_ROLE = 'super_admin';

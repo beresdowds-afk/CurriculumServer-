@@ -1922,6 +1922,9 @@ export class HrManagementService {
       contentBase64: string;
       expiresAt?: string | null;
       confidential?: boolean;
+      requireExternalScanner?: boolean;
+      env?: NodeJS.ProcessEnv;
+      fetchImpl?: typeof fetch;
     }
   ): Promise<HrDocumentRecord> {
     assertAuthorized(actor, PERMISSIONS.hrDocumentsManage);
@@ -1957,7 +1960,10 @@ export class HrManagementService {
           fileName: input.fileName,
           mimeType: input.mimeType,
           contentBase64: input.contentBase64,
-          maxSizeBytes
+          maxSizeBytes,
+          requireExternalScanner: input.requireExternalScanner,
+          env: input.env,
+          fetchImpl: input.fetchImpl
         });
       } catch (err) {
         throw new HrManagementError(
@@ -1966,7 +1972,7 @@ export class HrManagementService {
           400
         );
       }
-      if (!scan.valid || scan.scanStatus !== 'clean') {
+      if (scan.scanStatus === 'blocked') {
         throw new HrManagementError(
           'DOCUMENT_MALWARE_OR_VALIDATION_BLOCKED',
           `Document '${input.fileName}' blocked by security scanner: ${scan.findings.join(', ')}`,
@@ -2027,13 +2033,138 @@ export class HrManagementService {
         applicationInstanceId: instanceId,
         actorUserId: actor.userId,
         actorRole: actor.roles[0] ?? null,
-        action: 'hr.document.uploaded',
+        action: scan.scanStatus === 'quarantined' ? 'hr.document.quarantined' : 'hr.document.uploaded',
         targetType: 'hr_employee_document',
         targetId: String(inserted.rows[0].id),
-        details: { staffId: safeStaffId, category: input.category, versionNumber, scanEngine: scan.scanEngine }
+        details: {
+          staffId: safeStaffId,
+          category: input.category,
+          versionNumber,
+          scanStatus: scan.scanStatus,
+          scanEngine: scan.scanEngine
+        }
       });
 
       return mapDocRow(inserted.rows[0], 'employee');
+    });
+  }
+
+  async listEmployeeDocuments(
+    principal: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string,
+    staffId?: string
+  ): Promise<HrDocumentRecord[]> {
+    assertAuthorized(actor, PERMISSIONS.hrDocumentsRead);
+    const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
+    const canReadConfidential = actor.hasPermission(PERMISSIONS.hrConfidentialRead);
+    const safeStaffId = staffId ? requireUuid(staffId, 'staffId') : null;
+
+    return withTenantTransaction(this.pool, principal, async client => {
+      const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
+      const params: unknown[] = [principal.tenantId, schoolId, instanceId];
+      let where = `WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3 AND deleted_at IS NULL`;
+      if (safeStaffId) {
+        params.push(safeStaffId);
+        where += ` AND staff_id = $${params.length}`;
+      }
+      if (!canReadConfidential) {
+        where += ` AND confidential = false`;
+      }
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.hr_employee_documents
+         ${where}
+         ORDER BY uploaded_at DESC
+         LIMIT 200`,
+        params
+      );
+      return res.rows.map(row => mapDocRow(row, 'employee'));
+    });
+  }
+
+  async rescanQuarantinedDocument(
+    principal: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string,
+    documentId: string,
+    input: {
+      contentBase64: string;
+      externalScannerUrl?: string;
+      requireExternalScanner?: boolean;
+      env?: NodeJS.ProcessEnv;
+      fetchImpl?: typeof fetch;
+    }
+  ): Promise<HrDocumentRecord> {
+    assertAuthorized(actor, PERMISSIONS.hrDocumentsManage);
+    const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
+    const safeDocId = requireUuid(documentId, 'documentId');
+
+    return withTenantTransaction(this.pool, principal, async client => {
+      const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
+      const existing = await client.query<Record<string, unknown>>(
+        `SELECT * FROM production.hr_employee_documents
+         WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
+           AND id = $4 AND deleted_at IS NULL
+         LIMIT 1`,
+        [principal.tenantId, schoolId, instanceId, safeDocId]
+      );
+      const doc = existing.rows[0];
+      if (!doc) {
+        throw new HrManagementError('DOCUMENT_NOT_FOUND', 'Personnel document not found in this school instance.', 404);
+      }
+
+      const scan = await validateAndScanHrDocument({
+        fileName: String(doc.file_name),
+        mimeType: String(doc.mime_type),
+        contentBase64: input.contentBase64,
+        maxSizeBytes: Math.max(Number(doc.size_bytes ?? 10 * 1024 * 1024), 10 * 1024 * 1024),
+        externalScannerUrl: input.externalScannerUrl,
+        requireExternalScanner: input.requireExternalScanner ?? true,
+        env: input.env,
+        fetchImpl: input.fetchImpl
+      });
+
+      if (scan.sha256Hex !== String(doc.sha256_hex)) {
+        throw new HrManagementError(
+          'DOCUMENT_CHECKSUM_MISMATCH',
+          'Rescan payload SHA-256 does not match the stored personnel document digest.',
+          409
+        );
+      }
+
+      const updated = await client.query<Record<string, unknown>>(
+        `UPDATE production.hr_employee_documents
+         SET scan_status = $1,
+             scan_engine = $2,
+             scan_findings_json = $3::jsonb,
+             scanned_at = $4
+         WHERE tenant_id = $5 AND school_id = $6 AND application_instance_id = $7 AND id = $8
+         RETURNING *`,
+        [
+          scan.scanStatus,
+          scan.scanEngine,
+          JSON.stringify(scan.findings),
+          scan.scannedAt,
+          principal.tenantId,
+          schoolId,
+          instanceId,
+          safeDocId
+        ]
+      );
+
+      await this.writeAuditInTx(client, {
+        tenantId: principal.tenantId,
+        schoolId,
+        applicationInstanceId: instanceId,
+        actorUserId: actor.userId,
+        actorRole: actor.roles[0] ?? null,
+        action: 'hr.document.rescanned',
+        targetType: 'hr_employee_document',
+        targetId: safeDocId,
+        details: { scanStatus: scan.scanStatus, scanEngine: scan.scanEngine }
+      });
+
+      return mapDocRow(updated.rows[0], 'employee');
     });
   }
 
@@ -2461,6 +2592,72 @@ export class HrManagementService {
     });
   }
 
+  async recordTrainingRecord(
+    principal: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string,
+    input: {
+      staffId: string;
+      programTitle: string;
+      providerName: string;
+      completedDate: string;
+      cpdHours?: number;
+      certificateDocumentId?: string | null;
+    }
+  ): Promise<{ id: string; programTitle: string; cpdHours: number }> {
+    assertAuthorized(actor, PERMISSIONS.hrLifecycleManage);
+    const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
+    const safeStaffId = requireUuid(input.staffId, 'staffId');
+    const programTitle = String(input.programTitle || '').trim();
+    const providerName = String(input.providerName || '').trim();
+    if (programTitle.length < 2 || providerName.length < 2) {
+      throw new HrManagementError('INVALID_TRAINING_INPUT', 'Program title and provider name are required.', 400);
+    }
+    const safeCertId = input.certificateDocumentId
+      ? requireUuid(input.certificateDocumentId, 'certificateDocumentId')
+      : null;
+
+    return withTenantTransaction(this.pool, principal, async client => {
+      const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
+      const res = await client.query<{ id: string; program_title: string; cpd_hours: number }>(
+        `INSERT INTO production.hr_training_records (
+           tenant_id, school_id, application_instance_id, staff_id,
+           program_title, provider_name, completed_date, cpd_hours,
+           certificate_document_id, recorded_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id, program_title, cpd_hours`,
+        [
+          principal.tenantId,
+          schoolId,
+          instanceId,
+          safeStaffId,
+          programTitle,
+          providerName,
+          input.completedDate,
+          Math.max(0, Number(input.cpdHours ?? 0)),
+          safeCertId,
+          actor.userId
+        ]
+      );
+      await this.writeAuditInTx(client, {
+        tenantId: principal.tenantId,
+        schoolId,
+        applicationInstanceId: instanceId,
+        actorUserId: actor.userId,
+        actorRole: actor.roles[0] ?? null,
+        action: 'hr.training.recorded',
+        targetType: 'hr_training_record',
+        targetId: String(res.rows[0].id),
+        details: { staffId: safeStaffId, programTitle, cpdHours: Number(res.rows[0].cpd_hours ?? 0) }
+      });
+      return {
+        id: String(res.rows[0].id),
+        programTitle: String(res.rows[0].program_title),
+        cpdHours: Number(res.rows[0].cpd_hours ?? 0)
+      };
+    });
+  }
+
   async recordPerformanceAppraisal(
     principal: VerifiedTenantPrincipal,
     actor: AuthorizedPrincipal,
@@ -2767,6 +2964,49 @@ export class HrManagementService {
         [principal.tenantId, schoolId, instanceId]
       );
       return res.rows.map(mapCommLog);
+    });
+  }
+
+  async retryScheduledHrCommunications(
+    principal: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string,
+    input?: { maxBatch?: number; maxAttempts?: number }
+  ): Promise<{
+    processed: number;
+    delivered: number;
+    rescheduled: number;
+    permanentlyFailed: number;
+    logs: HrCommunicationLogRecord[];
+  }> {
+    assertAuthorized(actor, PERMISSIONS.hrCommunicationsManage);
+    const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
+    return withTenantTransaction(this.pool, principal, async client => {
+      const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
+      const summary = await this.commService.retryScheduledMessagesInTransaction(client, {
+        tenantId: principal.tenantId,
+        schoolId,
+        applicationInstanceId: instanceId,
+        maxBatch: input?.maxBatch,
+        maxAttempts: input?.maxAttempts
+      });
+      await this.writeAuditInTx(client, {
+        tenantId: principal.tenantId,
+        schoolId,
+        applicationInstanceId: instanceId,
+        actorUserId: actor.userId,
+        actorRole: actor.roles[0] ?? null,
+        action: 'hr.communication.retries_processed',
+        targetType: 'hr_communication_logs',
+        targetId: null,
+        details: {
+          processed: summary.processed,
+          delivered: summary.delivered,
+          rescheduled: summary.rescheduled,
+          permanentlyFailed: summary.permanentlyFailed
+        }
+      });
+      return summary;
     });
   }
 

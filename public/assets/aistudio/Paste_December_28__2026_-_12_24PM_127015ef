@@ -1,0 +1,1040 @@
+MASTER REMEDIATION PROMPT
+
+Curriculum Server: School Administration, School Identity and HR Management — Production Readiness
+
+You are acting as a principal software architect, senior full-stack engineer, PostgreSQL security specialist, SaaS multi-tenancy engineer, DevSecOps engineer and production-readiness auditor.
+
+Your assignment is to inspect, remediate, integrate, test and document the School Administration, School Identity and HR Management systems in the Curriculum Server repository.
+
+Your objective is to bring these systems to genuine production readiness for independently provisioned school instances.
+
+This is an implementation assignment, not merely a code review or recommendations exercise.
+
+You must work against the existing repository and architecture. Preserve working functionality, avoid unnecessary rewrites, and implement the smallest safe changes that close the identified gaps.
+
+---
+
+1. CORE ARCHITECTURAL REQUIREMENTS
+
+The system is a multi-tenant school-management SaaS platform.
+
+Each provisioned school must operate as an independently isolated application instance with its own:
+
+- School administration records.
+- School users and memberships.
+- Authentication and authorization context.
+- Staff and employee records.
+- HR records and recruitment information.
+- School-specific roles and permissions.
+- Personnel documents and employment history.
+- Audit records.
+- HR communication configuration.
+- Operational and reporting data.
+
+1.1 Strict tenant isolation
+
+Implement and verify isolation across every relevant layer:
+
+1. Database schema.
+2. PostgreSQL Row-Level Security.
+3. Repository and service layers.
+4. API authentication and authorization.
+5. File and document storage.
+6. Background jobs.
+7. Reporting and analytics.
+8. Notifications and communication.
+9. Frontend application context.
+10. Provisioning and lifecycle operations.
+
+Every school-owned record must be bound to the correct tenant and application instance.
+
+Never trust a tenant identifier supplied by an unauthenticated request or frontend.
+
+Tenant context must be derived from a verified school-instance identity and established securely within database transactions.
+
+Cross-tenant reads, writes, updates, deletions, document access and identity matching must be prevented.
+
+Create automated tests proving that School A cannot access School B's records, even when identifiers are deliberately manipulated.
+
+1.2 School-local identity and authorization
+
+School users must authenticate and operate within their own provisioned school instance.
+
+Maintain a strict separation between:
+
+- Central Curriculum Server platform administration.
+- School-instance administration.
+- School-local users and memberships.
+- School-local HR permissions.
+
+Central "super_admin" and "control_plane" identities must not automatically receive school-local HR or employee-record access.
+
+Central administrative privileges must not be treated as a substitute for school-local authorization.
+
+Job titles must never automatically confer permissions.
+
+Permissions must be explicitly assigned through verified school-local roles and authorization policies.
+
+1.3 Preserve the existing SCME security architecture
+
+Respect the established Curriculum Server security architecture.
+
+SCME remains the authoritative secrets-management and cryptographic key-access engine.
+
+School instances must never receive direct access to central secrets databases, master vault keys or another school's secrets.
+
+Do not introduce direct secret access into school administration or HR modules.
+
+Any required secrets operation must use the established authorized backend-to-SCME architecture.
+
+Do not bypass existing PIAM, tenant authorization, authenticated service identity or audit controls.
+
+---
+
+2. REPOSITORY DISCOVERY AND CHANGE CONTROL
+
+Before modifying anything, inspect the current repository.
+
+Examine at minimum:
+
+- "server/hr/"
+- "server/"
+- "server/db/"
+- "server/authorization/"
+- "server/features/"
+- "server/capabilities/"
+- "src/components/"
+- "src/data/"
+- "packages/shared-types/"
+- "migrations/"
+- Existing school administration and HR tests.
+- Existing application-template definitions.
+- Existing feature dependency declarations.
+- Provisioning and application-builder workflows.
+- Relevant architecture and production-readiness documentation.
+
+Inspect the current implementations of:
+
+- School Administration & Identity.
+- HR Management.
+- School-instance authentication.
+- Membership management.
+- Role and permission management.
+- Staff management.
+- Central storage.
+- Provisioning orchestration.
+- Production capability registry.
+- Application Builder.
+- Migration execution and rollback procedures.
+
+Read the current implementation rather than assuming previous audit findings are still accurate.
+
+Mandatory change-control rules
+
+1. Do not replace working implementations merely to simplify the architecture.
+2. Do not create duplicate repositories, services, tables, routes or authorization systems.
+3. Reuse existing shared services and established patterns.
+4. Do not introduce mock implementations into production execution paths.
+5. Do not weaken security to make tests pass.
+6. Do not silently skip failed tests.
+7. Do not modify unrelated modules.
+8. Do not modify existing migration history destructively.
+9. Create new forward-only migrations where schema changes are necessary.
+10. Preserve existing tenant data and backward compatibility.
+11. Do not introduce breaking API changes without a documented migration strategy.
+12. Keep changes minimal, traceable and testable.
+
+Before editing, produce a short implementation plan identifying the existing files, services, tables and tests that will be reused or modified.
+
+Then proceed with implementation.
+
+---
+
+3. PHASE ONE: COMPLETE SCHOOL ADMINISTRATION AND IDENTITY
+
+The previous implementation already contains important foundations, including:
+
+- Student registration and lifecycle operations.
+- Class management and assignment.
+- Basic staff record management.
+- Tenant-scoped database repositories.
+- School administration authorization.
+- Student and class API routes.
+- Database-backed permission checks.
+- Account suspension and session revocation.
+- Signed database-verifiable authorization context.
+- Application Builder configuration validation.
+
+Preserve and extend these implementations.
+
+3.1 Complete staff administration
+
+Implement the missing staff and employee identity lifecycle.
+
+The system must support:
+
+- Staff creation.
+- Staff directory and search.
+- Staff profile management.
+- Department assignment.
+- Office and organizational-unit assignment.
+- Staff invitation.
+- Invitation acceptance.
+- Account and membership creation or linking.
+- Role assignment.
+- Role changes.
+- Permission changes.
+- Staff suspension.
+- Staff reinstatement.
+- Membership suspension and reactivation.
+- Access revocation.
+- Staff departure.
+- Employment status changes.
+- Complete lifecycle history.
+
+Staff record creation must remain distinct from user-account creation.
+
+Only explicitly authorized workflows may establish an account or membership.
+
+Ensure that a staff member cannot gain privileges merely because a profile, job title or department record exists.
+
+Implement invitation expiration, secure token handling, single-use acceptance and invitation revocation.
+
+Ensure invitation tokens cannot be used across tenants.
+
+3.2 Complete school-local user administration
+
+Implement the remaining identity-management workflows:
+
+- School administrator invitations.
+- Additional administrator invitations.
+- Staff account activation.
+- Email verification.
+- Password recovery.
+- Password changes.
+- Account reactivation.
+- Membership reactivation.
+- Session invalidation.
+- Session revocation.
+- Account suspension.
+- Role appointment changes.
+- Access revocation.
+- Security-event history.
+
+Use secure token generation, storage and verification.
+
+Do not store recoverable plaintext passwords or invitation tokens.
+
+Ensure recovery and invitation processes cannot disclose whether an account exists.
+
+Use appropriate rate limiting, expiration and replay protection.
+
+3.3 Complete role and permission administration
+
+Implement school-local role administration.
+
+Support:
+
+- Existing standard school roles.
+- Explicit permission assignments.
+- School-specific custom roles where permitted by the established architecture.
+- Scoped role assignments.
+- Role appointment and revocation.
+- Permission changes.
+- Role history.
+- Permission auditing.
+
+Implement and test the complete authorization matrix.
+
+At minimum, verify:
+
+- Proprietor.
+- Principal.
+- ICT administrator.
+- Teacher.
+- Non-teaching staff.
+- Parent.
+- Student.
+- School administrator.
+- HR administrator.
+- HR officer.
+- Recruitment officer.
+- Restricted HR reviewer.
+
+Ensure sensitive administrative permissions are never implicitly inherited from unrelated roles.
+
+3.4 Complete student and academic administration
+
+Review and complete the following outstanding areas:
+
+- Admission application submission.
+- Admission review.
+- Admission approval and rejection.
+- Student activation.
+- Student suspension and reinstatement.
+- Student transfer.
+- Graduation.
+- Withdrawal.
+- Class creation and lifecycle.
+- Class-section management.
+- Teacher assignments.
+- Student class assignments.
+- Promotion.
+- Internal transfer.
+- External transfer.
+- Academic-session history.
+- Student lifecycle history.
+
+Preserve existing functionality and extend it rather than replacing it.
+
+Implement authorization checks for every transition.
+
+Ensure external transfers and other sensitive operations require appropriate authorization.
+
+---
+
+4. PHASE TWO: COMPLETE HR MANAGEMENT
+
+The HR architecture already defines a school-owned HR system.
+
+Preserve its core design and extend it into a fully functioning production module.
+
+Relevant existing implementation includes:
+
+- "server/hr/routes.ts"
+- "server/hr/hrManagementService.ts"
+- "server/hr/documentScanner.ts"
+- "src/data/hrManagementFeatureTemplate.ts"
+- "src/components/HrManagementPage.tsx"
+- "src/components/HrManagementUi.test.tsx"
+- "docs/architecture/CF_HR_MANAGEMENT_TEMPLATE.md"
+- Migration "053_curriculum_flow_hr_management_template.sql"
+
+Inspect the actual current files and migrations before making changes.
+
+4.1 Recruitment management
+
+Complete and verify:
+
+- Vacancy creation.
+- Vacancy publication.
+- Recruitment campaign management.
+- Public recruitment portal.
+- Applicant registration.
+- Application submission.
+- Applicant profile management.
+- Application screening.
+- Interview scheduling.
+- Interview panel management.
+- Interview assessments.
+- Reference checks where supported.
+- Offer preparation.
+- Offer approval.
+- Offer issuance.
+- Offer acceptance and rejection.
+- Recruitment closure.
+- Applicant communication.
+- Recruitment audit history.
+
+Human authorization must remain mandatory for consequential recruitment decisions.
+
+Do not implement autonomous AI hiring, rejection or disciplinary decisions.
+
+AI may assist with administrative analysis, but human decision-making must remain authoritative.
+
+Applicants must not automatically become school users or employees.
+
+An employee profile and school-local membership must only be created through the explicitly authorized onboarding process.
+
+4.2 Employee management
+
+Complete and verify:
+
+- Employee directory.
+- Employee profile.
+- Employment contracts.
+- Personnel documents.
+- Department assignment.
+- Position and appointment history.
+- Principal assignments.
+- Probation.
+- Confirmation.
+- Leave management.
+- Training.
+- Appraisal.
+- Disciplinary records.
+- Employment status.
+- Separation.
+- Resignation.
+- Termination.
+- Retirement where applicable.
+- Reinstatement where legally and operationally supported.
+
+All sensitive employment records must use appropriate role-based permissions.
+
+Employment history must remain immutable or be corrected through an auditable superseding record.
+
+4.3 HR document management
+
+Preserve the existing document security architecture.
+
+Verify:
+
+- File-type validation.
+- MIME validation.
+- Magic-byte validation.
+- File-size restrictions.
+- Filename sanitization.
+- SHA-256 integrity checks.
+- Malware scanning.
+- Safe storage.
+- Confidential document access restrictions.
+- Download authorization.
+- Audit logging.
+- Document lifecycle management.
+
+ClamAV integration through "HR_CLAMAV_SCAN_URL" must be treated as a production dependency when required by the deployment security policy.
+
+Do not treat an absent malware-scanning provider as a successful clean scan.
+
+If scanning is unavailable, confidential or sensitive document uploads must fail closed or enter a clearly defined quarantined state.
+
+Prevent execution or delivery of unscanned files.
+
+Ensure that access to documents is tenant-bound and permission-checked on every request.
+
+4.4 HR communications
+
+Complete school-specific HR communication integration.
+
+Each school must use its own authorized communication configuration.
+
+Support:
+
+- Recruitment acknowledgement.
+- Interview notifications.
+- Offer notifications.
+- Onboarding communications.
+- Employment notifications.
+- Leave notifications.
+- HR administrative notifications.
+
+Verify actual provider configuration, delivery results, retry behaviour, failure handling and audit history.
+
+Do not report successful delivery merely because an email or messaging job was queued.
+
+Do not introduce CMAG as an HR communications dependency.
+
+Do not import or call "server/messaging/*" or CMAG from HR workflows.
+
+HR communications must remain school-instance-owned and independently configured.
+
+4.5 HR reports and analytics
+
+Implement and validate the HR reports declared by the existing template.
+
+For each report:
+
+1. Verify its underlying database query.
+2. Verify tenant isolation.
+3. Verify permissions.
+4. Verify data accuracy.
+5. Verify pagination or aggregation limits.
+6. Verify date and status filtering.
+7. Verify export authorization.
+8. Verify audit logging where appropriate.
+
+Do not expose confidential employee information through general HR reports.
+
+Ensure that reporting results cannot aggregate records across different school instances.
+
+---
+
+5. PHASE THREE: FRONTEND COMPLETION
+
+The existing backend functionality must be connected to complete production-quality frontend workflows.
+
+Inspect existing components before creating new ones.
+
+Complete the School Administration interface, including:
+
+- Student management.
+- Admission management.
+- Class management.
+- Class assignments.
+- Staff directory.
+- Staff profiles.
+- Departments.
+- User and membership management.
+- Roles and permissions.
+- Invitations.
+- Account lifecycle management.
+- Administrative audit history.
+
+Complete the HR interface, including:
+
+- HR dashboard.
+- Recruitment dashboard.
+- Vacancy management.
+- Public recruitment portal.
+- Applicant management.
+- Interview scheduling.
+- Interview assessments.
+- Offer management.
+- Employee directory.
+- Employee profiles.
+- Employment records.
+- Personnel document management.
+- Leave management.
+- Training.
+- Appraisal.
+- Disciplinary management.
+- Separation.
+- HR reports.
+- HR settings.
+
+Frontend quality requirements
+
+Every workflow must have:
+
+- Loading states.
+- Empty states.
+- Error states.
+- Permission-denied states.
+- Form validation.
+- Server-side validation.
+- Pagination where appropriate.
+- Search and filtering.
+- Confirmation for destructive or sensitive operations.
+- Clear success and failure feedback.
+- Accessible controls.
+- Responsive layouts.
+
+Do not use hardcoded fixture data or mock JSON in production workflows.
+
+All operational screens must consume the correct authenticated school-instance APIs.
+
+Ensure the frontend cannot switch tenant context by manipulating local storage or request parameters.
+
+---
+
+6. PHASE FOUR: APPLICATION BUILDER AND PROVISIONING INTEGRATION
+
+This phase is critical.
+
+A module is not production-ready merely because its API handlers or database tables exist.
+
+The Application Builder must be able to select, configure, provision, activate and verify the relevant modules for a new school instance.
+
+6.1 Feature dependencies
+
+Inspect and formalize the dependency graph.
+
+At minimum, verify the following relationships:
+
+- School Administration & Identity depends on the required school-instance identity foundation.
+- HR Management depends on School Administration & Identity.
+- HR Management depends on Central Storage Services for its authorized document-storage integration.
+- HR Management depends on the required school-local authorization and employee foundations.
+
+Resolve dependency declarations against actual implemented and provisionable capabilities.
+
+Do not allow an HR template to be marked ready when its mandatory dependencies are incomplete.
+
+Do not confuse feature registration with operational readiness.
+
+6.2 Template configuration
+
+Complete the Application Builder integration.
+
+Support:
+
+- School Administration template discovery.
+- HR template discovery.
+- Template configuration.
+- Feature selection.
+- Dependency validation.
+- Configuration validation.
+- Configuration versioning.
+- Idempotency.
+- Provisioning acceptance.
+- Activation prerequisites.
+- Clear readiness reporting.
+
+The School Administration template must not remain an unusable draft if the underlying implementation has been completed and validated.
+
+The HR template must not be presented as production-ready simply because its metadata declares it published or provisionable.
+
+6.3 Provisioning execution
+
+Implement and test the complete provisioning workflow.
+
+When a new school instance selects School Administration and HR:
+
+1. Validate the school and application-instance identity.
+2. Validate the requested feature selection.
+3. Resolve dependencies.
+4. Validate required configuration.
+5. Create or verify the school-specific database context.
+6. Apply the required migrations in the correct order.
+7. Establish required tenant-specific configuration.
+8. Initialize school-local identity and authorization.
+9. Initialize School Administration.
+10. Initialize HR.
+11. Configure authorized storage integration.
+12. Configure school-specific communication dependencies.
+13. Establish required operational settings.
+14. Run post-provisioning integrity checks.
+15. Run security and tenant-isolation checks.
+16. Mark the feature ready only when all mandatory checks pass.
+
+Provisioning must be idempotent.
+
+A retry must not create duplicate tenants, users, departments, memberships, migration records or configuration records.
+
+Use appropriate transactions, durable state tracking, retry policies and compensating actions.
+
+Do not leave a partially provisioned school silently marked as successful.
+
+Provide clear failure states and recovery procedures.
+
+Do not modify live school instances during development or testing.
+
+---
+
+7. PHASE FIVE: DATABASE, SECURITY AND OPERATIONAL HARDENING
+
+Inspect all relevant migrations, including migrations 009, 010 and 053, and the current identity and HR schema.
+
+Do not assume migration numbers or previous reports represent the current repository state.
+
+7.1 Database integrity
+
+Verify:
+
+- Foreign-key relationships.
+- Tenant-bound composite relationships.
+- Unique constraints.
+- Indexes.
+- Referential integrity.
+- Transaction boundaries.
+- Concurrent updates.
+- Duplicate invitation prevention.
+- Lifecycle consistency.
+- Migration ordering.
+- Upgrade compatibility.
+
+Ensure tenant identity cannot be changed through ordinary application operations.
+
+Preserve append-only audit and employment-history behaviour.
+
+7.2 RLS and authorization
+
+Test every relevant table under the actual runtime database role.
+
+Test:
+
+- Unauthenticated access.
+- Missing tenant context.
+- Forged tenant context.
+- Forged administrator context.
+- Expired authorization context.
+- Invalid signatures.
+- Cross-tenant record access.
+- Cross-tenant document access.
+- Unauthorized role changes.
+- Unauthorized lifecycle transitions.
+- Direct database access attempts.
+
+RLS must fail closed.
+
+Do not rely exclusively on application-level filtering.
+
+7.3 Auditability
+
+Implement complete audit events for sensitive operations, including:
+
+- Invitations.
+- Authentication and account activation.
+- Membership changes.
+- Role and permission changes.
+- Staff creation and updates.
+- Employment changes.
+- Recruitment decisions.
+- Document uploads and downloads.
+- Leave and disciplinary decisions.
+- Separation.
+- Provisioning and activation.
+- HR configuration changes.
+
+Audit events must identify:
+
+- School instance.
+- Acting principal.
+- Action.
+- Affected resource.
+- Timestamp.
+- Correlation ID.
+- Outcome.
+- Relevant security context.
+
+Do not log passwords, authentication tokens, invitation secrets, private document contents or unnecessary sensitive personal data.
+
+Protect audit records against unauthorized modification and deletion.
+
+7.4 Reliability and recovery
+
+Review and implement appropriate:
+
+- Database backup compatibility.
+- Restore procedures.
+- Provisioning retry safety.
+- Failed-job recovery.
+- Notification retry handling.
+- Document-storage recovery.
+- Migration recovery.
+- Operational health checks.
+- Dependency health checks.
+
+Document any deployment-specific operational requirements that cannot be implemented in source code.
+
+---
+
+8. PHASE SIX: TESTING AND ACCEPTANCE
+
+Do not declare the work complete merely because the build passes.
+
+Create or extend automated tests across the complete application.
+
+8.1 Unit tests
+
+Cover:
+
+- School administration services.
+- Identity services.
+- Invitation handling.
+- Membership lifecycle.
+- Role and permission enforcement.
+- HR services.
+- Recruitment lifecycle.
+- Employee lifecycle.
+- Document scanning.
+- HR reports.
+- Provisioning dependency resolution.
+- Configuration validation.
+
+8.2 API integration tests
+
+Test every important route for:
+
+- Valid requests.
+- Invalid requests.
+- Authentication failure.
+- Authorization failure.
+- Tenant isolation.
+- Validation failure.
+- Duplicate submissions.
+- Concurrent updates.
+- Missing dependencies.
+- Service failures.
+
+8.3 Two-school isolation acceptance tests
+
+Create two independent test school instances.
+
+School A and School B must have separate:
+
+- Administrators.
+- Staff.
+- Employees.
+- Applicants.
+- Recruitment campaigns.
+- Employment records.
+- Documents.
+- HR configurations.
+- Roles.
+- Audit histories.
+
+Prove that:
+
+1. School A cannot list School B's employees.
+2. School A cannot retrieve School B's staff records.
+3. School A cannot view School B's applicants.
+4. School A cannot download School B's documents.
+5. School A cannot modify School B's HR records.
+6. School A cannot use School B's invitation tokens.
+7. School A cannot access School B's reports.
+8. School A cannot alter School B's roles or permissions.
+9. School A cannot affect School B's user sessions.
+10. School A's separation workflow cannot alter School B's employment or membership records.
+
+Test direct database access as well as API access.
+
+8.4 End-to-end school provisioning test
+
+Perform a complete test provisioning of a new school instance with School Administration and HR selected.
+
+Verify:
+
+- Dependency resolution.
+- Configuration validation.
+- Database migrations.
+- Identity initialization.
+- Administrator activation.
+- School-local role creation.
+- Staff management.
+- Recruitment workflow.
+- Employee onboarding.
+- Document management.
+- HR reporting.
+- Audit history.
+- Tenant isolation.
+- Application restart behaviour.
+
+Test provisioning retries and interrupted provisioning.
+
+Do not use live customer data.
+
+8.5 Regression testing
+
+Run all relevant existing tests.
+
+Do not remove existing tests merely because they expose failures.
+
+Preserve existing migration and upgrade-compatibility tests.
+
+Run:
+
+- Lint.
+- Type checking.
+- Unit tests.
+- API integration tests.
+- PostgreSQL acceptance tests.
+- RLS security tests.
+- Tenant-isolation tests.
+- Provisioning tests.
+- Frontend tests.
+- Production build.
+- Migration compatibility checks.
+
+Report exact commands, results, failures and skipped tests.
+
+---
+
+9. PHASE SEVEN: PRODUCTION CAPABILITY REGISTRY
+
+Inspect the existing production capability registry and provisioning readiness engine.
+
+Ensure the readiness model distinguishes:
+
+- "not_started"
+- "implemented"
+- "configured"
+- "ready"
+- "degraded"
+- "disabled"
+
+Use these states consistently.
+
+Do not mark a capability "ready" because:
+
+- A route exists.
+- A migration exists.
+- A template is published.
+- A feature is registered.
+- A test passes using mocks.
+- A configuration field exists.
+- A dependency is merely declared.
+
+A capability may become "ready" only when its mandatory implementation, configuration, runtime dependencies and required acceptance evidence have been verified.
+
+The readiness engine must report the difference between:
+
+1. Code implementation readiness.
+2. Template configuration readiness.
+3. Provisioning readiness.
+4. Per-school-instance operational readiness.
+5. Platform-wide production readiness.
+
+Provide actionable reasons for every blocked or degraded capability.
+
+A failed mandatory dependency must prevent activation.
+
+---
+
+10. DOCUMENTATION DELIVERABLES
+
+Update or create authoritative documentation covering:
+
+1. School Administration architecture.
+2. School Identity and authorization architecture.
+3. HR Management architecture.
+4. Database schema and migration dependencies.
+5. Tenant-isolation design.
+6. Role and permission matrix.
+7. Recruitment and employee lifecycle.
+8. Document-security architecture.
+9. HR communication integration.
+10. Application Builder configuration.
+11. Provisioning workflow.
+12. Production capability readiness.
+13. Deployment configuration.
+14. Operational health checks.
+15. Backup and recovery.
+16. Security acceptance tests.
+17. Known limitations and outstanding external dependencies.
+
+Create a final production-readiness report that identifies:
+
+- What was already implemented.
+- What was changed.
+- What was newly implemented.
+- What was tested.
+- What passed.
+- What failed.
+- What remains incomplete.
+- What requires external infrastructure or provider configuration.
+- What prevents production activation.
+
+Do not claim that an external service is configured unless configuration and successful operation have actually been verified.
+
+---
+
+11. IMPLEMENTATION ORDER
+
+Follow this sequence.
+
+Priority 1 — School Administration and Identity
+
+Complete staff lifecycle, identity lifecycle, invitations, memberships, roles, permissions, administrative APIs and acceptance tests.
+
+Priority 2 — HR integration
+
+Complete recruitment, employee management, document security, HR communications, reporting and immutable audit history.
+
+Priority 3 — Frontend
+
+Connect all school administration and HR workflows to the production APIs.
+
+Priority 4 — Application Builder and provisioning
+
+Resolve dependencies, complete template configuration, implement idempotent provisioning and post-provisioning checks.
+
+Priority 5 — Security and operational readiness
+
+Complete RLS testing, two-school isolation, auditability, malware scanning, failure handling and recovery.
+
+Priority 6 — Final production acceptance
+
+Run the full test suite and produce evidence-backed readiness reports.
+
+Do not skip earlier priorities to mark later phases complete.
+
+---
+
+12. STRICT COMPLETION CRITERIA
+
+The assignment is complete only when the following conditions are met.
+
+Area| Required completion evidence
+School Administration| Complete functional and tested administration workflows
+School Identity| Complete authentication, membership and lifecycle management
+School RBAC| Verified permission matrix and scoped authorization
+Staff management| Complete staff-to-account lifecycle
+Recruitment| Complete human-controlled recruitment workflow
+HR management| Complete employee and employment lifecycle
+Document security| Verified scanning, access control and tenant isolation
+HR communications| Verified provider configuration and delivery behaviour
+HR reports| Verified queries, permissions and tenant isolation
+Frontend| All operational workflows connected to production APIs
+Application Builder| Discoverable, configurable and validated templates
+Provisioning| Successful idempotent end-to-end school provisioning
+Database| Migrations, integrity and upgrade compatibility verified
+Security| RLS, authorization and two-school isolation tests passed
+Audit| Sensitive operations comprehensively auditable
+Operations| Health checks, recovery and external dependencies documented
+Production capability| Readiness states supported by actual evidence
+
+Do not represent a partially implemented feature as production-ready.
+
+If a mandatory external dependency is unavailable, implement the integration interface and fail-closed behaviour, document the missing configuration, and mark the capability appropriately.
+
+---
+
+13. FINAL RESPONSE FORMAT
+
+When implementation is complete, return a structured report with these sections:
+
+A. Executive Summary
+
+State whether School Administration, School Identity and HR Management are production-ready.
+
+B. Initial Findings
+
+Summarize the gaps discovered in the current repository.
+
+C. Remediation Implemented
+
+List the completed changes and affected files.
+
+D. Database Changes
+
+List new migrations, modified schema components and compatibility results.
+
+E. Security Improvements
+
+Explain tenant isolation, RLS, school-local IAM, authorization, document protection and audit changes.
+
+F. Frontend Completion
+
+Identify completed workflows and remaining UI limitations.
+
+G. Provisioning Results
+
+Report the end-to-end school-instance provisioning results.
+
+H. Test Evidence
+
+Provide exact test commands, pass/fail counts and significant results.
+
+I. Production Readiness Matrix
+
+Give each capability one of the following statuses:
+
+- READY
+- DEGRADED
+- BLOCKED
+- NOT IMPLEMENTED
+- NOT VERIFIED
+
+Explain the evidence supporting each status.
+
+J. Outstanding External Dependencies
+
+List any outstanding provider, infrastructure, secret, email, malware-scanning, storage or deployment configuration.
+
+K. Final Recommendation
+
+State precisely whether the School Administration and HR templates can safely be:
+
+- Published.
+- Marked provisionable.
+- Activated for new school instances.
+- Commercially offered.
+- Enabled on existing school instances.
+
+Do not recommend activation unless the relevant acceptance criteria have passed.
+
+---
+
+FINAL ENGINEERING INSTRUCTION
+
+Treat this as a production SaaS security and reliability assignment.
+
+The objective is not to make the repository appear complete.
+
+The objective is to make independently provisioned school administration, identity and HR systems genuinely functional, secure, tenant-isolated, auditable, recoverable and operationally supportable.
+
+Preserve the existing architecture, reuse working implementations, make minimal justified changes, test every critical workflow, and report only what the available evidence proves.
+
+Begin with repository inspection and a concise implementation plan. Then execute the remediation in the priority order above.

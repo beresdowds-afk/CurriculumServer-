@@ -42,6 +42,7 @@ import type {
   ContextBoundAccessTokenClaims
 } from '../../packages/shared-types/src/universalIdentity';
 import type { IServerAuditBackend } from '../../src/services/tamperEvidentAuditService';
+import type { CsIamPersistencePort, CsIamStateSnapshot } from './csIamDurableRepository';
 
 export type CsIamErrorCode =
   | 'CSIAM_INVALID_INPUT'
@@ -166,12 +167,14 @@ const DEFAULT_POLICY_ASSERTION_TTL_SECONDS = 120; // short-lived PAP/PDP -> PEP 
 export interface CsIamIdentityServiceOptions {
   signingSecret?: string;
   auditBackend?: IServerAuditBackend;
+  persistencePort?: CsIamPersistencePort;
   nowFn?: () => number;
 }
 
 export class CsIamIdentityService {
   private readonly signingSecret: string;
   private readonly auditBackend?: IServerAuditBackend;
+  private readonly persistencePort?: CsIamPersistencePort;
   private readonly nowFn: () => number;
 
   private readonly identitiesByCsuid = new Map<Csuid, UniversalHumanIdentity>();
@@ -207,6 +210,7 @@ export class CsIamIdentityService {
     this.signingSecret =
       envSecret && envSecret.length >= 32 ? envSecret : randomBytes(32).toString('hex');
     this.auditBackend = options.auditBackend;
+    this.persistencePort = options.persistencePort;
     this.nowFn = options.nowFn ?? (() => Date.now());
   }
 
@@ -1893,6 +1897,147 @@ export class CsIamIdentityService {
       .filter(a => (!filter?.alertType || a.alertType === filter.alertType))
       .filter(a => (!filter?.actorSubjectId || a.actorSubjectId === filter.actorSubjectId))
       .map(a => ({ ...a, metadata: { ...a.metadata } }));
+  }
+
+  isEmergencyDenied(csuid: Csuid): boolean {
+    return this.emergencyDenyList.has(csuid);
+  }
+
+  getEmergencyDenyRecord(csuid: Csuid): { reason: string; appliedAt: string; appliedBy: string } | null {
+    const rec = this.emergencyDenyList.get(csuid);
+    return rec ? { ...rec } : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 9. DURABLE SNAPSHOT PERSISTENCE & RESTART HYDRATION (Migration 106)
+  // ---------------------------------------------------------------------------
+
+  exportSnapshot(): CsIamStateSnapshot {
+    return {
+      identities: Array.from(this.identitiesByCsuid.values()).map(id => this.cloneIdentity(id)),
+      domainLinks: Array.from(this.linksById.values()).map(link => ({ ...link })),
+      policies: Array.from(this.policiesById.values()).map(p => ({
+        ...p,
+        allowedActions: [...p.allowedActions],
+        deniedActions: [...p.deniedActions],
+        conditions: { ...p.conditions }
+      })),
+      custodies: Array.from(this.custodiesByInstitution.values()).map(c => ({
+        ...c,
+        delegatedRepresentatives: c.delegatedRepresentatives.map(d => ({ ...d, scopes: [...d.scopes] })),
+        transferHistory: c.transferHistory.map(t => ({ ...t }))
+      })),
+      emergencyDenies: Array.from(this.emergencyDenyList.entries()).map(([csuid, entry]) => ({
+        csuid,
+        ...entry
+      })),
+      revokedTokenJtis: Array.from(this.revokedTokenJtis.values()),
+      auditEvents: this.auditEvents.map(e => ({ ...e })),
+      securityAlerts: this.alerts.map(a => ({ ...a, metadata: { ...a.metadata } }))
+    };
+  }
+
+  async persistState(): Promise<void> {
+    if (!this.persistencePort) return;
+    await this.persistencePort.saveSnapshot(this.exportSnapshot());
+  }
+
+  async hydrateFromPersistence(): Promise<{
+    hydrated: boolean;
+    backendKind: 'postgres' | 'in_memory' | 'none';
+    identitiesLoaded: number;
+    linksLoaded: number;
+    policiesLoaded: number;
+    custodiesLoaded: number;
+  }> {
+    if (!this.persistencePort) {
+      return {
+        hydrated: false,
+        backendKind: 'none',
+        identitiesLoaded: 0,
+        linksLoaded: 0,
+        policiesLoaded: 0,
+        custodiesLoaded: 0
+      };
+    }
+
+    const snapshot = await this.persistencePort.loadSnapshot();
+    this.identitiesByCsuid.clear();
+    this.csuidByVerifiedEmail.clear();
+    this.linksById.clear();
+    this.linkIdsByCsuid.clear();
+    this.linkIdByDomainObject.clear();
+    this.policiesById.clear();
+    this.custodiesByInstitution.clear();
+    this.emergencyDenyList.clear();
+    this.revokedTokenJtis.clear();
+    this.auditEvents.length = 0;
+    this.alerts.length = 0;
+
+    for (const identity of snapshot.identities) {
+      const cloned = this.cloneIdentity(identity);
+      this.identitiesByCsuid.set(cloned.csuid, cloned);
+      for (const emailRec of cloned.verifiedEmails) {
+        this.csuidByVerifiedEmail.set(normalizeCanonicalEmail(emailRec.emailNormalized), cloned.csuid);
+      }
+    }
+
+    for (const link of snapshot.domainLinks) {
+      const copy = { ...link };
+      this.linksById.set(copy.linkId, copy);
+      const list = this.linkIdsByCsuid.get(copy.csuid) ?? [];
+      list.push(copy.linkId);
+      this.linkIdsByCsuid.set(copy.csuid, list);
+      if (copy.status === 'active') {
+        this.linkIdByDomainObject.set(`${copy.domainType}:${copy.domainObjectId}`, copy.linkId);
+      }
+    }
+
+    for (const policy of snapshot.policies) {
+      this.policiesById.set(policy.policyId, {
+        ...policy,
+        allowedActions: [...policy.allowedActions],
+        deniedActions: [...policy.deniedActions],
+        conditions: { ...policy.conditions }
+      });
+    }
+
+    for (const custody of snapshot.custodies) {
+      this.custodiesByInstitution.set(custody.institutionId, {
+        ...custody,
+        delegatedRepresentatives: custody.delegatedRepresentatives.map(d => ({ ...d, scopes: [...d.scopes] })),
+        transferHistory: custody.transferHistory.map(t => ({ ...t }))
+      });
+    }
+
+    for (const deny of snapshot.emergencyDenies) {
+      this.emergencyDenyList.set(deny.csuid, {
+        reason: deny.reason,
+        appliedAt: deny.appliedAt,
+        appliedBy: deny.appliedBy
+      });
+    }
+
+    for (const jti of snapshot.revokedTokenJtis) {
+      this.revokedTokenJtis.add(jti);
+    }
+
+    for (const evt of snapshot.auditEvents) {
+      this.auditEvents.push({ ...evt });
+    }
+
+    for (const alert of snapshot.securityAlerts) {
+      this.alerts.push({ ...alert, metadata: { ...alert.metadata } });
+    }
+
+    return {
+      hydrated: true,
+      backendKind: this.persistencePort.backendKind,
+      identitiesLoaded: snapshot.identities.length,
+      linksLoaded: snapshot.domainLinks.length,
+      policiesLoaded: snapshot.policies.length,
+      custodiesLoaded: snapshot.custodies.length
+    };
   }
 
   private requireActiveIdentity(csuid: Csuid): UniversalHumanIdentity {

@@ -16,3 +16,5 @@ export * from './scmeServiceAuth';
 export * from './scmeAuditSink';
 export * from './scmeBackendProxy';
 export * from './csIamIdentityService';
+export * from './csIamDurableRepository';
+export * from './csIamRoutes';

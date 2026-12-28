@@ -1097,51 +1097,76 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
   },
   {
     id: 'landing_page_public_discovery',
-    description: 'Public discovery of landing page templates, domain resolution, provisioned instance public homepages, and Curriculum Server / Curriculum Flow footer metadata.',
+    description: 'Public discovery of landing page templates, domain resolution, provisioned instance public homepages, and published Curriculum Server / Curriculum Flow website configurations.',
     routes: [
-      { method: 'GET', path: exact('/homepage/templates', '/homepage/resolve', '/homepage/instances') },
+      { method: 'GET', path: exact('/homepage/templates', '/homepage/resolve', '/homepage/instances', '/websites/resolve') },
       { method: 'GET', path: /^\/homepage\/instance\/[A-Za-z0-9._:-]+$/ },
-      { method: 'GET', path: /^\/landing-footer\/(?:curriculum_server|curriculum_flow)$/ }
+      { method: 'GET', path: /^\/landing-footer\/(?:curriculum_server|curriculum_flow)$/ },
+      { method: 'GET', path: /^\/websites\/public\/(?:curriculum_server|curriculum_flow)$/ }
     ],
-    requiredRepositories: ['HomepageEngineManager'],
-    requiredMigrations: [],
+    requiredRepositories: ['HomepageEngineManager', 'UnifiedWebsiteService'],
+    requiredMigrations: [105],
     authentication: 'none',
     authorization: { rule: 'public', permissions: [] },
     tenantContext: 'none',
-    acceptanceTests: ['server/capabilities/homepageEngine.test.ts'],
+    acceptanceTests: [
+      'server/capabilities/homepageEngine.test.ts',
+      'server/homepage/landingPageRestoration.test.ts'
+    ],
     readinessEvidence: [
       'public_published_homepage_sanitization',
-      'platform_landing_footer_read_path'
+      'platform_landing_footer_read_path',
+      'central_public_website_published_only_resolution'
     ],
     state: 'ready'
   },
   {
     id: 'landing_page_and_footer_administration',
-    description: 'Authorized platform and tenant administration for landing page footers (copyright, address, email, phone) and provisioned instance landing page visual editing, draft saving, publishing, and rollback.',
+    description: 'Authorized Control Plane Website Management (Curriculum Server & Curriculum Flow) and tenant school landing page administration with durable PostgreSQL persistence, F0 initialization, approvals, media registry, and rollback.',
     routes: [
-      { method: 'GET', path: exact('/server/homepage-instances') },
+      { method: 'GET', path: exact('/server/homepage-instances', '/server/websites') },
       { method: 'GET', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+$/ },
       { method: 'PUT', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/draft$/ },
       { method: 'PATCH', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/footer$/ },
-      { method: 'POST', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/(?:publish|rollback)$/ },
+      { method: 'POST', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/(?:publish|rollback|initialize-f0|media)$/ },
       { method: 'GET', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/pending-approvals$/ },
       { method: 'POST', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/approvals\/[A-Za-z0-9._:-]+\/(?:approve|reject)$/ },
       { method: 'PUT', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/proprietor-principal-role$/ },
-      { method: 'PUT', path: /^\/server\/landing-footer\/(?:curriculum_server|curriculum_flow)$/ }
+      { method: 'PUT', path: /^\/server\/landing-footer\/(?:curriculum_server|curriculum_flow)$/ },
+      { method: 'GET', path: /^\/server\/websites\/(?:curriculum_server|curriculum_flow)(?:\/audit)?$/ },
+      { method: 'PUT', path: /^\/server\/websites\/(?:curriculum_server|curriculum_flow)\/draft$/ },
+      { method: 'POST', path: /^\/server\/websites\/(?:curriculum_server|curriculum_flow)\/(?:publish|rollback|media|approvals\/submit)$/ },
+      { method: 'POST', path: /^\/server\/websites\/(?:curriculum_server|curriculum_flow)\/approvals\/[A-Za-z0-9._:-]+\/approve$/ }
     ],
-    requiredRepositories: ['HomepageEngineManager', 'AuthorizationRepository'],
-    requiredMigrations: [8, 10, 34],
+    requiredRepositories: ['HomepageEngineManager', 'UnifiedWebsiteService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 34, 105],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'cryptographic_admin_or_tenant_homepage_permission',
-      permissions: ['school.configuration.manage']
+      permissions: [
+        'school.configuration.manage',
+        'website_management.view',
+        'website_management.curriculum_server.edit',
+        'website_management.curriculum_flow.edit',
+        'website_management.draft.save',
+        'website_management.preview',
+        'website_management.publish',
+        'website_management.rollback',
+        'website_management.media.manage',
+        'website_management.audit.read'
+      ]
     },
     tenantContext: 'transaction_local_tenant',
-    acceptanceTests: ['server/capabilities/homepageEngine.test.ts'],
+    acceptanceTests: [
+      'server/capabilities/homepageEngine.test.ts',
+      'server/homepage/landingPageRestoration.test.ts'
+    ],
     readinessEvidence: [
       'persistent_landing_footer_and_instance_homepage_store',
+      'durable_postgresql_website_management_migration_105',
       'cryptographic_bearer_and_cross_tenant_isolation',
-      'auto_bootstrapped_provisioned_instance_editor_workflow'
+      'f0_idempotent_school_homepage_initialization',
+      'control_plane_central_website_rbac_and_rollback'
     ],
     state: 'ready'
   },
@@ -2018,6 +2043,7 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/hr/applications',
           '/hr/employees',
           '/hr/directory',
+          '/hr/documents',
           '/hr/communications/logs',
           '/hr/reports',
           '/hr/audit',
@@ -2039,21 +2065,24 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/hr/lifecycle/transitions',
           '/hr/lifecycle/contracts',
           '/hr/lifecycle/leave',
+          '/hr/lifecycle/training',
           '/hr/lifecycle/appraisals',
           '/hr/lifecycle/disciplinary',
           '/hr/lifecycle/separations',
           '/hr/separations/applications',
           '/hr/assignments',
-          '/hr/communications/send'
+          '/hr/communications/send',
+          '/hr/communications/retry'
         )
       },
+      { method: 'POST', path: new RegExp(`^/hr/documents/${uuid}/rescan$`, 'i') },
       { method: 'POST', path: new RegExp(`^/hr/applications/${uuid}/stage$`, 'i') },
       { method: 'POST', path: new RegExp(`^/hr/interviews/${uuid}/assessments$`, 'i') },
       { method: 'POST', path: new RegExp(`^/hr/offers/${uuid}/onboard$`, 'i') },
       { method: 'POST', path: new RegExp(`^/hr/separations/applications/${uuid}/(?:clearance|principal-decision)$`, 'i') }
     ],
     requiredRepositories: ['HrManagementService', 'HrCommunicationService', 'AuthorizationRepository'],
-    requiredMigrations: [8, 9, 10, 34, 47, 52, 53, 86],
+    requiredMigrations: [8, 9, 10, 34, 47, 52, 53, 86, 107],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'school_local_hr_rbac_and_zero_central_iam_access',
@@ -2761,6 +2790,45 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'durable_engine_state_postgresql_persistence_fail_closed',
       'platform_admin_enforcement_for_scripts_and_migrations',
       'canonical_15_feature_composition_and_readiness_verification'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'scme_cs_iam_governance',
+    description: 'Embedded CS-IAM universal human identity (CSUID), RBAC/ABAC/ReBAC policy governance, PIAM institutional custody, and service-to-service OIDC token/assertion endpoints inside SCME.',
+    routes: [
+      {
+        method: 'GET',
+        path: /^\/scme\/cs-iam\/(?:identities\/csuid_[0-9a-f]{32}|custody\/[^/]+|audit|alerts)$/i
+      },
+      {
+        method: 'POST',
+        path: /^\/scme\/cs-iam\/(?:identities(?:\/csuid_[0-9a-f]{32}\/(?:suspend|reactivate))?|policies(?:\/[^/]+\/revoke)?|custody\/(?:claim|delegate|transfer|recover)|migration\/plan|service\/(?:authorize|policy-assertion|tokens\/(?:issue|verify|revoke)|link-proof|link))$/i
+      }
+    ],
+    requiredRepositories: [
+      'CsIamIdentityService',
+      'PostgresCsIamRepository',
+      'ScmeService'
+    ],
+    requiredMigrations: [100, 106],
+    authentication: 'platform_administrator',
+    authorization: {
+      rule: 'verified_platform_administrator_or_internal_oidc_workload',
+      permissions: []
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: [
+      'server/scme/universalIdentityArchitecture.test.ts',
+      'server/scme/f0SiratScmeSecurityBoundary.test.ts',
+      'server/scme/csIamEndToEndIntegration.test.ts'
+    ],
+    readinessEvidence: [
+      'migration_106_forced_rls_csiam_governance_tables',
+      'opaque_csprng_csuid_human_only_registry',
+      'strict_oidc_workload_only_internal_service_routes',
+      'fail_closed_rbac_abac_rebac_policy_evaluation',
+      'redacted_unified_identity_audit_and_alerts'
     ],
     state: 'ready'
   }

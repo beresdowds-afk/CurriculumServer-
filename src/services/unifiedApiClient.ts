@@ -3267,6 +3267,123 @@ class UnifiedApiClient {
     return res.data;
   }
 
+  public async listHrEmployeeDocuments(
+    applicationInstanceId: string,
+    staffId?: string
+  ): Promise<Array<import('../../packages/shared-types/src/hrManagement').HrDocumentRecord>> {
+    const qs = new URLSearchParams({ applicationInstanceId });
+    if (staffId) qs.set('staffId', staffId);
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Array<import('../../packages/shared-types/src/hrManagement').HrDocumentRecord>;
+    }>(`/api/v1/hr/documents?${qs.toString()}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async authorizeHrDocumentDownload(
+    applicationInstanceId: string,
+    documentId: string
+  ): Promise<{
+    documentId: string;
+    fileName: string;
+    mimeType: string;
+    sha256Hex: string;
+    storageObjectKey: string;
+    scanEngine: string;
+    scannedAt: string;
+  }> {
+    const qs = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: {
+        documentId: string;
+        fileName: string;
+        mimeType: string;
+        sha256Hex: string;
+        storageObjectKey: string;
+        scanEngine: string;
+        scannedAt: string;
+      };
+    }>(`/api/v1/hr/documents/${encodeURIComponent(documentId)}/download?${qs}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async recordHrLeaveRequest(
+    applicationInstanceId: string,
+    payload: {
+      staffId: string;
+      leaveType: string;
+      startDate: string;
+      endDate: string;
+      daysCount: number;
+      reason?: string;
+      status?: 'pending' | 'approved' | 'rejected';
+    }
+  ): Promise<{ id: string; status: string }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { id: string; status: string };
+    }>('/api/v1/hr/lifecycle/leave', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async recordHrTrainingRecord(
+    applicationInstanceId: string,
+    payload: {
+      staffId: string;
+      programTitle: string;
+      providerName: string;
+      completedDate: string;
+      cpdHours?: number;
+    }
+  ): Promise<{ id: string; programTitle: string; cpdHours: number }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { id: string; programTitle: string; cpdHours: number };
+    }>('/api/v1/hr/lifecycle/training', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async listHrCommunicationLogs(
+    applicationInstanceId: string
+  ): Promise<Array<import('../../packages/shared-types/src/hrManagement').HrCommunicationLogRecord>> {
+    const qs = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Array<import('../../packages/shared-types/src/hrManagement').HrCommunicationLogRecord>;
+    }>(`/api/v1/hr/communications/logs?${qs}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async retryHrCommunications(
+    applicationInstanceId: string
+  ): Promise<{
+    processed: number;
+    delivered: number;
+    rescheduled: number;
+    permanentlyFailed: number;
+  }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: {
+        processed: number;
+        delivered: number;
+        rescheduled: number;
+        permanentlyFailed: number;
+      };
+    }>('/api/v1/hr/communications/retry', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId })
+    });
+    return res.data;
+  }
+
   public async listHrAuditLogs(
     applicationInstanceId: string
   ): Promise<Array<import('../../packages/shared-types/src/hrManagement').HrAuditLogRecord>> {
