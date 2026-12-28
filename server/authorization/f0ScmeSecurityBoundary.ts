@@ -1353,3 +1353,144 @@ export class F0ScmeSecurityBoundaryManager {
     }
   }
 }
+
+export interface F0CommissioningEvidenceInput {
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string;
+  authServiceAvailable: boolean;
+  authServiceEvidenceRef?: string;
+  localIdentityAndMembershipReady: boolean;
+  localIdentityEvidenceRef?: string;
+  tenantIsolationVerified: boolean;
+  tenantIsolationEvidenceRef?: string;
+  securePasswordHashVerified: boolean;
+  passwordHashAlgorithm?: string;
+  sessionManagementReady: boolean;
+  sessionManagementEvidenceRef?: string;
+  authorizationMiddlewareActive: boolean;
+  authzMiddlewareEvidenceRef?: string;
+  rbacEnforcementVerified: boolean;
+  rbacEvidenceRef?: string;
+  auditRecordingActive: boolean;
+  auditEvidenceRef?: string;
+  secureRecoveryReady: boolean;
+  recoveryEvidenceRef?: string;
+  scmePolicyBindingVerified: boolean;
+  scmeBindingEvidenceRef?: string;
+}
+
+/**
+ * Evaluates all 10 explicit F0/SIRAT commissioning evidence items.
+ * Never trusts a single boolean flag: `allChecksVerified` is true ONLY when every
+ * individual verification check and its evidence reference are satisfied.
+ */
+export function evaluateF0CommissioningEvidence(
+  input: F0CommissioningEvidenceInput
+): import('../../packages/shared-types/src/universalIdentity').F0CommissioningEvidenceReport {
+  const mk = (
+    id: import('../../packages/shared-types/src/universalIdentity').F0CommissioningEvidenceCheck['id'],
+    label: string,
+    passed: boolean,
+    evidenceRef: string | undefined,
+    failureMsg: string
+  ): import('../../packages/shared-types/src/universalIdentity').F0CommissioningEvidenceCheck => {
+    const ref = evidenceRef?.trim() || '';
+    const verified = Boolean(passed && ref.length > 0);
+    return {
+      id,
+      label,
+      verified,
+      evidenceRef: ref,
+      failureReason: verified ? null : failureMsg
+    };
+  };
+
+  const weakHash = !input.passwordHashAlgorithm || !/^(scrypt|argon2id|argon2|pbkdf2-sha256)$/i.test(input.passwordHashAlgorithm.trim());
+
+  const checks: import('../../packages/shared-types/src/universalIdentity').F0CommissioningEvidenceCheck[] = [
+    mk(
+      'auth_service_availability',
+      'School authentication service availability',
+      input.authServiceAvailable,
+      input.authServiceEvidenceRef,
+      'Authentication service availability check or evidence reference missing.'
+    ),
+    mk(
+      'local_identity_and_membership_creation',
+      'School-local identity and membership creation',
+      input.localIdentityAndMembershipReady,
+      input.localIdentityEvidenceRef,
+      'School-local identity and membership creation evidence missing.'
+    ),
+    mk(
+      'tenant_isolation_enforcement',
+      'Tenant isolation enforcement',
+      input.tenantIsolationVerified,
+      input.tenantIsolationEvidenceRef,
+      'Tenant isolation verification evidence missing.'
+    ),
+    mk(
+      'secure_password_hash_storage',
+      'Secure password-hash storage',
+      input.securePasswordHashVerified && !weakHash,
+      input.passwordHashAlgorithm,
+      'Approved password hashing algorithm (argon2id/scrypt/pbkdf2-sha256) not verified.'
+    ),
+    mk(
+      'session_management_readiness',
+      'Session management readiness',
+      input.sessionManagementReady,
+      input.sessionManagementEvidenceRef,
+      'Session management readiness evidence missing.'
+    ),
+    mk(
+      'authorization_middleware_enforcement',
+      'Authorization middleware enforcement',
+      input.authorizationMiddlewareActive,
+      input.authzMiddlewareEvidenceRef,
+      'Authorization middleware enforcement evidence missing.'
+    ),
+    mk(
+      'rbac_enforcement',
+      'RBAC enforcement',
+      input.rbacEnforcementVerified,
+      input.rbacEvidenceRef,
+      'RBAC enforcement evidence missing.'
+    ),
+    mk(
+      'audit_recording',
+      'Audit recording',
+      input.auditRecordingActive,
+      input.auditEvidenceRef,
+      'Security audit recording evidence missing.'
+    ),
+    mk(
+      'secure_account_recovery_readiness',
+      'Secure account recovery readiness',
+      input.secureRecoveryReady,
+      input.recoveryEvidenceRef,
+      'Secure account recovery verification evidence missing.'
+    ),
+    mk(
+      'scme_policy_binding_verification',
+      'Required SCME policy bindings verification',
+      input.scmePolicyBindingVerified,
+      input.scmeBindingEvidenceRef,
+      'SCME tenant-bound workload policy binding evidence missing.'
+    )
+  ];
+
+  const verifiedCount = checks.filter(c => c.verified).length;
+  return {
+    tenantId: input.tenantId,
+    schoolId: input.schoolId,
+    applicationInstanceId: input.applicationInstanceId,
+    evaluatedAt: new Date().toISOString(),
+    allChecksVerified: verifiedCount === checks.length,
+    verifiedCount,
+    totalChecks: 10,
+    checks
+  };
+}
+

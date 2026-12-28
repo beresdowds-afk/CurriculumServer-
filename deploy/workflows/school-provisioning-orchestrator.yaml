@@ -1,0 +1,56 @@
+# STATUS: PENDING HUMAN APPROVAL
+# Reconciled Single Orchestration Architecture — Cloud Workflows Coordinator
+# Reconciles four-unit platform integration (no competing orchestrator) with Stage 4 Cloud Workflows:
+# Cloud Workflows coordinates ONLY the sequential execution of the 3 independent specialist
+# Cloud Run Jobs AFTER server-side verification of Commercial, CFIPRE, PIAM, and Human Approval gates.
+# Payment-provider provisioning remains completely separate (`curriculum-payment-provider-provisioner`).
+
+main:
+  params: [args]
+  steps:
+    - verify_authoritative_gates:
+        call: http.post
+        args:
+          url: "https://unified-backend-797788066041.europe-west1.run.app/api/v1/internal/provisioning/verify-gates"
+          auth:
+            type: OIDC
+            audience: "https://unified-backend-797788066041.europe-west1.run.app"
+          body:
+            provisioningRequestId: ${args.provisioningRequestId}
+            tenantId: ${args.tenantId}
+            schoolId: ${args.schoolId}
+        result: gateVerification
+
+    - assert_gates_approved:
+        switch:
+          - condition: ${not (gateVerification.body.approved == true and gateVerification.body.commercialEligible == true and gateVerification.body.cfiprePassed == true and gateVerification.body.piamVerified == true and gateVerification.body.humanApproved == true)}
+            raise: "PROVISIONING_GATE_VERIFICATION_FAILED"
+
+    - run_project_factory:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-job-project-factory"
+          location: "europe-west1"
+        result: projectFactoryResult
+
+    - run_infrastructure_deployer:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-job-infrastructure-deployer"
+          location: "europe-west1"
+        result: infraDeployerResult
+
+    - run_domain_manager:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-job-domain-manager"
+          location: "europe-west1"
+        result: domainManagerResult
+
+    - report_completion:
+        return:
+          status: "completed"
+          provisioningRequestId: ${args.provisioningRequestId}
+          projectFactory: ${projectFactoryResult}
+          infrastructureDeployer: ${infraDeployerResult}
+          domainManager: ${domainManagerResult}

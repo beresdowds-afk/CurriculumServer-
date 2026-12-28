@@ -1,0 +1,33 @@
+# STATUS: PENDING HUMAN APPROVAL — Independent Cloud Run Job Manifest: Domain Manager
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: curriculum-job-domain-manager
+  labels:
+    cloud.googleapis.com/location: europe-west1
+    managed-by: cs-iime
+    specialist-role: domain-manager
+spec:
+  template:
+    spec:
+      taskCount: 1
+      template:
+        spec:
+          maxRetries: 2
+          timeoutSeconds: 600
+          serviceAccountName: job-domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+          containers:
+            - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/job-domain-manager@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+              resources:
+                limits:
+                  cpu: "1000m"
+                  memory: "512Mi"
+              env:
+                - name: NODE_ENV
+                  value: "production"
+                - name: SPECIALIST_JOB_KIND
+                  value: "domain-manager"
+                - name: GCP_PROJECT_ID
+                  value: "curious-subject-477114-e4"
+                - name: GCP_REGION
+                  value: "europe-west1"

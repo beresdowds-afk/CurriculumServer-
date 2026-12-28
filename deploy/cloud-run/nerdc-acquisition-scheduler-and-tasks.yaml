@@ -1,0 +1,34 @@
+# Declarative Production Configuration — NERDC Annual Curriculum Acquisition
+# STATUS: PENDING HUMAN APPROVAL (Do NOT apply live without explicit approval)
+# Preserves authoritative PostgreSQL acquisition store (Migration 091) and mandatory editorial review.
+
+cloudScheduler:
+  project: curious-subject-477114-e4
+  location: europe-west1
+  name: nerdc-annual-curriculum-acquisition
+  schedule: "0 2 15 8 *"
+  timeZone: "Africa/Lagos"
+  httpTarget:
+    uri: "https://unified-backend-797788066041.europe-west1.run.app/api/v1/internal/nerdc/acquisition/annual-trigger"
+    httpMethod: POST
+    oidcToken:
+      serviceAccountEmail: nerdc-scheduler-invoker@curious-subject-477114-e4.iam.gserviceaccount.com
+      audience: "https://unified-backend-797788066041.europe-west1.run.app"
+
+cloudTasks:
+  project: curious-subject-477114-e4
+  location: europe-west1
+  queueName: nerdc-curriculum-acquisition-queue
+  rateLimits:
+    maxDispatchesPerSecond: 2
+    maxConcurrentDispatches: 4
+  retryConfig:
+    maxAttempts: 5
+    minBackoff: "30s"
+    maxBackoff: "1800s"
+    maxDoublings: 6
+  deadLetterTopic: projects/curious-subject-477114-e4/topics/nerdc-curriculum-acquisition-dlq
+  workerServiceAccount: nerdc-acquisition-worker@curious-subject-477114-e4.iam.gserviceaccount.com
+  editorialPolicy:
+    mandatoryEditorialReview: true
+    autoPublishToSchoolInstances: false

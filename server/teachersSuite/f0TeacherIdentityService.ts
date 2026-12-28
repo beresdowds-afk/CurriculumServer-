@@ -31,6 +31,8 @@ import type {
   TeacherTrcnVerificationRecord
 } from '../../packages/shared-types/src/teachersSuite';
 import { createInitialNigeriaDraftPriceBook } from '../commercial/defaultDraftPriceBook';
+import { CsIamIdentityService, isValidCsuidFormat } from '../scme/csIamIdentityService';
+import type { Csuid } from '../../packages/shared-types/src/universalIdentity';
 
 export type F0TeacherAccessErrorCode =
   | 'F0_INVALID_INPUT'
@@ -118,6 +120,7 @@ function sha256Hex(value: string): string {
 
 export class F0TeacherIdentityService {
   private readonly signingSecret: string;
+  private readonly csIamService: CsIamIdentityService;
   private readonly usersByCsuid = new Map<string, InternalCsuidUser>();
   private readonly csuidByEmail = new Map<string, string>();
   private readonly workspacesById = new Map<string, TeacherSuiteWorkspaceRecord>();
@@ -137,7 +140,7 @@ export class F0TeacherIdentityService {
     TeacherSuitePriceBookPlan
   >();
 
-  constructor(options?: { signingSecret?: string }) {
+  constructor(options?: { signingSecret?: string; csIamService?: CsIamIdentityService }) {
     const configuredSecret =
       options?.signingSecret?.trim() ||
       process.env.TEACHERS_SUITE_SESSION_SECRET?.trim() ||
@@ -151,8 +154,13 @@ export class F0TeacherIdentityService {
       configuredSecret && configuredSecret.length >= 32
         ? configuredSecret
         : randomBytes(32).toString('hex');
+    this.csIamService = options?.csIamService ?? new CsIamIdentityService({ signingSecret: this.signingSecret });
 
     this.seedPlansFromControlPlanePriceBook();
+  }
+
+  getCsIamService(): CsIamIdentityService {
+    return this.csIamService;
   }
 
   private seedPlansFromControlPlanePriceBook(): void {
@@ -270,7 +278,7 @@ export class F0TeacherIdentityService {
         400
       );
     }
-    if (this.csuidByEmail.has(email)) {
+    if (this.csuidByEmail.has(email) || this.csIamService.resolveByVerifiedEmail(email)) {
       throw new F0TeacherAccessError(
         'F0_DUPLICATE_IDENTITY',
         'A Curriculum Server universal identity already exists for this email. Reuse your existing CSUID instead of duplicating identity.',
@@ -278,8 +286,14 @@ export class F0TeacherIdentityService {
       );
     }
 
-    const now = new Date().toISOString();
-    const csuid = `csuid_${randomUUID().replace(/-/g, '')}`;
+    const centralIdentity = this.csIamService.registerHumanIdentity({
+      fullName,
+      email,
+      emailVerified: true,
+      phoneNumber: input.phoneNumber?.trim() || null
+    });
+    const now = centralIdentity.createdAt;
+    const csuid = centralIdentity.csuid;
     const passwordSalt = randomBytes(16).toString('hex');
     const passwordHash = hashPassword(password, passwordSalt);
     const record: CsuidIdentityRecord = {
@@ -302,7 +316,66 @@ export class F0TeacherIdentityService {
       targetTenantId: null,
       outcome: 'allowed',
       reasonCode: 'CSUID_CREATED',
-      details: `Registered universal Curriculum Server identity ${csuid}.`
+      details: `Registered universal Curriculum Server identity ${csuid} via central CS-IAM registry.`
+    });
+    return { ...record };
+  }
+
+  /**
+   * Links an existing verified CS-IAM CSUID (e.g., an existing school teacher) into Teacher's Suite
+   * using a single-use CS-IAM link proof token without duplicating identity or granting school access.
+   */
+  linkExistingCsuidIdentity(input: {
+    csuid: Csuid;
+    email: string;
+    password: string;
+    linkToken: string;
+    fullName?: string;
+  }): CsuidIdentityRecord {
+    const email = normalizeEmail(input.email);
+    const password = String(input.password || '');
+    if (!email || !email.includes('@') || password.length < 10) {
+      throw new F0TeacherAccessError('F0_INVALID_INPUT', 'Valid email and password (>= 10 chars) are required.', 400);
+    }
+    const centralIdentity = this.csIamService.getIdentity(input.csuid);
+    if (!centralIdentity || centralIdentity.status !== 'active') {
+      throw new F0TeacherAccessError('F0_ACCOUNT_SUSPENDED', 'Existing CSUID could not be verified or is inactive.', 403);
+    }
+    if (this.usersByCsuid.has(input.csuid)) {
+      throw new F0TeacherAccessError('F0_DUPLICATE_IDENTITY', 'This CSUID is already linked to Teacher Suite.', 409);
+    }
+
+    this.csIamService.linkDomainAccountWithProof({
+      csuid: input.csuid,
+      domainType: 'teachers_suite',
+      domainObjectId: `ts_account:${input.csuid}`,
+      linkToken: input.linkToken,
+      actorSubjectId: input.csuid
+    });
+
+    const now = new Date().toISOString();
+    const passwordSalt = randomBytes(16).toString('hex');
+    const passwordHash = hashPassword(password, passwordSalt);
+    const record: CsuidIdentityRecord = {
+      csuid: input.csuid,
+      email,
+      fullName: input.fullName?.trim() || centralIdentity.personalProfile.fullName,
+      phoneNumber: centralIdentity.personalProfile.phoneNumber,
+      status: 'active',
+      mfaEnabled: centralIdentity.personalProfile.mfaEnabled,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.usersByCsuid.set(input.csuid, { record, passwordSalt, passwordHash });
+    this.csuidByEmail.set(email, input.csuid);
+    this.recordAudit({
+      eventType: 'csuid_registered',
+      actorCsuid: input.csuid,
+      targetWorkspaceId: null,
+      targetTenantId: null,
+      outcome: 'allowed',
+      reasonCode: 'CSUID_LINKED_VERIFIED',
+      details: `Linked existing central CSUID ${input.csuid} to Teacher Suite via verified proof token.`
     });
     return { ...record };
   }
@@ -398,7 +471,10 @@ export class F0TeacherIdentityService {
       throw new F0TeacherAccessError('F0_AUTHENTICATION_FAILED', 'Invalid email or password.', 401);
     }
 
-    if (user.record.status !== 'active') {
+    const centralStatus = isValidCsuidFormat(user.record.csuid)
+      ? this.csIamService.getIdentity(user.record.csuid)?.status
+      : undefined;
+    if (user.record.status !== 'active' || (centralStatus && centralStatus !== 'active')) {
       this.recordAudit({
         eventType: 'login_failed',
         actorCsuid: user.record.csuid,
@@ -406,7 +482,7 @@ export class F0TeacherIdentityService {
         targetTenantId: null,
         outcome: 'denied',
         reasonCode: 'ACCOUNT_SUSPENDED',
-        details: `Rejected login for non-active account status '${user.record.status}'.`
+        details: `Rejected login for non-active account status '${centralStatus && centralStatus !== 'active' ? centralStatus : user.record.status}'.`
       });
       throw new F0TeacherAccessError(
         'F0_ACCOUNT_SUSPENDED',
@@ -584,6 +660,9 @@ export class F0TeacherIdentityService {
       }
     }
     this.revokeAllSessionsForCsuid(csuid, `Account suspended: ${reason}`);
+    if (isValidCsuidFormat(csuid) && this.csIamService.getIdentity(csuid)) {
+      this.csIamService.suspendIdentity(csuid, reason, 'teachers_suite_admin', true);
+    }
   }
 
   reactivateAccount(csuid: string): void {
@@ -602,12 +681,20 @@ export class F0TeacherIdentityService {
         ws.updatedAt = now;
       }
     }
+    if (isValidCsuidFormat(csuid) && this.csIamService.getIdentity(csuid)?.status === 'suspended') {
+      this.csIamService.reactivateIdentity(csuid, 'Account reactivated', 'teachers_suite_admin');
+    }
   }
 
   // ---------------------------------------------------------------------------
   // 3. TRCN PROFESSIONAL CREDENTIAL VERIFICATION (NEVER AUTH OR WORKSPACE ACCESS)
   // ---------------------------------------------------------------------------
 
+  /**
+   * Submits a teacher's TRCN registration number for authoritative verification.
+   * NEVER locally marks a registration number as regulator-verified; starts in `pending_review`
+   * until validated via Route B (Official TRCN Partner API) or explicit Route A interim reviewer.
+   */
   submitTrcnVerification(input: {
     csuid: string;
     trcnRegistrationNumber: string;
@@ -639,10 +726,11 @@ export class F0TeacherIdentityService {
       trcnRegistrationNumber: trcnNum,
       qualification: String(input.qualification || 'B.Ed / NCE').trim(),
       issuingState: input.issuingState?.trim() || null,
-      status: 'verified',
-      verifiedAt: new Date().toISOString(),
-      verifiedBy: 'trcn_verification_registry',
-      notes: 'Professional teacher credential verified. Does not grant login or Teacher Suite entitlement.',
+      status: 'pending_review',
+      verifiedAt: null,
+      verifiedBy: null,
+      notes:
+        'Submitted for authoritative TRCN verification (Route A interim queue or Route B Partner API). Not yet regulator-verified; never grants login or Teacher Suite access.',
       grantsAuthentication: false,
       grantsWorkspaceAccess: false
     };
@@ -654,10 +742,28 @@ export class F0TeacherIdentityService {
       targetWorkspaceId: this.workspaceIdByOwner.get(input.csuid) || null,
       targetTenantId: null,
       outcome: 'allowed',
-      reasonCode: 'TRCN_CREDENTIAL_VERIFIED',
-      details: `Verified TRCN credential ${trcnNum} (professional status only).`
+      reasonCode: 'TRCN_SUBMITTED_PENDING_VERIFICATION',
+      details: `Queued TRCN credential ${trcnNum} for authoritative verification (never locally auto-verified).`
     });
     return { ...record };
+  }
+
+  /**
+   * Records a validated outcome produced by `TrcnAuthoritativeVerificationService` (Route A interim
+   * reviewer or Route B signed Official TRCN Partner API response).
+   */
+  applyAuthoritativeTrcnResult(record: TeacherTrcnVerificationRecord): TeacherTrcnVerificationRecord {
+    if (!this.usersByCsuid.has(record.csuid)) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'CSUID not found.', 404);
+    }
+    const stored: TeacherTrcnVerificationRecord = {
+      ...record,
+      grantsAuthentication: false,
+      grantsWorkspaceAccess: false
+    };
+    this.trcnByCsuid.set(record.csuid, stored);
+    this.trcnNumberToCsuid.set(record.trcnRegistrationNumber, record.csuid);
+    return { ...stored };
   }
 
   getTrcnVerification(csuid: string): TeacherTrcnVerificationRecord | null {
@@ -726,6 +832,15 @@ export class F0TeacherIdentityService {
     }
     target.status = 'revoked';
     target.revokedAt = new Date().toISOString();
+    if (isValidCsuidFormat(csuid)) {
+      this.csIamService.revokeDomainLink({
+        csuid,
+        domainType: 'curriculum_flow_school',
+        tenantId,
+        reason: 'School affiliation revoked; personal CSUID and Teacher Suite preserved',
+        actorSubjectId: csuid
+      });
+    }
     this.recordAudit({
       eventType: 'school_affiliation_revoked',
       actorCsuid: csuid,
@@ -1082,7 +1197,10 @@ export class F0TeacherIdentityService {
     }
 
     const user = this.usersByCsuid.get(session.csuid);
-    if (!user || user.record.status !== 'active') {
+    const centralIdentity = isValidCsuidFormat(session.csuid)
+      ? this.csIamService.getIdentity(session.csuid)
+      : null;
+    if (!user || user.record.status !== 'active' || (centralIdentity && centralIdentity.status !== 'active')) {
       throw new F0TeacherAccessError('F0_ACCOUNT_SUSPENDED', 'Account access is suspended.', 403);
     }
 

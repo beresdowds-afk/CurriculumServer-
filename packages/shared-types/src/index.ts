@@ -33,4 +33,5 @@ export * from './cfipre';
 export * from './institutionalVerification';
 export * from './shellScriptGovernance';
 export * from './unifiedSchoolLifecycle';
+export * from './universalIdentity';
 

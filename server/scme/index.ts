@@ -15,3 +15,4 @@ export * from './scmeDatabaseRuntime';
 export * from './scmeServiceAuth';
 export * from './scmeAuditSink';
 export * from './scmeBackendProxy';
+export * from './csIamIdentityService';

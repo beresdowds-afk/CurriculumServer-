@@ -1,0 +1,33 @@
+# STATUS: PENDING HUMAN APPROVAL — Independent Cloud Run Job Manifest: Project Factory
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: curriculum-job-project-factory
+  labels:
+    cloud.googleapis.com/location: europe-west1
+    managed-by: cs-iime
+    specialist-role: project-factory
+spec:
+  template:
+    spec:
+      taskCount: 1
+      template:
+        spec:
+          maxRetries: 2
+          timeoutSeconds: 900
+          serviceAccountName: job-project-factory@curious-subject-477114-e4.iam.gserviceaccount.com
+          containers:
+            - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/job-project-factory@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+              resources:
+                limits:
+                  cpu: "1000m"
+                  memory: "512Mi"
+              env:
+                - name: NODE_ENV
+                  value: "production"
+                - name: SPECIALIST_JOB_KIND
+                  value: "project-factory"
+                - name: GCP_PROJECT_ID
+                  value: "curious-subject-477114-e4"
+                - name: GCP_REGION
+                  value: "europe-west1"

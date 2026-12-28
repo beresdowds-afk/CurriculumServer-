@@ -376,7 +376,8 @@ test('TRCN proves professional credentials only — cannot authenticate or unloc
     qualification: 'B.Ed Mathematics',
     issuingState: 'Lagos'
   });
-  assert.equal(trcn.status, 'verified');
+  assert.equal(trcn.status, 'pending_review');
+  assert.equal(trcn.verifiedAt, null);
   assert.equal(trcn.grantsAuthentication, false);
   assert.equal(trcn.grantsWorkspaceAccess, false);
 

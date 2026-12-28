@@ -1,0 +1,1055 @@
+MASTER IMPLEMENTATION PROMPT
+
+Curriculum Server — Infrastructure, Database Connectivity, ASAM/TDAA, Event Distribution, NERDC, Provisioning, TRCN and Teacher Identity Remediation
+
+You are acting as the principal cloud architect, senior backend engineer, database architect, DevOps engineer and security engineer responsible for the remediation of the Curriculum Server platform.
+
+Your task is to inspect the existing implementation, identify and remediate the gaps in the approved architecture, implement the necessary application and infrastructure changes, and provide verifiable evidence of completion.
+
+This is an implementation and remediation exercise, not a greenfield rebuild.
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Google Cloud project: "curious-subject-477114-e4"
+
+Project number: "797788066041"
+
+Primary region: "europe-west1"
+
+Use the latest authoritative repository state and the current approved architecture. Do not assume that previous assistant reports, documentation, proposed resources or test simulations establish that something is currently implemented or deployed.
+
+---
+
+PART 1 — GOVERNANCE AND IMPLEMENTATION RULES
+
+1.1 Establish the actual baseline first
+
+Before changing anything:
+
+1. Identify the current Git branch and commit SHA.
+2. Confirm the latest authoritative "main" branch state.
+3. Inspect the current IAM architecture, Cloud Build configuration, Cloud Run services, service accounts, database governance code, migrations, application routes and tests.
+4. Compare the existing implementation against the requirements in this prompt.
+5. Identify any differences between:
+   - Existing repository implementation.
+   - Documented architecture.
+   - Current Google Cloud resources.
+   - Actual database resources and permissions.
+   - Proposed but unimplemented infrastructure.
+
+Do not assume that a resource exists merely because a configuration file references it.
+
+Do not assume that a successful unit test proves a live cloud integration.
+
+1.2 Mandatory approval boundaries
+
+You may inspect, analyse, write an implementation plan, identify defects and prepare code changes.
+
+However, do not perform any of the following without explicit human approval:
+
+- Create, delete or modify Google Cloud infrastructure.
+- Create or modify Cloud SQL instances or databases.
+- Change IAM permissions or service-account roles.
+- Create or modify Cloud Run services, jobs, triggers or workflows.
+- Modify production secrets or rotate credentials.
+- Run production database migrations.
+- Provision school databases or customer infrastructure.
+- Activate production Scheduler jobs or Cloud Tasks dispatch.
+- Enable production TRCN verification against an external regulator.
+- Deploy new production revisions.
+- Commit or push repository changes.
+
+For every proposed live mutation, state the exact resource, intended change, principal, permission, purpose and expected impact.
+
+Use least privilege. Do not grant broad project-level roles when a narrower resource-level permission is sufficient.
+
+1.3 Implementation discipline
+
+- Preserve existing working functionality.
+- Prefer small, reversible changes.
+- Reuse existing services, domain logic, database abstractions and event infrastructure.
+- Do not introduce duplicate attendance engines, acquisition engines, provisioning orchestrators or identity systems.
+- Do not create mock implementations and represent them as production integrations.
+- Do not mark a feature complete until its required tests and evidence exist.
+- Keep a clear distinction between implemented, tested, deployed and operational.
+
+---
+
+PART 2 — AUTHORITATIVE DATABASE ARCHITECTURE AND CLOUD RUN CONNECTIVITY
+
+This is a foundational requirement. Resolve the database architecture and runtime connectivity before implementing dependent platform workflows.
+
+2.1 Enforce the three database allocation rules
+
+The platform must use the following allocation:
+
+Workload| Authoritative database
+Central Curriculum Server and unified-backend platform data| Existing Supabase PostgreSQL
+Shared school instances| Existing Supabase PostgreSQL allocation
+Standalone school instances using dedicated databases| EastForte dedicated Cloud SQL PostgreSQL instance
+SCME secrets and cryptographic management| Separate dedicated SCME Cloud SQL PostgreSQL instance
+
+There must be exactly two EastForte-managed Cloud SQL instances for the two Cloud SQL workloads:
+
+1. Curriculum Flow standalone-school database infrastructure.
+2. SCME database infrastructure.
+
+Do not create a third Cloud SQL instance.
+
+Do not move the central Curriculum Server database from Supabase to Cloud SQL.
+
+Do not put SCME data on the standalone-school instance.
+
+Do not put standalone-school databases on the SCME instance.
+
+Customer-owned dedicated infrastructure must continue to use the appropriate customer-owned GCP project and must not be silently allocated to EastForte's two platform instances.
+
+2.2 Resolve the existing Cloud SQL resource identity discrepancy
+
+The repository contains competing historical names:
+
+- "curriculum-postgres-prod"
+- "curriculum-postgres-primary"
+- "curriculum-scme-postgres"
+
+The intended canonical allocation is:
+
+- Standalone school Cloud SQL: "curriculum-postgres-primary" (provisional until live verification).
+- SCME Cloud SQL: "curriculum-scme-postgres".
+
+Do not treat these proposed names as proof that the instances exist.
+
+The earlier Cloud SQL inventory did not establish whether the AI Studio-created instance was absent, inaccessible due to IAM, or deployed in another project or under another Google account.
+
+Therefore:
+
+1. Verify the active Google Cloud account.
+2. Verify the active project.
+3. Establish which identity and project AI Studio used for the original Cloud SQL deployment.
+4. Inspect Cloud SQL list and describe permissions.
+5. Inspect existing Cloud SQL instances in the confirmed project.
+6. Establish the actual instance names, connection names, regions, database versions, network configuration and service-account access.
+7. Reconcile the findings with the canonical registry and existing infrastructure documentation.
+
+If the inventory is empty, distinguish a genuinely empty inventory from a permission error.
+
+Do not infer that the instance does not exist merely because the current account cannot see it.
+
+Do not create another instance to work around an unresolved access problem.
+
+Produce an explicit discrepancy report and request approval for any required IAM correction or resource change.
+
+2.3 Wire unified-backend to central Supabase PostgreSQL
+
+The "unified-backend" Cloud Run service must connect to the existing central Supabase PostgreSQL database.
+
+Inspect and correct:
+
+- Database connection configuration.
+- Secret references.
+- Runtime environment variables.
+- Connection pooling.
+- TLS configuration.
+- Database health checks.
+- Migration configuration.
+- Database provider selection.
+- Runtime service-account permissions.
+
+Use the existing Supabase architecture:
+
+- PostgreSQL 17.
+- Supavisor transaction pooling for application runtime.
+- Runtime port 6543 with TLS verification.
+- Migration connection on port 5432 where required.
+- "PG_POOL_MAX=3", subject to existing validated application requirements.
+- Existing central database allocation and secrets.
+
+Use Secret Manager references or the approved secret-vault integration. Never hardcode database credentials in source code, Dockerfiles, build arguments, logs or repository configuration.
+
+Do not create a replacement central database.
+
+Verify that unified-backend can establish a real authenticated database connection and perform an appropriately scoped health/readiness check.
+
+2.4 Wire unified-backend to standalone-school Cloud SQL
+
+The unified-backend must also support the dedicated Cloud SQL PostgreSQL database allocation for standalone school instances.
+
+This is a separate database provider and must not replace the central Supabase connection.
+
+Implement or correct the database provider and tenant routing logic so that:
+
+- Central platform data remains on Supabase.
+- Shared school databases remain on their approved Supabase allocation.
+- Standalone schools assigned dedicated databases use the EastForte standalone-school Cloud SQL instance.
+- Customer-owned dedicated school databases use the customer's approved Cloud SQL infrastructure.
+- SCME resources are rejected by all non-SCME database provisioning and routing paths.
+
+Use explicit, approved database allocation records. Never determine a database provider by guessing from a tenant name or database hostname.
+
+Ensure that tenant isolation, database ownership, provisioning approval and connection lifecycle are enforced.
+
+Review "server/tenantDatabaseProvisioner.ts" and the canonical database governance implementation. Correct any conflicting provider defaults or validation rules.
+
+The application must be able to distinguish the central platform database connection from individual school database connections.
+
+Do not route all school requests through one shared database merely because unified-backend has a central Supabase connection.
+
+Implement connection pooling and lifecycle management that prevent uncontrolled creation of database pools or connection exhaustion.
+
+2.5 Wire SCME Cloud Run to its dedicated Cloud SQL database
+
+The "curriculum-scme" Cloud Run service must connect to its own dedicated Cloud SQL PostgreSQL instance.
+
+Expected allocation:
+
+- Instance: "curriculum-scme-postgres".
+- Database: "curriculum_scme".
+- PostgreSQL: version 17.
+- Project: "curious-subject-477114-e4".
+- Region: "europe-west1".
+
+These are intended canonical values and must be checked against live resources before activation.
+
+SCME must remain an isolated central secrets-management and cryptographic authority.
+
+Enforce:
+
+- Dedicated SCME database.
+- Dedicated runtime service account.
+- Private connectivity according to the approved SCME network architecture.
+- Encrypted database connections.
+- No public database exposure.
+- Approved Secret Manager references.
+- Appropriate backups, point-in-time recovery and deletion protection.
+- Separate migration and runtime connection credentials.
+- Narrow database privileges.
+
+The SCME runtime service account must not receive unnecessary access to unrelated school databases.
+
+The standalone-school runtime must not receive access to SCME databases.
+
+The central unified-backend must call SCME through the approved Google OIDC service-to-service authentication path.
+
+Do not enable direct frontend or school-instance access to SCME.
+
+The SCME service must remain undeployed or inactive until its OIDC configuration, audience, caller identity, database connection and required secrets have been verified.
+
+Do not claim SCME is operational merely because its Cloud Run service resource exists.
+
+2.6 Database migrations and verification
+
+Establish a safe migration strategy for each database allocation.
+
+Verify:
+
+- Migration ordering.
+- Migration ownership.
+- Migration idempotency.
+- Schema compatibility.
+- Rollback or forward-recovery strategy.
+- Database permissions.
+- Connection pool behaviour.
+- Runtime health checks.
+- No cross-database migration leakage.
+
+Do not execute production migrations without explicit approval.
+
+Prepare a database connectivity test matrix covering:
+
+1. unified-backend → central Supabase.
+2. unified-backend → standalone-school Cloud SQL.
+3. unified-backend → customer-owned Cloud SQL, using an appropriately isolated test environment.
+4. SCME → dedicated SCME Cloud SQL.
+5. unified-backend → SCME through Google OIDC.
+6. Rejection of unauthorised cross-allocation access.
+
+---
+
+PART 3 — ASAM/TDAA DURABLE ATTENDANCE FOUNDATION
+
+After the database architecture and connection contracts have been inspected and reconciled, perform the recommended ASAM/TDAA implementation check.
+
+ASAM/TDAA belongs to the school-instance Curriculum Flow / School Administration Suite.
+
+It is not an individual Teacher's Suite attendance feature.
+
+3.1 Audit the existing ASAM implementation
+
+Inspect and reconcile:
+
+- "server/asam/asamAttendanceService.ts"
+- "server/attendance/deviceIngestionService.ts"
+- "server/attendance/deviceIngestionRoutes.ts"
+- Migration "102_asam_tdaa_staff_attendance.sql"
+- Existing attendance routes and schemas.
+- Existing device authentication and event persistence.
+- Existing notification and outbox infrastructure.
+- Tests covering the ASAM/TDAA workflow.
+
+Determine whether the current ASAM domain logic is still backed by in-memory Maps and arrays while the device ingestion implementation uses PostgreSQL.
+
+Do not build a second attendance event pipeline.
+
+Identify the authoritative event ingestion and persistence path and connect the ASAM domain logic to it.
+
+3.2 Implement durable ASAM persistence
+
+The attendance engine must use PostgreSQL as its durable source of truth.
+
+Persist:
+
+- Staff attendance identities.
+- Registered and paired devices.
+- Device ownership and school association.
+- Attendance sessions.
+- Geofence events.
+- Workstation activation events.
+- Attendance verification decisions.
+- Exeat and authorised off-site records.
+- Exceptions and violations.
+- Event reconciliation records.
+- Audit evidence.
+- Relevant attendance status transitions.
+
+Replace production reliance on in-memory attendance state with durable database-backed repositories.
+
+Ensure that school-level isolation and authorisation are enforced at the database and application layers.
+
+Do not remove useful existing domain logic merely to replace it with a new implementation.
+
+3.3 Preserve the approved twin-device attendance model
+
+The accepted model includes:
+
+1. A fixed, school-controlled workstation or tablet.
+2. A staff member's paired personal mobile phone.
+3. Mobile geofencing to detect arrival and departure.
+4. Workstation activation and device pairing evidence.
+5. Reconciliation of both device signals before making authoritative attendance decisions.
+
+Neither the personal phone nor the workstation alone should automatically be treated as conclusive proof of attendance.
+
+The engine must support explicit states, including:
+
+- Arrived.
+- Workstation activated.
+- Verified.
+- Authorised off-site.
+- Pending reconciliation.
+- Violation.
+- Breach.
+- Closed.
+
+A phone leaving the approved school geofence during working hours must be reconciled against an approved sign-out, exeat or other authorised off-site record.
+
+Fingerprint verification remains optional and configurable by each school. It must supplement, not replace, the baseline event-based attendance model.
+
+3.4 Attendance security and reliability
+
+Preserve and test:
+
+- Device HMAC authentication.
+- Nonce and replay protection.
+- Signed event evidence.
+- Device pairing integrity.
+- Timestamp validation.
+- Offline event capture and later reconciliation.
+- Duplicate-event idempotency.
+- Immutable attendance evidence.
+- School-level authorisation.
+- Audit trails.
+- Secure device revocation and replacement.
+
+Inspect the discrepancy between the documented canonical endpoints and the actual route implementation.
+
+Verify or implement the required endpoints:
+
+- "POST /api/v1/attendance/device-events"
+- "POST /api/v1/attendance/device-events/batch"
+- "GET /api/v1/attendance/register"
+
+Do not report an endpoint as operational unless it is mounted, authorised, tested and connected to durable persistence.
+
+3.5 ASAM acceptance tests
+
+Before proceeding to attendance event distribution, demonstrate:
+
+- Attendance events survive service restarts.
+- Duplicate events do not create duplicate attendance records.
+- Invalid signatures are rejected.
+- Replayed nonces are rejected.
+- Unpaired or revoked devices cannot submit authoritative events.
+- School A cannot access School B attendance records.
+- Offline events reconcile correctly.
+- Exeat and authorised off-site events are correctly reconciled.
+- The twin-device model produces the expected attendance state transitions.
+- Optional fingerprint verification does not become a mandatory dependency.
+
+Produce a report identifying any remaining ASAM gaps.
+
+---
+
+PART 4 — TRANSACTIONAL OUTBOX, PUB/SUB AND CMAG ATTENDANCE DISTRIBUTION
+
+Do not deploy Pub/Sub infrastructure before the durable attendance foundation and event contracts are established.
+
+4.1 Transactional outbox
+
+Implement a reliable transactional outbox integrated with the authoritative attendance database.
+
+An attendance state change and its corresponding notification/event intent must be committed atomically.
+
+The outbox must support:
+
+- Unique event identifiers.
+- Event types and schema versions.
+- School and staff references.
+- Creation timestamps.
+- Dispatch status.
+- Retry counts.
+- Lease or claim ownership.
+- Error records.
+- Idempotency.
+- Dead-letter or terminal failure handling.
+
+Do not publish an event before its source database transaction commits.
+
+Do not treat Pub/Sub as the authoritative attendance database.
+
+4.2 Pub/Sub publisher and consumer architecture
+
+Implement an outbox dispatcher that publishes committed events to appropriate Pub/Sub topics.
+
+Create separate, independently deployable consumers where appropriate.
+
+The architecture must support:
+
+- Attendance event distribution.
+- CMAG notification delivery.
+- WhatsApp delivery orchestration.
+- Retry and failure handling.
+- Duplicate delivery protection.
+- Event tracing and observability.
+
+Use narrow publisher and subscriber permissions.
+
+Do not grant all application service accounts unrestricted Pub/Sub access.
+
+Do not create unnecessary topics or subscriptions. Derive the final topic and subscription inventory from actual event contracts and consumer responsibilities.
+
+4.3 CMAG integration
+
+Connect committed attendance events to CMAG through an independent consumer.
+
+CMAG must receive only the event information needed for authorised notification processing.
+
+Preserve school communication policies, consent, recipient permissions and existing WhatsApp provider integrations.
+
+Do not send a WhatsApp notification directly from the attendance database transaction.
+
+Verify delivery, retry, failure and duplicate-suppression behaviour.
+
+The notification consumer must not be able to alter authoritative attendance records.
+
+---
+
+PART 5 — NERDC CURRICULUM ACQUISITION PRODUCTION EXECUTION
+
+Preserve the existing curriculum acquisition engine. The objective is to activate its production execution infrastructure, not rebuild it.
+
+5.1 Inspect the existing engine
+
+Inspect:
+
+- "src/services/nerdcAnnualUpdateWorker.ts"
+- "server/serverNerdcUpdateManager.ts"
+- The newer PostgreSQL acquisition store.
+- Migration "091".
+- Acquisition job APIs.
+- Document retrieval and storage.
+- Version comparison and editorial approval.
+- Retry, lease and recovery mechanisms.
+
+Distinguish the newer PostgreSQL-backed acquisition engine from older local JSON-based job state.
+
+The PostgreSQL acquisition store must remain the authoritative state of the newer engine.
+
+5.2 Cloud Scheduler
+
+Implement a production Cloud Scheduler entry for the annual NERDC acquisition cycle.
+
+Preserve the existing intended annual schedule:
+
+"0 2 15 8 *"
+
+Use an explicitly approved service identity and narrowly scoped invocation permission.
+
+The Scheduler job must start the acquisition cycle through the approved backend endpoint or dedicated worker entrypoint.
+
+Verify timezone assumptions and scheduling behaviour.
+
+Do not assume that an application cron declaration means a Cloud Scheduler resource exists.
+
+5.3 Cloud Tasks dispatch
+
+Implement Cloud Tasks for bounded acquisition work.
+
+The architecture must provide:
+
+- Durable task creation.
+- Idempotency and deduplication.
+- Controlled dispatch rates.
+- Retry policies.
+- Exponential backoff.
+- Task leases or equivalent safe processing controls.
+- Dead-letter and recovery handling.
+- Secure authenticated worker invocation.
+- Monitoring and operational visibility.
+
+Do not create unbounded tasks or run the entire acquisition workload in one long-running HTTP request.
+
+5.4 Production worker activation
+
+Implement or correct the worker entrypoint and deployment configuration.
+
+Verify that:
+
+- The worker can read acquisition jobs from PostgreSQL.
+- Job claiming is concurrency-safe.
+- Failed jobs can resume.
+- Retrieval is limited to approved official sources.
+- Downloaded documents are hashed and versioned.
+- Editorial review remains mandatory.
+- Tenant curriculum is not automatically overwritten.
+- Approved curriculum updates are adopted through controlled school workflows.
+
+Do not automatically publish acquired NERDC material into school instances.
+
+Do not report production activation until the Scheduler, queue, worker, IAM and end-to-end processing have been verified.
+
+---
+
+PART 6 — SCHOOL PROVISIONING SPECIALIST EXECUTION ENGINES AND GOVERNANCE
+
+The platform must preserve the separation of the three specialist execution responsibilities.
+
+6.1 Preserve the specialist engines
+
+Inspect and preserve the existing specialist logic:
+
+- Project Factory: "server/csiime/projectProvisioningWorkflow.ts"
+- Infrastructure Deployer: "server/csiime/gcpInfrastructureExecutionService.ts"
+- Domain Manager: "server/csiime/gcpDomainAdapters.ts"
+
+Do not collapse these into one generic provisioning job.
+
+Each specialist must retain its own responsibilities, execution identity, validation contract and audit trail.
+
+6.2 Independent Cloud Run Job images
+
+The three specialist jobs must each have independent images and runtime contracts.
+
+Required jobs:
+
+1. Project Factory.
+2. Infrastructure Deployer.
+3. Domain Manager.
+
+Inspect and implement the required standalone entrypoints, Dockerfiles, manifests, build definitions and runtime configuration.
+
+Expected entrypoint locations include:
+
+- "apps/jobs/project-factory/index.ts"
+- "apps/jobs/infrastructure-deployer/index.ts"
+- "apps/jobs/domain-manager/index.ts"
+
+Do not use a single shared application image for all three jobs.
+
+Each image must contain only the code and dependencies required by its specialist responsibility.
+
+Each job must have:
+
+- Its own execution contract.
+- Its own runtime configuration.
+- Its own service account.
+- Appropriate resource limits.
+- Health and failure reporting.
+- Structured logs.
+- Traceable execution identifiers.
+- Safe retry behaviour.
+- Input validation.
+- Authorisation checks.
+
+6.3 Payment provisioning separation
+
+Keep the following responsibilities distinct:
+
+- "curriculum-billing-payments" service.
+- Payment-provider provisioning job.
+- Project Factory.
+- Infrastructure Deployer.
+- Domain Manager.
+
+The payment-provider provisioner must not be confused with the billing/payments runtime service or with the three specialist infrastructure jobs.
+
+Inspect its existing Dockerfile, manifest and pipeline before deciding what remediation is needed.
+
+6.4 Reconcile orchestration architecture
+
+Resolve the documented conflict between:
+
+- The four-unit platform integration architecture, which rejects a competing orchestration system.
+- Stage 4 documentation, which describes Cloud Workflows as required.
+
+Establish one authoritative orchestration architecture.
+
+If Cloud Workflows is the approved orchestration layer, use it as the coordinator of the three independent specialist jobs, without duplicating their execution logic.
+
+The orchestration flow must enforce:
+
+1. Approved provisioning request.
+2. Commercial/payment eligibility.
+3. CFIPRE checks.
+4. PIAM authorisation.
+5. Human approval where required.
+6. Project Factory execution.
+7. Infrastructure Deployer execution.
+8. Domain Manager execution.
+9. Verification and completion reporting.
+
+Do not treat an event payload, job parameter or caller assertion as proof of authorisation.
+
+Preserve the existing commercial and security gates.
+
+6.5 Provisioning IAM
+
+Define the exact IAM matrix for:
+
+- Provisioning Agent.
+- Workflow execution identity.
+- Project Factory.
+- Infrastructure Deployer.
+- Domain Manager.
+- Payment-provider provisioner.
+- Cloud Build deployer.
+
+Separate:
+
+- Cloud Build permissions.
+- Service-to-service invocation permissions.
+- Workflow execution permissions.
+- Cloud Run Job execution permissions.
+- Resource-specific GCP provisioning permissions.
+
+Do not use the Compute Engine default service account as a general-purpose deployment identity.
+
+Do not grant broad Editor or Owner roles.
+
+Preserve existing approved service-account identities where appropriate.
+
+Do not create new identities unnecessarily.
+
+---
+
+PART 7 — TRCN AUTHORITATIVE VERIFICATION
+
+The current TRCN implementation must be reviewed because a local service that marks a registration number as verified is not equivalent to verification against the regulator.
+
+7.1 Inspect the existing identity and verification implementation
+
+Inspect:
+
+- "server/teachersSuite/f0TeacherIdentityService.ts"
+- "server/teachersSuite/teachersSuiteRoutes.ts"
+- Migration "100_csuid_and_teachers_suite_bridge.sql"
+- "packages/shared-types/src/teachersSuite.ts"
+- "server/teachersSuite/teachersSuite.test.ts"
+
+Identify any implementation that locally sets a teacher's status to "verified" without receiving and validating an authoritative TRCN response.
+
+Remove any production pathway that can falsely represent a locally accepted registration number as regulator-verified.
+
+7.2 Integrate the official TRCN partner API
+
+Use the official TRCN partner API as the permanent authoritative verification route, subject to TRCN partner onboarding and credential availability.
+
+Official integration reference:
+
+"https://public.trcn.gov.ng/developers/partner-api"
+
+Implement the integration server-side.
+
+Support:
+
+- Approved partner credentials.
+- Secure credential storage.
+- Registration/licence number lookup.
+- API authentication and signing requirements.
+- Signed response validation.
+- Eligibility and licence-status interpretation.
+- Expired, revoked, invalid and not-found outcomes.
+- Idempotency.
+- Correlation IDs.
+- Status-change webhooks where supported.
+- Minimal evidence retention.
+- Reverification and expiry handling.
+- Manual review when the external service is unavailable or inconclusive.
+
+Do not scrape the public register as a substitute for the authorised API.
+
+Do not store unnecessary NIN or sensitive personal data.
+
+7.3 Preserve the two verification routes
+
+Maintain the two intended routes:
+
+Route A — Immediate interim verification
+
+Use the approved manual or existing official-register verification process while partner API access is unavailable.
+
+This route must be clearly labelled as interim and must not falsely claim automated regulator API verification.
+
+Route B — Permanent API verification
+
+Integrate the official TRCN partner API.
+
+The permanent route must become the active default automatically when the API has been configured, authenticated, tested and approved for production use.
+
+Do not activate it merely because an API key has been entered.
+
+Provide a controlled configuration and health check that establishes whether the API route is genuinely operational.
+
+TRCN verification must establish professional credential status only. It must not independently authenticate a teacher or grant access to Teacher's Suite.
+
+---
+
+PART 8 — CSUID, TEACHER-SCHOOL LINKING AND TEACHER'S SUITE IDENTITY FOUNDATION
+
+Implement the missing identity and employment-association foundation without making Teacher's Suite dependent on a school subscription.
+
+8.1 Separate identity, credential and subscription
+
+Preserve the distinction between:
+
+1. Teacher's individual identity.
+2. CSUID identity record.
+3. TRCN professional verification.
+4. Teacher's Suite subscription ownership.
+5. Employment association with a school.
+6. School-instance authorisation.
+7. ASAM/TDAA attendance activation.
+
+These must not be conflated.
+
+TRCN verification is not an authentication mechanism.
+
+School employment is not ownership of a Teacher's Suite subscription.
+
+A school subscription is not a prerequisite for an independently subscribed teacher to use Teacher's Suite.
+
+8.2 Teacher-school association
+
+Implement a verifiable teacher-school association lifecycle.
+
+The association must require:
+
+- An authenticated teacher.
+- A valid CSUID identity.
+- Teacher consent.
+- Employer/school identification.
+- School-side employment verification.
+- Appropriate school authorisation.
+- An auditable activation record.
+
+Support:
+
+- Pending association.
+- Verification.
+- Active employment association.
+- Suspension.
+- Deactivation.
+- Employment termination.
+- Reassignment to another school.
+- Dispute and review.
+
+Prevent duplicate or conflicting active employment associations where policy requires exclusivity.
+
+Do not allow a school to silently claim an individual teacher's identity.
+
+8.3 Preserve Teacher's Suite subscriptions
+
+A Teacher's Suite subscription belongs to the teacher.
+
+Linking a subscription to an employer school must not transfer subscription ownership.
+
+If employment ends:
+
+- Deactivate the employment association.
+- Remove the teacher's access to the former employer's school-specific privileges.
+- Preserve the teacher's individual subscription and Teacher's Suite access for the remaining subscription period.
+- Preserve the teacher's personal content and identity records according to retention policy.
+
+Do not delete or cancel a teacher's personal subscription merely because the teacher leaves a school.
+
+8.4 ASAM activation and deactivation
+
+When a teacher-school employment association is verified and activated:
+
+- Link the teacher's verified identity to the authorised school instance.
+- Activate the applicable ASAM/TDAA staff attendance relationship.
+- Register or reconcile the teacher's eligible attendance-device association according to school policy.
+
+When the employment association is suspended or terminated:
+
+- Deactivate the school-specific ASAM/TDAA relationship.
+- Revoke the former school's authority to collect new attendance evidence for that employment relationship.
+- Preserve historical attendance records and audit evidence.
+- Preserve the teacher's independent Teacher's Suite subscription.
+
+Do not let Teacher's Suite attendance functionality become a substitute for school-instance ASAM/TDAA.
+
+8.5 Database and API integrity
+
+Implement the necessary CSUID membership, school-employment association and audit schema using migrations.
+
+Ensure:
+
+- Referential integrity.
+- Tenant isolation.
+- Explicit consent records.
+- Idempotent association operations.
+- Auditable state transitions.
+- Role-based authorisation.
+- Historical record preservation.
+- Secure account recovery and identity reconciliation.
+
+Do not create a parallel identity system if the existing CSUID foundation can be extended safely.
+
+---
+
+PART 9 — TESTING AND END-TO-END ACCEPTANCE
+
+After the implementation work, run a structured verification programme.
+
+9.1 Automated tests
+
+Run relevant:
+
+- Unit tests.
+- Integration tests.
+- Database migration tests.
+- API route tests.
+- Authentication and authorisation tests.
+- Tenant-isolation tests.
+- Event idempotency tests.
+- Outbox and Pub/Sub tests.
+- Worker retry and recovery tests.
+- Cloud Run Job contract tests.
+- TRCN integration tests using controlled fixtures.
+- Teacher-school association lifecycle tests.
+- ASAM/TDAA end-to-end tests.
+
+Do not use mock TRCN responses as evidence of live regulator verification.
+
+Clearly label tests that use mocks, emulators or test environments.
+
+9.2 Database acceptance
+
+Demonstrate that:
+
+- Central unified-backend data uses Supabase.
+- Shared school data uses its approved Supabase allocation.
+- Dedicated standalone-school data uses the standalone-school Cloud SQL allocation.
+- SCME uses its own isolated Cloud SQL database.
+- Unauthorised cross-database access is rejected.
+- Runtime connections use the approved service identities and secret references.
+
+9.3 Runtime and infrastructure acceptance
+
+Verify, where authorised:
+
+- Cloud Run service readiness.
+- Cloud SQL connectivity.
+- Supabase connectivity.
+- OIDC authentication.
+- Service-account permissions.
+- Scheduler activation.
+- Cloud Tasks dispatch.
+- Pub/Sub publication and consumption.
+- Independent job image execution.
+- Workflow execution.
+- Worker health and recovery.
+
+Do not activate live resources without the necessary approvals.
+
+9.4 ASAM final acceptance check
+
+Perform a final ASAM/TDAA check after the database and identity dependencies have been reconciled.
+
+Confirm that:
+
+- The ASAM domain logic is backed by durable PostgreSQL persistence.
+- The authoritative attendance event pipeline is connected.
+- The twin-device attendance model is enforced.
+- Offline reconciliation works.
+- Optional fingerprint verification remains optional.
+- Teacher-school association activates and deactivates school attendance relationships correctly.
+- Attendance evidence is retained after employment termination.
+- Attendance event distribution is reliable and does not modify authoritative attendance records.
+
+Produce a separate ASAM acceptance report listing passed checks, failed checks and outstanding blockers.
+
+---
+
+PART 10 — REQUIRED IMPLEMENTATION DELIVERABLES
+
+At completion, produce the following:
+
+Deliverable A — Baseline and gap report
+
+For each workstream, state:
+
+- Existing implementation.
+- Exact gap.
+- Relevant source files.
+- Relevant database migrations.
+- Required changes.
+- Dependencies.
+- Security implications.
+
+Deliverable B — Database and IAM architecture report
+
+Provide:
+
+- Final database allocation matrix.
+- Verified Cloud SQL instance identities.
+- Supabase connection configuration.
+- Cloud Run-to-database connectivity map.
+- Service-account IAM matrix.
+- Secret-reference inventory.
+- OIDC caller and audience matrix.
+- Unresolved access or resource discrepancies.
+
+Deliverable C — Implementation record
+
+For every change, state:
+
+- Files created.
+- Files modified.
+- Migrations created.
+- Tests added or changed.
+- Existing behaviour preserved.
+- Validation performed.
+
+Do not describe proposals as implemented changes.
+
+Deliverable D — Infrastructure deployment plan
+
+List all required GCP changes separately from repository changes.
+
+For each change, specify:
+
+- Resource.
+- Current observed state.
+- Proposed state.
+- Principal.
+- Required permission.
+- Region.
+- Dependencies.
+- Risk.
+- Rollback or recovery procedure.
+- Approval required.
+
+Deliverable E — Acceptance evidence
+
+Provide actual test outputs, deployment evidence, service readiness evidence and integration verification.
+
+Classify each item as:
+
+- "IMPLEMENTED"
+- "TESTED"
+- "DEPLOYED"
+- "OPERATIONAL"
+- "BLOCKED"
+- "PENDING APPROVAL"
+
+Do not use these terms interchangeably.
+
+---
+
+PART 11 — EXECUTION ORDER
+
+Implement in dependency order:
+
+Phase 0 — Baseline and governance
+
+- Inspect repository, IAM architecture and live resource visibility.
+- Resolve database allocation and instance identity discrepancies.
+- Produce the initial gap report.
+
+Phase 1 — Database and runtime connectivity
+
+- Wire unified-backend to central Supabase.
+- Implement standalone-school Cloud SQL provider connectivity and routing.
+- Wire SCME to its separate Cloud SQL database.
+- Validate IAM, secrets and OIDC contracts.
+
+Phase 2 — ASAM/TDAA durable foundation
+
+- Reconcile the existing attendance services.
+- Connect ASAM to durable PostgreSQL persistence.
+- Validate the authoritative event pipeline.
+- Run the ASAM acceptance tests.
+
+Phase 3 — Attendance event distribution
+
+- Implement transactional outbox dispatch.
+- Connect Pub/Sub.
+- Implement the independent CMAG consumer.
+
+Phase 4 — NERDC execution infrastructure
+
+- Activate Scheduler configuration.
+- Implement Cloud Tasks dispatch.
+- Complete production worker entrypoint and runtime contracts.
+- Validate recovery and editorial controls.
+
+Phase 5 — Provisioning execution remediation
+
+- Build independent specialist job images.
+- Implement their runtime contracts.
+- Reconcile orchestration architecture.
+- Enforce PIAM, CFIPRE, commercial and human approval gates.
+
+Phase 6 — TRCN and teacher identity
+
+- Implement authoritative TRCN integration.
+- Preserve the interim verification route.
+- Complete CSUID membership and teacher-school association.
+- Implement Teacher's Suite subscription preservation.
+- Connect employment association lifecycle to ASAM activation/deactivation.
+
+Phase 7 — Final integration and acceptance
+
+- Run all automated tests.
+- Run end-to-end integration tests.
+- Perform the final ASAM/TDAA acceptance check.
+- Produce the consolidated implementation and deployment reports.
+
+---
+
+FINAL INSTRUCTION
+
+Proceed systematically. Do not stop at producing recommendations when an approved repository-level implementation can safely be completed.
+
+However, do not cross the explicit approval boundaries for live cloud changes, production migrations, IAM modifications, external regulator activation or deployment.
+
+If a live resource cannot be inspected because of missing permissions, report the exact permission and identity required. Do not guess, create replacement resources or claim the resource is missing.
+
+If an architecture conflict exists, resolve it against the latest explicit user decisions and document the reconciliation before implementing dependent components.
+
+If a dependency is unavailable, continue with independent repository-level work where safe, but clearly identify the blocked integration and its prerequisites.
+
+The final objective is a coherent, secure and operational Curriculum Server platform in which the database architecture, IAM, ASAM/TDAA, event distribution, NERDC acquisition, school provisioning, TRCN verification and Teacher's Suite identity lifecycle work together without duplicate systems, cross-tenant leakage or unapproved infrastructure changes.
+
+Begin with Phase 0. Present the baseline findings and exact implementation plan before any irreversible or live infrastructure action.
