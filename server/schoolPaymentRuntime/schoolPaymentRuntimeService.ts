@@ -13,7 +13,7 @@ import {
   type SchoolPaymentRuntimeRetryPolicy,
   type SchoolPaymentRuntimeTransactionSnapshot
 } from '../../packages/shared-types/src/schoolPaymentRuntime';
-import type { PaymentProviderCredentialBundle, SecretManager } from '../paymentProviderProvisioning';
+import type { PaymentProviderCredentialBundle, SecretManager } from '../security/googleRuntimeAuth';
 import type {
   ScmeRuntimeCredentialAccessRequest,
   ScmeRuntimeCredentialLeaseMetadata

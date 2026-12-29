@@ -45,7 +45,7 @@ import {
 import {
   GoogleRuntimeTokenProvider,
   type RuntimeTokenProvider
-} from '../../server/paymentProviderProvisioning';
+} from '../../server/security/googleRuntimeAuth';
 import {
   GoogleCloudRunJobsV2Orchestrator,
   SchoolInstancePaymentProvisioningService,

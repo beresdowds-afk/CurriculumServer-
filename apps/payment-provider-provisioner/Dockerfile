@@ -1,6 +1,6 @@
 # Payment Provider Provisioner - Cloud Run Job Production Dockerfile
 # Builds and runs ONLY the standalone Cloud Run Job entrypoint (dist/payment-provisioner.mjs)
-# referenced by deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml.
+# (Legacy Phase 4 deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml retired).
 
 FROM node:22-alpine AS builder
 

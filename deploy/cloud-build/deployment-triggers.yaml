@@ -236,7 +236,7 @@ triggers:
       - server/scme/**
       - server/authorization/**
       - server/db/**
-      - server/paymentProviderProvisioning.ts
+      - server/security/googleRuntimeAuth.ts
       - server/storageAndDatabaseManager.ts
       - server/tenantTokenService.ts
       - packages/**

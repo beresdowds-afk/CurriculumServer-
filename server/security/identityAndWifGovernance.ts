@@ -228,10 +228,10 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     serviceAccountEmail: `payment-prov-job-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
     category: 'job',
     lifecycleStatus: 'established_job_runtime',
-    ownedWorkload: 'Cloud Run Job: curriculum-payment-provider-provisioner',
-    canonicalManifestPath: 'deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml',
+    ownedWorkload: 'Cloud Run Job: curriculum-payment-provider-provisioner (legacy Phase 4 job manifest retired)',
+    canonicalManifestPath: null,
     canonicalWorkflowPath: null,
-    leastPrivilegeBoundary: 'Scoped payment provider onboarding job identity.',
+    leastPrivilegeBoundary: 'Scoped payment provider onboarding job identity; isolated from school-instance-payment-provisioning and per-school runtime jobs.',
     deletionPolicy: 'PROTECTED — established job runtime identity.'
   },
   {
@@ -565,11 +565,6 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
       file: 'deploy/cloud-run/unified-backend-service.yaml',
       serviceName: 'unified-backend',
       expectedSa: CANONICAL_BACKEND_SA
-    },
-    {
-      file: 'deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml',
-      serviceName: 'curriculum-payment-provider-provisioner',
-      expectedSa: `payment-prov-job-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`
     },
     {
       file: 'deploy/cloud-run/school-instance-payment-provisioning-service.yaml',

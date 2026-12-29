@@ -5,7 +5,7 @@ import type {
 } from '../../packages/shared-types/src/apiContracts';
 import type { DatabasePool } from '../db/postgres';
 import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
-import type { ProvisioningResult } from '../paymentProviderProvisioning';
+import type { ProvisioningResult } from './providerOnboardingContract';
 import { createSignedProvisioningContract } from './liveProviderAdapters';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

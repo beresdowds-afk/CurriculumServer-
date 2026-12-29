@@ -2,7 +2,7 @@
  * CS-SCME — Generalized Google Cloud Secret Manager Adapter
  *
  * Composes `GoogleSecretManager` and `GoogleRuntimeTokenProvider` from
- * `server/paymentProviderProvisioning.ts` using workload identity (ADC / metadata server).
+ * `server/security/googleRuntimeAuth.ts` using workload identity (ADC / metadata server).
  *
  * Security Invariants:
  *  - ZERO hardcoded GCP project IDs or secret names; all project scoping is injected from config.
@@ -18,7 +18,7 @@ import {
   GoogleSecretManager,
   type RuntimeTokenProvider,
   type SecretManager
-} from '../paymentProviderProvisioning';
+} from '../security/googleRuntimeAuth';
 import { ScmeError } from './scmeErrors';
 
 export type SecretManagerVersionState = 'ENABLED' | 'DISABLED' | 'DESTROYED';

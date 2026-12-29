@@ -446,7 +446,7 @@ export const PAYMENT_PROVIDER_CONNECTIVITY_TEMPLATE: ProvisionableFeatureTemplat
     'Rotate or disable tenant Secret Manager secret version and mark billing provider account suspended.'
   ],
   healthChecks: ['GET /api/v1/payment-connectivity/providers', 'secret_manager_tenant_scope_guard', 'cipa_signed_dispatch_guard'],
-  acceptanceTests: ['server/paymentProviderProvisioning.test.ts', 'server/paymentConnectivity/paymentConnectivity.test.ts'],
+  acceptanceTests: ['server/schoolPaymentProvisioning/schoolInstancePaymentProvisioning.test.ts', 'server/paymentConnectivity/paymentConnectivity.test.ts'],
   productionReadinessRequirements: [
     'PIAM human approval enforced on every onboarding/rotation/revocation',
     'Cross-tenant Secret Manager references strictly rejected',

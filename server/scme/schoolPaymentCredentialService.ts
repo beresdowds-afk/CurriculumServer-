@@ -43,7 +43,7 @@ import type {
   ScmeRuntimeCredentialAccessRequest,
   ScmeRuntimeCredentialLeaseMetadata
 } from '../../packages/shared-types/src/schoolPaymentCredentials';
-import type { PaymentProviderCredentialBundle } from '../paymentProviderProvisioning';
+import type { PaymentProviderCredentialBundle } from '../security/googleRuntimeAuth';
 import { createSchoolPaymentRuntimeAdapters, type SchoolPaymentRuntimeAdapters } from '../schoolPaymentRuntime/schoolPaymentRuntimeAdapters';
 import { inTransaction, type DatabasePool } from '../db/postgres';
 import { applyControlPlaneContextIfConfigured } from '../db/tenantContext';

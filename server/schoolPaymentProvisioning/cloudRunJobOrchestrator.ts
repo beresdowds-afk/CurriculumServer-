@@ -20,7 +20,7 @@
 
 import type { SchoolPaymentRuntimeJobSpecSnapshot } from '../../packages/shared-types/src/schoolPaymentProvisioning';
 import type { PaymentProviderEnvironment } from '../../packages/shared-types/src/schoolPaymentCredentials';
-import type { RuntimeTokenProvider } from '../paymentProviderProvisioning';
+import type { RuntimeTokenProvider } from '../security/googleRuntimeAuth';
 import { SchoolPaymentProvisioningServiceError } from './contractValidator';
 
 const PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;

@@ -7,7 +7,7 @@ import {
   GoogleRuntimeTokenProvider,
   GoogleSecretManager,
   type SecretManager
-} from '../paymentProviderProvisioning';
+} from '../security/googleRuntimeAuth';
 import {
   InMemorySchoolIdentityBindingRegistry,
   SchoolPaymentRuntimeIdentityResolver,

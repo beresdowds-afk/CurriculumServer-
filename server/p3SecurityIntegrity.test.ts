@@ -418,7 +418,7 @@ test('P3.2 & P3.3 Security: WIF trust-chain validation, Deployer IAM least-privi
     true,
     `Repository identity/workflow audit failed:\n${repoAudit.violations.join('\n')}`
   );
-  assert.equal(repoAudit.checkedManifests.length, 5);
+  assert.equal(repoAudit.checkedManifests.length, 4);
   const csManifest = repoAudit.checkedManifests.find(m => m.serviceName === 'curriculum-server');
   assert.equal(csManifest?.manifestServiceAccount, CANONICAL_CS_FRONTEND_SA);
   assert.equal(csManifest?.immutableImageDigest, true);
@@ -565,7 +565,7 @@ test('Controlled Frontend SA Migration: cs-frontend-runtime least-privilege, wor
     'curriculum-server-service.yaml',
     'curriculum-flow-service.yaml',
     'unified-backend-service.yaml',
-    'curriculum-payment-provider-provisioner-job.yaml'
+    'school-instance-payment-provisioning-service.yaml'
   ]) {
     const manifestText = fs.readFileSync(
       path.join(process.cwd(), 'deploy', 'cloud-run', manifestName),

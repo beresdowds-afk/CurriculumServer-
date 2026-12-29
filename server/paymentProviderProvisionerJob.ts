@@ -1,10 +1,12 @@
 import type { SchoolPaymentProviderProvisioningContract } from '../packages/shared-types/src/apiContracts';
 import {
-  AuthenticatedBillingPaymentsClient,
   GoogleRuntimeTokenProvider,
-  GoogleSecretManager,
+  GoogleSecretManager
+} from './security/googleRuntimeAuth';
+import {
+  AuthenticatedBillingPaymentsClient,
   PaymentProviderProvisioningService
-} from './paymentProviderProvisioning';
+} from './paymentConnectivity/providerOnboardingContract';
 import { createLivePaymentProviderAdapters } from './paymentConnectivity/liveProviderAdapters';
 
 async function runProvisionerJob(): Promise<void> {

@@ -11,7 +11,7 @@ import type { SchoolPaymentProvider } from '../../packages/shared-types/src/apiC
 import {
   paymentProviderSecretName,
   type SecretManager
-} from '../paymentProviderProvisioning';
+} from '../security/googleRuntimeAuth';
 import {
   SCHOOL_PAYMENT_RUNTIME_PER_SCHOOL_IAM_TEMPLATE,
   validateIamSpecificationRegistry
@@ -950,7 +950,7 @@ test('architecture: preserves workload separation, IAM registry validity, Docker
     r.serviceAccountEmail.startsWith('payment-prov-job-runtime@')
   );
   assert.ok(provRow);
-  assert.equal(provRow?.canonicalManifestPath, 'deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml');
+  assert.equal(provRow?.canonicalManifestPath, null);
 
   // Logical pattern enforces unique per-school SA and zero provisioner key
   assert.equal(SCHOOL_PAYMENT_RUNTIME_LOGICAL_WORKLOAD_PATTERN.sharedAcrossSchoolsAllowed, false);

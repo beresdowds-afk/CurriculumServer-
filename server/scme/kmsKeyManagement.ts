@@ -9,8 +9,8 @@
  */
 
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import type { RuntimeTokenProvider } from '../paymentProviderProvisioning';
-import { GoogleRuntimeTokenProvider } from '../paymentProviderProvisioning';
+import type { RuntimeTokenProvider } from '../security/googleRuntimeAuth';
+import { GoogleRuntimeTokenProvider } from '../security/googleRuntimeAuth';
 import { ScmeError } from './scmeErrors';
 
 const KMS_KEY_RESOURCE_PATTERN =

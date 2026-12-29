@@ -10,7 +10,7 @@ import {
   PaymentConnectivityError,
   PaymentConnectivityService
 } from './paymentConnectivityService';
-import { PaymentProviderProvisioningService } from '../paymentProviderProvisioning';
+import { PaymentProviderProvisioningService } from './providerOnboardingContract';
 import { createVerifiedTenantPrincipal } from '../db/tenantContext';
 import type { DatabasePool } from '../db/postgres';
 import type { SchoolPaymentProviderProvisioningContract } from '../../packages/shared-types/src/apiContracts';

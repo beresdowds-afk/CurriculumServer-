@@ -24,7 +24,7 @@ import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import { GoogleRuntimeTokenProvider, type RuntimeTokenProvider } from '../../server/paymentProviderProvisioning';
+import { GoogleRuntimeTokenProvider, type RuntimeTokenProvider } from '../../server/security/googleRuntimeAuth';
 import type { GoogleServiceIdentity } from '../../server/authorization/googleServiceIdentity';
 import { createAuthorizationMiddleware, type AuthorizationMiddleware } from '../../server/authorization/middleware';
 import { AuthorizationRepository } from '../../server/authorization/authorizationRepository';

@@ -14,8 +14,8 @@
  */
 
 import crypto from 'node:crypto';
-import type { RuntimeTokenProvider } from '../paymentProviderProvisioning';
-import { GoogleRuntimeTokenProvider } from '../paymentProviderProvisioning';
+import type { RuntimeTokenProvider } from './googleRuntimeAuth';
+import { GoogleRuntimeTokenProvider } from './googleRuntimeAuth';
 import type { DatabasePool } from '../db/postgres';
 import { inTransaction } from '../db/postgres';
 import { applyControlPlaneContextIfConfigured } from '../db/tenantContext';

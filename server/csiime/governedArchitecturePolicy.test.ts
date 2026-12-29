@@ -413,7 +413,7 @@ test('15.4: shell governance uses explicit allowlist (no keyword regex) and scop
 // =============================================================================
 // 15.5 — Cloud Run Jobs Identity Reconciliation & IAM Registry
 // =============================================================================
-test('15.5: all 4 Cloud Run Job manifests use canonical runtime & deployer SAs and immutable digest placeholders', () => {
+test('15.5: all active Cloud Run Job manifests use canonical runtime & deployer SAs and immutable digest placeholders (Phase 4 job manifest retired)', () => {
   const jobs = [
     {
       file: 'deploy/cloud-run/job-domain-manager.yaml',
@@ -429,11 +429,6 @@ test('15.5: all 4 Cloud Run Job manifests use canonical runtime & deployer SAs a
       file: 'deploy/cloud-run/job-project-factory.yaml',
       deployer: `project-factory-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
       runtime: `job-project-factory@${PROJECT_ID}.iam.gserviceaccount.com`
-    },
-    {
-      file: 'deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml',
-      deployer: `payment-prov-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-      runtime: `payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com`
     }
   ];
 
@@ -447,6 +442,13 @@ test('15.5: all 4 Cloud Run Job manifests use canonical runtime & deployer SAs a
     assert.doesNotMatch(content, /payment-provider-provisioner-runtime/, `${job.file} must not use invalid over-length SA`);
     assert.match(content, /STATUS: PENDING/i, `${job.file} must keep pending status honest`);
   }
+
+  // Retired Phase 4 payment-provider job manifest must no longer exist
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, 'deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml')),
+    false,
+    'Retired Phase 4 manifest deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml must be removed'
+  );
 
   assert.ok(FORBIDDEN_PRIVILEGED_EXECUTION_SAS.includes(`payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com`));
   const iamAudit = validateIamSpecificationRegistry();

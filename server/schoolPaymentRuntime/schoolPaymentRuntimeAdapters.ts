@@ -8,7 +8,7 @@ import type {
   SchoolPaymentRuntimeErrorCode,
   SchoolPaymentRuntimeOperation
 } from '../../packages/shared-types/src/schoolPaymentRuntime';
-import type { PaymentProviderCredentialBundle } from '../paymentProviderProvisioning';
+import type { PaymentProviderCredentialBundle } from '../security/googleRuntimeAuth';
 
 /**
  * Strictly allowlisted HTTPS provider hosts. Prevents SSRF or redirecting

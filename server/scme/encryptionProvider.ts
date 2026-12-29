@@ -7,7 +7,7 @@
  */
 
 import { ServerSecretVault } from '../storageAndDatabaseManager';
-import { GoogleRuntimeTokenProvider, type RuntimeTokenProvider } from '../paymentProviderProvisioning';
+import { GoogleRuntimeTokenProvider, type RuntimeTokenProvider } from '../security/googleRuntimeAuth';
 import {
   CloudKmsKeyManager,
   GoogleCloudKmsRestClient,

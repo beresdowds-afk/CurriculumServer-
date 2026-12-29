@@ -10,7 +10,7 @@ import {
   CANONICAL_GCP_PROJECT_ID,
   CANONICAL_GEMINI_AI_SA
 } from '../security/identityAndWifGovernance';
-import { paymentProviderSecretName } from '../paymentProviderProvisioning';
+import { paymentProviderSecretName } from '../security/googleRuntimeAuth';
 import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 import {
   CloudKmsKeyManager,

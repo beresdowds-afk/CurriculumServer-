@@ -3,12 +3,12 @@ import type {
   SchoolPaymentProvider,
   SchoolPaymentProviderProvisioningContract
 } from '../../packages/shared-types/src/apiContracts';
+import type { PaymentProviderCredentialBundle } from '../security/googleRuntimeAuth';
 import type {
   PaymentProviderAdapter,
   PaymentProviderAdapters,
-  PaymentProviderCredentialBundle,
   ProviderOnboardingEvidence
-} from '../paymentProviderProvisioning';
+} from './providerOnboardingContract';
 
 export class LivePaymentProviderAdapterError extends Error {
   constructor(

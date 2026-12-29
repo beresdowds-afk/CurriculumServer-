@@ -22,7 +22,7 @@ import {
   PLATFORM_PERMISSIONS,
   type PermissionCode
 } from '../authorization/permissions';
-import { paymentProviderSecretName } from '../paymentProviderProvisioning';
+import { paymentProviderSecretName } from '../security/googleRuntimeAuth';
 import {
   createProductionPiamVerificationAdapter,
   UnavailablePiamVerificationAdapter,
