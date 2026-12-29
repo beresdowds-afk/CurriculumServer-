@@ -417,26 +417,30 @@ test('15.5: all active Cloud Run Job manifests use canonical runtime & deployer 
   const jobs = [
     {
       file: 'deploy/cloud-run/job-domain-manager.yaml',
+      jobName: 'curriculum-domain-manager',
       deployer: `domain-manager-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-      runtime: `job-domain-manager@${PROJECT_ID}.iam.gserviceaccount.com`
+      runtime: `domain-manager@${PROJECT_ID}.iam.gserviceaccount.com`
     },
     {
       file: 'deploy/cloud-run/job-infrastructure-deployer.yaml',
+      jobName: 'curriculum-infrastructure-deployer',
       deployer: `infra-deployer-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-      runtime: `job-infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com`
+      runtime: `infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com`
     },
     {
       file: 'deploy/cloud-run/job-project-factory.yaml',
+      jobName: 'curriculum-project-factory',
       deployer: `project-factory-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-      runtime: `job-project-factory@${PROJECT_ID}.iam.gserviceaccount.com`
+      runtime: `project-factory@${PROJECT_ID}.iam.gserviceaccount.com`
     }
   ];
 
   for (const job of jobs) {
     const content = readRepo(job.file);
+    assert.ok(content.includes(`name: ${job.jobName}`), `${job.file} must declare canonical job name ${job.jobName}`);
     assert.ok(content.includes(job.deployer), `${job.file} must record deployer SA ${job.deployer}`);
     assert.ok(content.includes(job.runtime), `${job.file} must use runtime SA ${job.runtime}`);
-    assert.ok(content.includes('curriculum-registry/'), `${job.file} must reference curriculum-registry`);
+    assert.ok(content.includes(`curriculum-registry/${job.jobName}`), `${job.file} must reference curriculum-registry/${job.jobName}`);
     assert.ok(content.includes('@sha256:'), `${job.file} must require immutable @sha256 digest`);
     assert.doesNotMatch(content, /:latest\b/, `${job.file} must not use :latest`);
     assert.doesNotMatch(content, /payment-provider-provisioner-runtime/, `${job.file} must not use invalid over-length SA`);

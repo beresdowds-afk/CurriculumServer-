@@ -128,9 +128,9 @@ serviceIdentityPolicy:
     - project-factory-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
     - payment-prov-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
   canonicalJobRuntimeIdentities:
-    - job-domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
-    - job-infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
-    - job-project-factory@curious-subject-477114-e4.iam.gserviceaccount.com
+    - domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+    - infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    - project-factory@curious-subject-477114-e4.iam.gserviceaccount.com
     - payment-prov-job-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
   protectedApplicationRuntimeIdentities:
     - cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com

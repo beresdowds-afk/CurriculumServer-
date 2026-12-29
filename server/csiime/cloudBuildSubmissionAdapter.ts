@@ -42,7 +42,10 @@ export const APPROVED_CLOUD_BUILD_CONFIGS: ReadonlySet<string> = new Set([
   'deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml',
   'deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml',
   'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml',
-  'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml'
+  'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml',
+  'deploy/cloud-build/build-curriculum-domain-manager.cloudbuild.yaml',
+  'deploy/cloud-build/build-curriculum-infrastructure-deployer.cloudbuild.yaml',
+  'deploy/cloud-build/build-curriculum-project-factory.cloudbuild.yaml'
 ]);
 
 const APPROVED_BUILD_SERVICE_ACCOUNTS = new Set<string>([
@@ -50,7 +53,10 @@ const APPROVED_BUILD_SERVICE_ACCOUNTS = new Set<string>([
   'scme-build-validator',
   'curriculum-migration-worker',
   'curriculum-script-executor',
-  'curriculum-infra-provisioner'
+  'curriculum-infra-provisioner',
+  'domain-manager-deployer',
+  'infra-deployer-deployer',
+  'project-factory-deployer'
 ]);
 
 const FORBIDDEN_BUILD_SERVICE_ACCOUNTS = new Set<string>([

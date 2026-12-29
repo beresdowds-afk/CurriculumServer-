@@ -1,35 +1,68 @@
-# STATUS: PENDING HUMAN APPROVAL — Independent Cloud Run Job Manifest: Infrastructure Deployer
+# STATUS: PENDING IMAGE BUILD, DIGEST PIN & HUMAN APPROVAL
+# Standalone Cloud Run Job — curriculum-infrastructure-deployer (Independent Workload)
+# Runtime SA:  infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
 # Deployer SA: infra-deployer-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
-# Runtime SA:  job-infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Build Config: deploy/cloud-build/build-curriculum-infrastructure-deployer.cloudbuild.yaml
+# Dockerfile:   apps/jobs/infrastructure-deployer/Dockerfile
+# Engine:       server/csiime/gcpInfrastructureExecutionService.ts
+#
+# Strict workload scope & human-approval invariant:
+#   - Shared-platform infrastructure deployment responsibilities ONLY.
+#   - MUST NEVER apply the standalone school-instance human-approval exception to this workload;
+#     every mutating operation requires explicit human approval, SoD, and independent PIAM verification.
+#   - Never uses mutable image tags, never embeds secrets, never uses default Compute Engine / curriculum-ci-deployer / vertex-express SAs.
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:
-  name: curriculum-job-infrastructure-deployer
+  name: curriculum-infrastructure-deployer
   labels:
-    cloud.googleapis.com/location: europe-west1
-    managed-by: cs-iime
-    specialist-role: infrastructure-deployer
+    app.kubernetes.io/part-of: curriculum-server
+    app.kubernetes.io/component: infrastructure-job
+    curriculum.ng/workload: curriculum-infrastructure-deployer
+    curriculum.ng/deployer-sa: infra-deployer-deployer
+  annotations:
+    run.googleapis.com/launch-stage: GA
 spec:
   template:
     spec:
       taskCount: 1
       template:
         spec:
-          maxRetries: 2
-          timeoutSeconds: 1200
-          serviceAccountName: job-infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+          serviceAccountName: infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+          maxRetries: 0
+          timeoutSeconds: 1800
           containers:
-            - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/job-infrastructure-deployer@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+            - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-infrastructure-deployer@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
               resources:
                 limits:
-                  cpu: "1000m"
-                  memory: "1024Mi"
+                  cpu: '1'
+                  memory: 1Gi
               env:
                 - name: NODE_ENV
-                  value: "production"
+                  value: production
                 - name: SPECIALIST_JOB_KIND
-                  value: "infrastructure-deployer"
+                  value: infrastructure-deployer
+                - name: CSIIME_REQUIRE_DURABLE_LEDGER
+                  value: 'true'
                 - name: GCP_PROJECT_ID
-                  value: "curious-subject-477114-e4"
+                  value: curious-subject-477114-e4
                 - name: GCP_REGION
-                  value: "europe-west1"
+                  value: europe-west1
+                - name: JOB_EXECUTION_IDENTITY
+                  value: infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+                - name: JOB_TIMEOUT_SECONDS
+                  value: '1740'
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: curriculum-control-plane-database-url
+                      key: latest
+                - name: CONTROL_PLANE_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: curriculum-control-plane-secret
+                      key: latest
+                # Required governed runtime overrides supplied per execution:
+                #   INFRASTRUCTURE_DEPLOYER_REQUEST_JSON
+                #   PIAM_VERIFICATION_URL
+                #   PIAM_VERIFICATION_AUDIENCE

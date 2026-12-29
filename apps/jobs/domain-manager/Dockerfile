@@ -1,19 +1,58 @@
-# Specialist Cloud Run Job #3 — Domain Manager (Independent Image)
+# Production Cloud Run Job — curriculum-domain-manager (Independent Image)
+# Canonical runtime SA: domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+# Canonical deployer SA: domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Artifact Registry image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-domain-manager
+#
+# Strict isolation:
+#  - Contains ONLY the domain-manager entrypoint and its verified server/domains + CS-TAME dependencies.
+#  - Zero frontend bundles (dist/server-app, dist/flow-app), zero tests, zero secrets, zero project-factory or payment engines.
+
 FROM node:22-alpine AS builder
 WORKDIR /app
+
+ARG BUILD_COMMIT_SHA=unknown
+
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
+
 COPY tsconfig.json ./
 COPY packages ./packages
-COPY server/csiime ./server/csiime
+COPY src/data ./src/data
+COPY server/authorization ./server/authorization
+COPY server/capabilities ./server/capabilities
+COPY server/csiime/specialistJobContracts.ts ./server/csiime/specialistJobContracts.ts
+COPY server/cstame ./server/cstame
+COPY server/db ./server/db
+COPY server/domains ./server/domains
+COPY server/schoolProvisioning.ts ./server/schoolProvisioning.ts
+COPY server/security/googleRuntimeAuth.ts ./server/security/googleRuntimeAuth.ts
+COPY server/sil ./server/sil
+COPY apps/jobs/shared ./apps/jobs/shared
 COPY apps/jobs/domain-manager ./apps/jobs/domain-manager
-RUN npx esbuild apps/jobs/domain-manager/index.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/jobs/domain-manager.cjs
+
+RUN npm run build:job:domain-manager
 
 FROM node:22-alpine AS runner
 WORKDIR /app
-ENV NODE_ENV=production
+
+ARG BUILD_COMMIT_SHA=unknown
+LABEL org.opencontainers.image.title="curriculum-domain-manager" \
+      org.opencontainers.image.description="Curriculum Server independent Domain Manager Cloud Run Job" \
+      org.opencontainers.image.revision="${BUILD_COMMIT_SHA}" \
+      com.curriculumserver.workload="curriculum-domain-manager" \
+      com.curriculumserver.runtime-sa="domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+ENV NODE_ENV=production \
+    SPECIALIST_JOB_KIND=domain-manager \
+    BUILD_COMMIT_SHA=${BUILD_COMMIT_SHA}
+
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
-COPY --from=builder --chown=node:node /app/dist/jobs/domain-manager.cjs ./dist/jobs/domain-manager.cjs
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+
+COPY --from=builder --chown=node:node /app/dist/jobs/curriculum-domain-manager.cjs ./dist/jobs/curriculum-domain-manager.cjs
+COPY --from=builder --chown=node:node /app/dist/jobs/curriculum-domain-manager.cjs.map ./dist/jobs/curriculum-domain-manager.cjs.map
+
 USER node
-CMD ["node", "dist/jobs/domain-manager.cjs"]
+
+ENTRYPOINT ["node"]
+CMD ["dist/jobs/curriculum-domain-manager.cjs"]

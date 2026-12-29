@@ -1,0 +1,128 @@
+# Curriculum Server — Independent Cloud Build Image Pipeline: curriculum-domain-manager
+#
+# Governance & Isolation Invariants:
+#  - Builds ONLY the independent `curriculum-domain-manager` container image from
+#    `apps/jobs/domain-manager/Dockerfile`.
+#  - Executes exclusively under dedicated deployer SA:
+#      domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+#  - Tags strictly by immutable commit SHA (zero `:latest`), pushes to Artifact Registry
+#    `europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-domain-manager`,
+#    and resolves the immutable `@sha256:` image digest.
+#  - Does NOT execute the production Cloud Run Job, does NOT mutate IAM, and does NOT
+#    auto-deploy live infrastructure.
+#
+# Manual governed invocation:
+#   gcloud builds submit . \
+#     --project=curious-subject-477114-e4 \
+#     --region=europe-west1 \
+#     --config=deploy/cloud-build/build-curriculum-domain-manager.cloudbuild.yaml \
+#     --substitutions=_IMAGE_TAG=$(git rev-parse HEAD)
+
+serviceAccount: 'projects/curious-subject-477114-e4/serviceAccounts/domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com'
+
+substitutions:
+  _REGION: europe-west1
+  _REPOSITORY: curriculum-registry
+  _IMAGE_NAME: curriculum-domain-manager
+  _IMAGE_TAG: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+steps:
+  - id: verify-immutable-tag-and-preflight
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo pipefail
+      - -c
+      - |
+        TAG="${_IMAGE_TAG:-$COMMIT_SHA}"
+        if [[ -z "${TAG}" || "${TAG}" == "latest" || ! "${TAG}" =~ ^[0-9a-f]{7,40}$ ]]; then
+          echo "FATAL: Immutable git commit SHA required in COMMIT_SHA or _IMAGE_TAG (got '${TAG}'). Mutable tags such as :latest are prohibited." >&2
+          exit 1
+        fi
+        printf '%s' "${TAG}" > /workspace/image_tag.txt
+        echo "Validated immutable commit tag: ${TAG}"
+
+  - id: validate-entrypoint-and-artifacts
+    name: node:22-alpine
+    entrypoint: sh
+    args:
+      - -eu
+      - -c
+      - |
+        npm ci --ignore-scripts
+        npm run build:job:domain-manager
+        npx tsx scripts/governance/validate-infra-jobs.ts --job=curriculum-domain-manager
+        npx tsx --test apps/jobs/infraJobs.test.ts
+
+  - id: build-domain-manager-image
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -euo pipefail
+      - -c
+      - |
+        TAG="$(cat /workspace/image_tag.txt)"
+        IMAGE_URI="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${TAG}"
+        docker build \
+          --file apps/jobs/domain-manager/Dockerfile \
+          --build-arg "BUILD_COMMIT_SHA=${TAG}" \
+          --tag "${IMAGE_URI}" \
+          .
+        printf '%s' "${IMAGE_URI}" > /workspace/image_uri.txt
+
+  - id: verify-container-isolation-and-fail-closed-startup
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -euo pipefail
+      - -c
+      - |
+        IMAGE_URI="$(cat /workspace/image_uri.txt)"
+        IMAGE_USER="$(docker inspect --format='{{.Config.User}}' "${IMAGE_URI}")"
+        if [[ "${IMAGE_USER}" != "node" ]]; then
+          echo "FATAL: Expected non-root container user 'node', got '${IMAGE_USER}'." >&2
+          exit 1
+        fi
+        # Confirm fail-closed startup when required config is absent (must exit non-zero cleanly)
+        set +e
+        SMOKE_OUTPUT="$(docker run --rm "${IMAGE_URI}" 2>&1)"
+        SMOKE_EXIT=$?
+        set -e
+        if [[ ${SMOKE_EXIT} -eq 0 ]]; then
+          echo "FATAL: Container exited 0 without required configuration; fail-closed startup invariant violated." >&2
+          exit 1
+        fi
+        echo "${SMOKE_OUTPUT}" | grep -q "JOB_CONFIG_MISSING"
+        echo "Verified non-root user (${IMAGE_USER}) and fail-closed startup (exit=${SMOKE_EXIT})."
+
+  - id: push-domain-manager-image
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -euo pipefail
+      - -c
+      - |
+        IMAGE_URI="$(cat /workspace/image_uri.txt)"
+        docker push "${IMAGE_URI}"
+
+  - id: capture-immutable-digest
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo pipefail
+      - -c
+      - |
+        IMAGE_URI="$(cat /workspace/image_uri.txt)"
+        DIGEST="$(gcloud artifacts docker images describe "${IMAGE_URI}" --format='value(image_summary.digest)')"
+        if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "FATAL: Failed to resolve immutable sha256 digest for ${IMAGE_URI} (got '${DIGEST}')." >&2
+          exit 1
+        fi
+        IMMUTABLE_REF="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}@${DIGEST}"
+        printf '%s\n' "${IMMUTABLE_REF}" > /workspace/immutable_image_ref.txt
+        echo "IMMUTABLE_IMAGE_DIGEST=${IMMUTABLE_REF}"
+        echo "Build complete. Live Cloud Run Job update/execution intentionally NOT performed by image-build pipeline."

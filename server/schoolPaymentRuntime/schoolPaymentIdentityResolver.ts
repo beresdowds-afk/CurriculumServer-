@@ -43,6 +43,8 @@ export const FORBIDDEN_SHARED_RUNTIME_SA_PREFIXES: readonly string[] = [
   'provisioning-agent-runtime',
   'vertex-express',
   'ais-gemini-key-',
+  'domain-manager',
+  'project-factory',
   'job-domain-manager',
   'job-infrastructure-deployer',
   'job-project-factory',

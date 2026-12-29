@@ -1,35 +1,57 @@
-# STATUS: PENDING HUMAN APPROVAL — Independent Cloud Run Job Manifest: Domain Manager
+# STATUS: PENDING IMAGE BUILD, DIGEST PIN & HUMAN APPROVAL
+# Standalone Cloud Run Job — curriculum-domain-manager (Independent Workload)
+# Runtime SA:  domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
 # Deployer SA: domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
-# Runtime SA:  job-domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+# Build Config: deploy/cloud-build/build-curriculum-domain-manager.cloudbuild.yaml
+# Dockerfile:   apps/jobs/domain-manager/Dockerfile
+# Engine:       server/domains/{dnsExecutionService,domainVerificationService,domainLifecycleService,registrarAdapters}.ts
+#
+# Strict workload scope:
+#   - Domain-management responsibilities ONLY (DNS execution, verification, suspension, release, cert monitoring).
+#   - Must NOT perform GCP project creation, Cloud SQL provisioning, or payment-provider credential provisioning.
+#   - Never uses mutable image tags, never embeds secrets, never uses default Compute Engine / curriculum-ci-deployer / vertex-express SAs.
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:
-  name: curriculum-job-domain-manager
+  name: curriculum-domain-manager
   labels:
-    cloud.googleapis.com/location: europe-west1
-    managed-by: cs-iime
-    specialist-role: domain-manager
+    app.kubernetes.io/part-of: curriculum-server
+    app.kubernetes.io/component: infrastructure-job
+    curriculum.ng/workload: curriculum-domain-manager
+    curriculum.ng/deployer-sa: domain-manager-deployer
+  annotations:
+    run.googleapis.com/launch-stage: GA
 spec:
   template:
     spec:
       taskCount: 1
       template:
         spec:
-          maxRetries: 2
-          timeoutSeconds: 600
-          serviceAccountName: job-domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+          serviceAccountName: domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+          maxRetries: 0
+          timeoutSeconds: 1800
           containers:
-            - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/job-domain-manager@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+            - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-domain-manager@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
               resources:
                 limits:
-                  cpu: "1000m"
-                  memory: "512Mi"
+                  cpu: '1'
+                  memory: 512Mi
               env:
                 - name: NODE_ENV
-                  value: "production"
+                  value: production
                 - name: SPECIALIST_JOB_KIND
-                  value: "domain-manager"
+                  value: domain-manager
                 - name: GCP_PROJECT_ID
-                  value: "curious-subject-477114-e4"
+                  value: curious-subject-477114-e4
                 - name: GCP_REGION
-                  value: "europe-west1"
+                  value: europe-west1
+                - name: JOB_EXECUTION_IDENTITY
+                  value: domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+                - name: JOB_TIMEOUT_SECONDS
+                  value: '1740'
+                # Per-execution payload is injected at governed run-time via Cloud Run execution overrides:
+                #   DOMAIN_MANAGER_REQUEST_JSON
+                # Optional non-secret Cloud DNS zone routing:
+                #   GOOGLE_CLOUD_DNS_MANAGED_ZONE
+                # Optional external registrar secrets (if enabled) MUST be injected exclusively via
+                # Secret Manager valueFrom.secretKeyRef — NEVER baked into images or plaintext manifests.

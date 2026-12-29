@@ -54,7 +54,10 @@ export const APPROVED_CSIIME_EXECUTION_IDENTITIES: readonly string[] = [
   'curriculum-script-executor',
   'curriculum-ci-deployer',
   'curriculum-infra-provisioner',
-  'platform-admin-operator'
+  'platform-admin-operator',
+  'domain-manager',
+  'infrastructure-deployer',
+  'project-factory'
 ];
 
 export class CsIimeAuthorizationError extends Error {

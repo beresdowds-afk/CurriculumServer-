@@ -8,9 +8,9 @@
  *  - Specialist execution engines remain strictly separated:
  *      1. Project Factory          (`server/csiime/projectProvisioningWorkflow.ts`)
  *      2. Infrastructure Deployer  (`server/csiime/gcpInfrastructureExecutionService.ts`)
- *      3. Domain Manager           (`server/csiime/gcpDomainAdapters.ts`)
- *  - `curriculum-billing-payments` (runtime service) and `curriculum-payment-provider-provisioner`
- *    (payment job) remain completely distinct from all three infrastructure specialist jobs.
+ *      3. Domain Manager           (`server/domains/dnsExecutionService.ts`, `domainVerificationService.ts`, `domainLifecycleService.ts`)
+ *  - `curriculum-billing-payments` (runtime service) and `school-instance-payment-provisioning`
+ *    remain completely distinct from all three infrastructure specialist jobs.
  */
 
 export type SpecialistJobKind =
@@ -23,7 +23,10 @@ export const AUTHORITATIVE_PROVISIONING_REGION = 'europe-west1';
 
 const FORBIDDEN_DEFAULT_SA_PATTERNS: readonly RegExp[] = [
   /compute@developer\.gserviceaccount\.com$/i,
-  /@appspot\.gserviceaccount\.com$/i
+  /@appspot\.gserviceaccount\.com$/i,
+  /@cloudbuild\.gserviceaccount\.com$/i,
+  /^curriculum-ci-deployer@/i,
+  /^vertex-express@/i
 ];
 
 export interface ProvisioningIamMatrixRow {
@@ -51,7 +54,7 @@ export const PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX: readonly ProvisioningIamMa
   },
   {
     roleTitle: 'Project Factory',
-    serviceAccountEmail: 'job-project-factory@curious-subject-477114-e4.iam.gserviceaccount.com',
+    serviceAccountEmail: 'project-factory@curious-subject-477114-e4.iam.gserviceaccount.com',
     responsibility: 'Creates/verifies GCP projects, billing linkage, required APIs, and least-privilege project SAs.',
     allowedPermissions: [
       'resourcemanager.projects.create',
@@ -64,8 +67,8 @@ export const PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX: readonly ProvisioningIamMa
   },
   {
     roleTitle: 'Infrastructure Deployer',
-    serviceAccountEmail: 'job-infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
-    responsibility: 'Provisions approved school Cloud Run services, databases, and storage resources.',
+    serviceAccountEmail: 'infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
+    responsibility: 'Deploys approved shared-platform infrastructure operations via governed Cloud Build and PIAM + human approval gates.',
     allowedPermissions: [
       'run.services.create',
       'run.services.update',
@@ -76,15 +79,15 @@ export const PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX: readonly ProvisioningIamMa
   },
   {
     roleTitle: 'Domain Manager',
-    serviceAccountEmail: 'job-domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com',
+    serviceAccountEmail: 'domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com',
     responsibility: 'Manages Cloud DNS zones/records, TLS certificate mapping, and custom school domain verification.',
     allowedPermissions: ['dns.changes.create', 'dns.resourceRecordSets.update', 'certificatemanager.certs.create'],
     forbiddenPermissions: ['roles/owner', 'roles/editor', 'cloudsql.instances.create', 'resourcemanager.projects.create']
   },
   {
     roleTitle: 'Payment-Provider Provisioner',
-    serviceAccountEmail: 'payment-provider-provisioner@curious-subject-477114-e4.iam.gserviceaccount.com',
-    responsibility: 'Provisions payment gateway subaccounts/webhooks strictly separated from billing runtime and school infra jobs.',
+    serviceAccountEmail: 'school-payment-provisioner@curious-subject-477114-e4.iam.gserviceaccount.com',
+    responsibility: 'Provisions per-school payment provider runtime Jobs strictly separated from billing runtime and infrastructure jobs.',
     allowedPermissions: ['secretmanager.versions.access (scoped payment secrets)', 'logging.logEntries.create'],
     forbiddenPermissions: ['roles/owner', 'roles/editor', 'resourcemanager.projects.create', 'cloudsql.instances.create']
   },
@@ -102,39 +105,51 @@ export const SPECIALIST_JOB_CONTRACTS: Record<
   {
     readonly jobName: string;
     readonly entrypoint: string;
+    readonly bundlePath: string;
     readonly dockerfile: string;
+    readonly cloudBuildConfig: string;
     readonly manifest: string;
     readonly engineModule: string;
     readonly serviceAccount: string;
+    readonly deployerServiceAccount: string;
     readonly imageRepository: string;
   }
 > = Object.freeze({
   'project-factory': {
-    jobName: 'curriculum-job-project-factory',
+    jobName: 'curriculum-project-factory',
     entrypoint: 'apps/jobs/project-factory/index.ts',
+    bundlePath: 'dist/jobs/curriculum-project-factory.cjs',
     dockerfile: 'apps/jobs/project-factory/Dockerfile',
+    cloudBuildConfig: 'deploy/cloud-build/build-curriculum-project-factory.cloudbuild.yaml',
     manifest: 'deploy/cloud-run/job-project-factory.yaml',
     engineModule: 'server/csiime/projectProvisioningWorkflow.ts',
-    serviceAccount: 'job-project-factory@curious-subject-477114-e4.iam.gserviceaccount.com',
-    imageRepository: 'europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/job-project-factory'
+    serviceAccount: 'project-factory@curious-subject-477114-e4.iam.gserviceaccount.com',
+    deployerServiceAccount: 'project-factory-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
+    imageRepository: 'europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-project-factory'
   },
   'infrastructure-deployer': {
-    jobName: 'curriculum-job-infrastructure-deployer',
+    jobName: 'curriculum-infrastructure-deployer',
     entrypoint: 'apps/jobs/infrastructure-deployer/index.ts',
+    bundlePath: 'dist/jobs/curriculum-infrastructure-deployer.cjs',
     dockerfile: 'apps/jobs/infrastructure-deployer/Dockerfile',
+    cloudBuildConfig: 'deploy/cloud-build/build-curriculum-infrastructure-deployer.cloudbuild.yaml',
     manifest: 'deploy/cloud-run/job-infrastructure-deployer.yaml',
     engineModule: 'server/csiime/gcpInfrastructureExecutionService.ts',
-    serviceAccount: 'job-infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
-    imageRepository: 'europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/job-infrastructure-deployer'
+    serviceAccount: 'infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
+    deployerServiceAccount: 'infra-deployer-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
+    imageRepository: 'europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-infrastructure-deployer'
   },
   'domain-manager': {
-    jobName: 'curriculum-job-domain-manager',
+    jobName: 'curriculum-domain-manager',
     entrypoint: 'apps/jobs/domain-manager/index.ts',
+    bundlePath: 'dist/jobs/curriculum-domain-manager.cjs',
     dockerfile: 'apps/jobs/domain-manager/Dockerfile',
+    cloudBuildConfig: 'deploy/cloud-build/build-curriculum-domain-manager.cloudbuild.yaml',
     manifest: 'deploy/cloud-run/job-domain-manager.yaml',
-    engineModule: 'server/csiime/gcpDomainAdapters.ts',
-    serviceAccount: 'job-domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com',
-    imageRepository: 'europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/job-domain-manager'
+    engineModule: 'server/domains/dnsExecutionService.ts',
+    serviceAccount: 'domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com',
+    deployerServiceAccount: 'domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
+    imageRepository: 'europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-domain-manager'
   }
 });
 
@@ -181,10 +196,10 @@ export function validateSpecialistJobExecutionEnvelope(
 ): { valid: true; contract: (typeof SPECIALIST_JOB_CONTRACTS)[SpecialistJobKind] } {
   const contract = SPECIALIST_JOB_CONTRACTS[envelope.jobKind];
 
-  if (FORBIDDEN_DEFAULT_SA_PATTERNS.some(re => re.test(envelope.executionServiceAccount))) {
+  if (FORBIDDEN_DEFAULT_SA_PATTERNS.some(re => re.test(envelope.executionServiceAccount.trim()))) {
     throw new SpecialistJobContractError(
       'JOB_DEFAULT_SA_FORBIDDEN',
-      `Default Compute Engine / App Engine service account '${envelope.executionServiceAccount}' is strictly prohibited.`
+      `Prohibited default or generic service account '${envelope.executionServiceAccount}' cannot execute specialist Cloud Run Job '${contract.jobName}'.`
     );
   }
 

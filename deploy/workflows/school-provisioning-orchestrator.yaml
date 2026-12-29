@@ -29,21 +29,21 @@ main:
     - run_project_factory:
         call: googleapis.run.v1.namespaces.jobs.run
         args:
-          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-job-project-factory"
+          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-project-factory"
           location: "europe-west1"
         result: projectFactoryResult
 
     - run_infrastructure_deployer:
         call: googleapis.run.v1.namespaces.jobs.run
         args:
-          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-job-infrastructure-deployer"
+          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-infrastructure-deployer"
           location: "europe-west1"
         result: infraDeployerResult
 
     - run_domain_manager:
         call: googleapis.run.v1.namespaces.jobs.run
         args:
-          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-job-domain-manager"
+          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-domain-manager"
           location: "europe-west1"
         result: domainManagerResult
 

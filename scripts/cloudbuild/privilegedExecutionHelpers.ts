@@ -126,19 +126,19 @@ export const EXISTING_INFRASTRUCTURE_IDENTITY_INVENTORY = Object.freeze({
     email: `domain-manager-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
     tier: 'privileged_infrastructure' as const,
     status: 'CREATED_ACTAS_ESTABLISHED_PENDING_IMAGE' as const,
-    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-job-domain-manager'
+    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-domain-manager'
   },
   'infra-deployer-deployer': {
     email: `infra-deployer-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
     tier: 'privileged_infrastructure' as const,
     status: 'CREATED_ACTAS_ESTABLISHED_PENDING_IMAGE' as const,
-    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-job-infrastructure-deployer'
+    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-infrastructure-deployer'
   },
   'project-factory-deployer': {
     email: `project-factory-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
     tier: 'privileged_infrastructure' as const,
     status: 'CREATED_ACTAS_ESTABLISHED_PENDING_IMAGE' as const,
-    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-job-project-factory'
+    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-project-factory'
   },
   'payment-prov-deployer': {
     email: `payment-prov-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
