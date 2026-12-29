@@ -42,6 +42,10 @@ export const CANONICAL_BACKEND_SA =
   `backend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
 export const CANONICAL_SCME_RUNTIME_SA =
   `scme-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_SCHOOL_PAYMENT_PROVISIONER_SA =
+  `school-payment-provisioner@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_SCHOOL_PAYMENT_DEPLOYER_SA =
+  `school-payment-deployer@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
 export const CANONICAL_GEMINI_AI_SA =
   `ais-gemini-key-896645ef4fc7445@${CANONICAL_GCP_PROJECT_NUMBER}.iam.gserviceaccount.com`;
 export const LEGACY_VERTEX_EXPRESS_SA =
@@ -229,6 +233,26 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     canonicalWorkflowPath: null,
     leastPrivilegeBoundary: 'Scoped payment provider onboarding job identity.',
     deletionPolicy: 'PROTECTED — established job runtime identity.'
+  },
+  {
+    serviceAccountEmail: CANONICAL_SCHOOL_PAYMENT_PROVISIONER_SA,
+    category: 'runtime',
+    lifecycleStatus: 'established_production_runtime',
+    ownedWorkload: 'Cloud Run service: school-instance-payment-provisioning (creates, configures, updates, suspends, and manages per-school payment runtime Cloud Run Jobs)',
+    canonicalManifestPath: 'deploy/cloud-run/school-instance-payment-provisioning-service.yaml',
+    canonicalWorkflowPath: 'deploy/cloud-build/deploy-school-instance-payment-provisioning.cloudbuild.yaml',
+    leastPrivilegeBoundary: 'Dedicated logging/monitoring + scoped Cloud Run Job lifecycle management for school-pay-rt-* jobs and shared control-plane PostgreSQL school_finance.* registry access; NOT a payment processor, zero PSP Secret Manager secret access (SCME owns credentials), zero PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY access, zero billing.* mutations, zero public ingress.',
+    deletionPolicy: 'PROTECTED — canonical runtime identity for school-instance-payment-provisioning (actAs granted exclusively to school-payment-deployer).'
+  },
+  {
+    serviceAccountEmail: CANONICAL_SCHOOL_PAYMENT_DEPLOYER_SA,
+    category: 'deployer',
+    lifecycleStatus: 'established_ci_deployer',
+    ownedWorkload: 'Google Cloud Build deployment identity for school-instance-payment-provisioning',
+    canonicalManifestPath: null,
+    canonicalWorkflowPath: 'deploy/cloud-build/deploy-school-instance-payment-provisioning.cloudbuild.yaml',
+    leastPrivilegeBoundary: 'Artifact Registry writer (curriculum-registry), Cloud Run developer (school-instance-payment-provisioning), Service Usage consumer, and scoped roles/iam.serviceAccountUser exclusively on school-payment-provisioner; zero static keys; never attached as a Cloud Run runtime identity.',
+    deletionPolicy: 'PROTECTED — canonical dedicated deployment identity for school-instance-payment-provisioning.'
   }
 ];
 
@@ -248,12 +272,16 @@ export const SCHOOL_PAYMENT_RUNTIME_LOGICAL_WORKLOAD_PATTERN = {
   buildDockerfilePath: 'apps/school-payment-provider-runtime/Dockerfile',
   distinctFromWorkloads: [
     'curriculum-billing-payments',
-    'curriculum-payment-provider-provisioner'
+    'curriculum-payment-provider-provisioner',
+    'school-instance-payment-provisioning',
+    'curriculum-scme'
   ],
   forbiddenServiceAccounts: [
     `payment-prov-job-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
     `payment-prov-deployer@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
     `payment-provider-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+    CANONICAL_SCHOOL_PAYMENT_PROVISIONER_SA,
+    CANONICAL_SCHOOL_PAYMENT_DEPLOYER_SA,
     CANONICAL_DEPLOYER_SA,
     CANONICAL_VALIDATION_SA,
     CANONICAL_BACKEND_SA,
@@ -542,6 +570,11 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
       file: 'deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml',
       serviceName: 'curriculum-payment-provider-provisioner',
       expectedSa: `payment-prov-job-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`
+    },
+    {
+      file: 'deploy/cloud-run/school-instance-payment-provisioning-service.yaml',
+      serviceName: 'school-instance-payment-provisioning',
+      expectedSa: CANONICAL_SCHOOL_PAYMENT_PROVISIONER_SA
     }
   ];
 
@@ -565,6 +598,7 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     const aligned =
       manifestSa === target.expectedSa &&
       manifestSa !== CANONICAL_DEPLOYER_SA &&
+      manifestSa !== CANONICAL_SCHOOL_PAYMENT_DEPLOYER_SA &&
       manifestSa !== LEGACY_VERTEX_EXPRESS_SA;
 
     if (manifestSa !== target.expectedSa) {
@@ -572,7 +606,7 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
         `${target.file}: serviceAccount '${manifestSa || '<missing>'}' does not match canonical '${target.expectedSa}'.`
       );
     }
-    if (manifestSa === CANONICAL_DEPLOYER_SA) {
+    if (manifestSa === CANONICAL_DEPLOYER_SA || manifestSa === CANONICAL_SCHOOL_PAYMENT_DEPLOYER_SA) {
       violations.push(`${target.file}: CI deployer SA must never be used as a Cloud Run runtime identity.`);
     }
     if (manifestSa === LEGACY_VERTEX_EXPRESS_SA) {
@@ -620,6 +654,7 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
   const pipelineTargets: Array<{
     file: string;
     expectedRuntimeSa: string | null;
+    expectedDeployerSa?: string;
     expectedEnvPattern: RegExp;
     mode: 'cloudbuild_deploy' | 'cloudbuild_privileged';
   }> = [
@@ -638,6 +673,13 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     {
       file: 'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml',
       expectedRuntimeSa: CANONICAL_BACKEND_SA,
+      expectedEnvPattern: /_EXECUTE_DEPLOY:\s*'false'/,
+      mode: 'cloudbuild_deploy'
+    },
+    {
+      file: 'deploy/cloud-build/deploy-school-instance-payment-provisioning.cloudbuild.yaml',
+      expectedRuntimeSa: CANONICAL_SCHOOL_PAYMENT_PROVISIONER_SA,
+      expectedDeployerSa: CANONICAL_SCHOOL_PAYMENT_DEPLOYER_SA,
       expectedEnvPattern: /_EXECUTE_DEPLOY:\s*'false'/,
       mode: 'cloudbuild_deploy'
     },
@@ -684,16 +726,18 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
       };
     }
     const content = fs.readFileSync(absPath, 'utf8');
+    const expectedDeployer = target.expectedDeployerSa ?? CANONICAL_DEPLOYER_SA;
     const runtimeSaMatch = content.match(/^\s*_RUNTIME_SA:\s*([^\s#]+)/m);
     const declaredRuntimeSa = runtimeSaMatch ? runtimeSaMatch[1].trim() : null;
     const runtimeSaAligned = target.expectedRuntimeSa
       ? declaredRuntimeSa === target.expectedRuntimeSa &&
         declaredRuntimeSa !== LEGACY_VERTEX_EXPRESS_SA &&
-        declaredRuntimeSa !== CANONICAL_DEPLOYER_SA
+        declaredRuntimeSa !== CANONICAL_DEPLOYER_SA &&
+        declaredRuntimeSa !== CANONICAL_SCHOOL_PAYMENT_DEPLOYER_SA
       : true;
     const zeroStaticKeys = !/credentials_json|GCP_SA_KEY|GOOGLE_APPLICATION_CREDENTIALS_JSON/i.test(content);
     const noRetiredGithubWif = !/workloadIdentityPools\/github-actions-pool|google-github-actions\/auth/i.test(content);
-    const deployerSaAligned = content.includes(CANONICAL_DEPLOYER_SA);
+    const deployerSaAligned = content.includes(expectedDeployer);
     const usesProtectedEnvironment =
       target.expectedEnvPattern.test(content) &&
       (target.mode === 'cloudbuild_privileged'
@@ -708,7 +752,7 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
       violations.push(`${target.file}: must not depend on retired GitHub Actions WIF execution.`);
     }
     if (!deployerSaAligned) {
-      violations.push(`${target.file}: missing canonical deployer SA '${CANONICAL_DEPLOYER_SA}'.`);
+      violations.push(`${target.file}: missing canonical deployer SA '${expectedDeployer}'.`);
     }
     if (!runtimeSaAligned) {
       violations.push(

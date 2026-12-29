@@ -29,6 +29,8 @@ export const FORBIDDEN_SHARED_RUNTIME_SA_PREFIXES: readonly string[] = [
   'payment-prov-deployer',
   'payment-provider-runtime',
   'payment-provider-provisioner-runtime',
+  'school-payment-provisioner',
+  'school-payment-deployer',
   'curriculum-ci-deployer',
   'scme-build-validator',
   'curriculum-infra-provisioner',

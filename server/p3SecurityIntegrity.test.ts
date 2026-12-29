@@ -31,6 +31,7 @@ import {
   CANONICAL_DEPLOYER_SA,
   CANONICAL_GCP_PROJECT_ID,
   CANONICAL_GEMINI_AI_SA,
+  CANONICAL_SCHOOL_PAYMENT_PROVISIONER_SA,
   CANONICAL_WIF_PRINCIPAL_SET,
   FORBIDDEN_FRONTEND_ROLES,
   LEGACY_VERTEX_EXPRESS_OVERPRIVILEGED_ROLES,
@@ -417,7 +418,7 @@ test('P3.2 & P3.3 Security: WIF trust-chain validation, Deployer IAM least-privi
     true,
     `Repository identity/workflow audit failed:\n${repoAudit.violations.join('\n')}`
   );
-  assert.equal(repoAudit.checkedManifests.length, 4);
+  assert.equal(repoAudit.checkedManifests.length, 5);
   const csManifest = repoAudit.checkedManifests.find(m => m.serviceName === 'curriculum-server');
   assert.equal(csManifest?.manifestServiceAccount, CANONICAL_CS_FRONTEND_SA);
   assert.equal(csManifest?.immutableImageDigest, true);
@@ -427,6 +428,15 @@ test('P3.2 & P3.3 Security: WIF trust-chain validation, Deployer IAM least-privi
 
   const backendManifest = repoAudit.checkedManifests.find(m => m.serviceName === 'unified-backend');
   assert.equal(backendManifest?.manifestServiceAccount, CANONICAL_BACKEND_SA);
+
+  const schoolPaymentProvisioningManifest = repoAudit.checkedManifests.find(
+    m => m.serviceName === 'school-instance-payment-provisioning'
+  );
+  assert.equal(
+    schoolPaymentProvisioningManifest?.manifestServiceAccount,
+    CANONICAL_SCHOOL_PAYMENT_PROVISIONER_SA
+  );
+  assert.equal(schoolPaymentProvisioningManifest?.immutableImageDigest, true);
 });
 
 test('Controlled Frontend SA Migration: cs-frontend-runtime least-privilege, workload isolation, IAM registry, and legacy vertex-express guardrails', () => {

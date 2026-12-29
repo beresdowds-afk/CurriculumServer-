@@ -1,0 +1,99 @@
+# Standalone Internal-Only Cloud Run Service Manifest:
+#   school-instance-payment-provisioning
+#
+# Workload Responsibility:
+#   Creates, configures, updates, suspends, resumes, and deprovisions per-school
+#   `school-payment-provider-runtime` Cloud Run Jobs and persists their durable
+#   lifecycle registry under `school_finance.*`.
+#
+# Verified GCP Identity Allocation:
+#   Runtime Identity:  school-payment-provisioner@curious-subject-477114-e4.iam.gserviceaccount.com
+#   Deployer Identity: school-payment-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+#                      (holds roles/iam.serviceAccountUser on school-payment-provisioner)
+#
+# Strict Workload Separation:
+#   - Internal-only ingress (`run.googleapis.com/ingress: internal`, no unauthenticated access).
+#   - NOT a payment processor; never holds PSP API keys or Secret Manager PSP secret access.
+#   - NEVER mounts PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY (central provisioner job only).
+#   - Replace `REPLACE_WITH_IMMUTABLE_DIGEST` with the verified Artifact Registry `@sha256:`
+#     digest produced by `deploy/cloud-build/deploy-school-instance-payment-provisioning.cloudbuild.yaml`.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: school-instance-payment-provisioning
+  labels:
+    cloud.googleapis.com/location: europe-west1
+    app: curriculum-server-control-plane
+    component: school-instance-payment-provisioning
+    managed-by: cs-iime
+    security-tier: control-plane-internal
+  annotations:
+    run.googleapis.com/ingress: internal
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "5"
+        run.googleapis.com/cpu-throttling: "true"
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      containerConcurrency: 10
+      timeoutSeconds: 300
+      serviceAccountName: school-payment-provisioner@curious-subject-477114-e4.iam.gserviceaccount.com
+      containers:
+        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/school-instance-payment-provisioning@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+          ports:
+            - containerPort: 8080
+              name: http1
+          resources:
+            limits:
+              cpu: "1000m"
+              memory: "1024Mi"
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 15
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "8080"
+            - name: SERVICE_NAME
+              value: "school-instance-payment-provisioning"
+            - name: GCP_PROJECT_ID
+              value: "curious-subject-477114-e4"
+            - name: GCP_PROJECT_NUMBER
+              value: "797788066041"
+            - name: GCP_REGION
+              value: "europe-west1"
+            - name: SCHOOL_PAYMENT_PROVISIONING_RUNTIME_SA
+              value: "school-payment-provisioner@curious-subject-477114-e4.iam.gserviceaccount.com"
+            - name: SCHOOL_PAYMENT_PROVISIONING_AUDIENCE
+              value: "https://school-instance-payment-provisioning-797788066041.europe-west1.run.app"
+            - name: SCHOOL_PAYMENT_PROVISIONING_ALLOWED_CALLERS
+              value: "backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com,provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+            - name: SCHOOL_PAYMENT_CLOUD_RUN_ORCHESTRATION_ENABLED
+              value: "true"
+            - name: PGSSLMODE
+              value: "verify-full"
+            - name: PG_POOL_MAX
+              value: "4"
+            - name: SCHOOL_PAYMENT_PROVISIONING_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-school-payment-provisioning-db-url
+                  key: latest
+            - name: CONTROL_PLANE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-control-plane-secret
+                  key: latest
