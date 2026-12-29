@@ -362,6 +362,76 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
     removalProcedure: `Immediately after standalone school post-execution reconciliation (or upon IAM Condition expiry), run gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=${CURRICULUM_INFRA_PROVISIONER_PRINCIPAL} --role=<ROLE> --condition=... and verify zero remaining conditional bindings`,
     identityStatus: 'GCP_INFRA_EXECUTION_SA',
     liveBindingVerified: false
+  },
+  // 12a. Dedicated Cloud Run Job Runtime — Payment Provider Provisioner (canonical 24-char SA)
+  {
+    grantId: 'iam-payment-prov-job-runtime-logs',
+    principal: `serviceAccount:payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Canonical runtime identity for Cloud Run Job curriculum-payment-provider-provisioner (telemetry logging only; zero migration DB, SCME master key, or audit-signing key access; replaces invalid over-length payment-provider-provisioner-runtime)',
+    exactPermissionsOrRole: 'roles/logging.logWriter',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud iam service-accounts describe payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID} && gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:payment-prov-job-runtime@"`,
+    removalProcedure: 'Remove binding if curriculum-payment-provider-provisioner job is decommissioned',
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12b. Dedicated Cloud Run Job Deployer — Domain Manager (scoped actAs)
+  {
+    grantId: 'iam-domain-manager-deployer-actas',
+    principal: `serviceAccount:domain-manager-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Dedicated deployer identity for Cloud Run Job curriculum-job-domain-manager (pending image build, digest pin, and live actAs verification)',
+    exactPermissionsOrRole: 'roles/iam.serviceAccountUser',
+    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/job-domain-manager@${PROJECT_ID}.iam.gserviceaccount.com`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud iam service-accounts get-iam-policy job-domain-manager@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding job-domain-manager@${PROJECT_ID}.iam.gserviceaccount.com --member=serviceAccount:domain-manager-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12c. Dedicated Cloud Run Job Deployer — Infrastructure Deployer (scoped actAs)
+  {
+    grantId: 'iam-infra-deployer-deployer-actas',
+    principal: `serviceAccount:infra-deployer-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Dedicated deployer identity for Cloud Run Job curriculum-job-infrastructure-deployer (pending image build, digest pin, and live actAs verification)',
+    exactPermissionsOrRole: 'roles/iam.serviceAccountUser',
+    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/job-infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud iam service-accounts get-iam-policy job-infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding job-infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com --member=serviceAccount:infra-deployer-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12d. Dedicated Cloud Run Job Deployer — Project Factory (scoped actAs)
+  {
+    grantId: 'iam-project-factory-deployer-actas',
+    principal: `serviceAccount:project-factory-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Dedicated deployer identity for Cloud Run Job curriculum-job-project-factory (pending image build, digest pin, and live actAs verification)',
+    exactPermissionsOrRole: 'roles/iam.serviceAccountUser',
+    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/job-project-factory@${PROJECT_ID}.iam.gserviceaccount.com`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud iam service-accounts get-iam-policy job-project-factory@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding job-project-factory@${PROJECT_ID}.iam.gserviceaccount.com --member=serviceAccount:project-factory-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12e. Dedicated Cloud Run Job Deployer — Payment Provider Provisioner (scoped actAs)
+  {
+    grantId: 'iam-payment-prov-deployer-actas',
+    principal: `serviceAccount:payment-prov-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Dedicated deployer identity for Cloud Run Job curriculum-payment-provider-provisioner (pending live actAs verification onto payment-prov-job-runtime, image build, and deploy)',
+    exactPermissionsOrRole: 'roles/iam.serviceAccountUser',
+    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud iam service-accounts get-iam-policy payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com --member=serviceAccount:payment-prov-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
   }
 ];
 

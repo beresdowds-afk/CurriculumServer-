@@ -3,9 +3,11 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  KeyRound,
   Laptop,
   LogOut,
   MapPin,
+  QrCode,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -15,13 +17,24 @@ import type {
   AsamAttendanceException,
   AsamDailyAttendanceRecord,
   AsamExeatRequest,
+  AsamLocationReadinessResult,
   AsamNotificationItem,
+  AsamPhoneOtpChallengeReceipt,
+  AsamPhoneOtpVerificationResult,
   AsamPolicyConfiguration,
+  AsamQrCommissioningTransaction,
   AsamRegisteredDevice,
+  AsamTeacherOnboardingStatus,
   AsamTwinDevicePairing,
   AsamWorkstationSession,
 } from '../../packages/shared-types/src/asamAttendance';
-import { asamClient, type AsamClientHeaders } from '../services/asamAttendanceClient';
+import {
+  asamClient,
+  generateBrowserEcdsaP256KeyPair,
+  signCanonicalBrowserEcdsaP256,
+  type AsamClientHeaders,
+  type BrowserDeviceKeyPair,
+} from '../services/asamAttendanceClient';
 
 interface TeacherAsamAttendancePanelProps {
   tenantId?: string;
@@ -78,6 +91,30 @@ export const TeacherAsamAttendancePanel: React.FC<TeacherAsamAttendancePanelProp
   const [exeats, setExeats] = useState<AsamExeatRequest[]>([]);
   const [exceptions, setExceptions] = useState<AsamAttendanceException[]>([]);
   const [notifications, setNotifications] = useState<AsamNotificationItem[]>([]);
+  const [onboardingStatus, setOnboardingStatus] = useState<AsamTeacherOnboardingStatus | null>(null);
+
+  // Onboarding wizard panel
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
+  const [otpChallenge, setOtpChallenge] = useState<AsamPhoneOtpChallengeReceipt | null>(null);
+  const [otpCodeInput, setOtpCodeInput] = useState('');
+  const [otpVerification, setOtpVerification] = useState<AsamPhoneOtpVerificationResult | null>(null);
+  const [mobileDisplayName, setMobileDisplayName] = useState(`${teacherName} Mobile`);
+  const [mobileKeyPair, setMobileKeyPair] = useState<BrowserDeviceKeyPair | null>(null);
+  const [replaceExistingMobile, setReplaceExistingMobile] = useState(true);
+
+  // Geolocation consent & readiness state
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [readinessResult, setReadinessResult] = useState<AsamLocationReadinessResult | null>(null);
+  const [checkingLocation, setCheckingLocation] = useState(false);
+
+  // QR commissioning approval state
+  const [qrPayloadInput, setQrPayloadInput] = useState('');
+  const [qrPreview, setQrPreview] = useState<{
+    transaction: AsamQrCommissioningTransaction;
+    qrToken: string;
+    canonicalApprovalMessage: string;
+  } | null>(null);
 
   // Exeat form
   const [showExeatForm, setShowExeatForm] = useState(false);
@@ -99,7 +136,10 @@ export const TeacherAsamAttendancePanel: React.FC<TeacherAsamAttendancePanelProp
     setLoading(true);
     setError(null);
     try {
-      const data = await asamClient.getTeacherProfile(actor, teacherId, today);
+      const [data, statusRes] = await Promise.all([
+        asamClient.getTeacherProfile(actor, teacherId, today),
+        asamClient.getOnboardingStatus(actor, teacherId).catch(() => null),
+      ]);
       setPolicy(data.policy);
       setPairing(data.pairing);
       setDevices(data.devices);
@@ -108,6 +148,12 @@ export const TeacherAsamAttendancePanel: React.FC<TeacherAsamAttendancePanelProp
       setExeats(data.exeats);
       setExceptions(data.exceptions);
       setNotifications(data.notifications);
+      if (statusRes) {
+        setOnboardingStatus(statusRes.status);
+        if (statusRes.status.locationConsent?.consentGranted) {
+          setConsentChecked(true);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load staff attendance status');
     } finally {
@@ -120,7 +166,215 @@ export const TeacherAsamAttendancePanel: React.FC<TeacherAsamAttendancePanelProp
   }, [loadProfile]);
 
   const tablet = devices.find((d) => d.deviceId === pairing?.schoolWorkstationDeviceId);
-  const phone = devices.find((d) => d.deviceId === pairing?.personalMobileDeviceId);
+  const phone =
+    devices.find((d) => d.deviceId === pairing?.personalMobileDeviceId) ||
+    onboardingStatus?.activeMobileDevice;
+
+  // Step 1: Request & verify OTP
+  const handleRequestOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!phoneInput.trim()) return;
+    try {
+      setError(null);
+      setNotice(null);
+      const res = await asamClient.requestPhoneOtp(actor, { phoneNumber: phoneInput.trim() });
+      setOtpChallenge(res.challenge);
+      setOtpVerification(null);
+      setNotice(
+        res.challenge.devPreviewCode
+          ? `OTP issued to ${res.challenge.phoneMasked} (local preview code: ${res.challenge.devPreviewCode}).`
+          : `OTP sent to ${res.challenge.phoneMasked}. Enter the 6-digit code before expiry.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to request phone OTP');
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otpChallenge || !otpCodeInput.trim()) return;
+    try {
+      setError(null);
+      const res = await asamClient.verifyPhoneOtp(actor, {
+        challengeId: otpChallenge.challengeId,
+        code: otpCodeInput.trim(),
+      });
+      setOtpVerification(res.verification);
+      setNotice(
+        `Phone verified for ${res.verification.teacherFullName} (${res.verification.csuid}) — active employment at ${res.verification.schoolName}.`,
+      );
+      await loadProfile();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'OTP verification failed');
+    }
+  };
+
+  // Step 2: Generate on-device ECDSA P-256 key pair & register mobile device automatically
+  const handleRegisterMobileDevice = async () => {
+    if (!otpVerification) return;
+    try {
+      setError(null);
+      const generated = await generateBrowserEcdsaP256KeyPair();
+      const canonicalPop = [
+        'register',
+        otpVerification.onboardingToken,
+        otpVerification.registrationChallenge,
+        otpVerification.csuid,
+        otpVerification.tenantId,
+        otpVerification.schoolInstanceId,
+      ].join('|');
+      const signature = await signCanonicalBrowserEcdsaP256(canonicalPop, generated.privateKey);
+      const res = await asamClient.registerMobileDeviceIdentity(actor, {
+        onboardingToken: otpVerification.onboardingToken,
+        platform: 'web_pwa',
+        displayName: mobileDisplayName.trim() || `${teacherName} Mobile`,
+        publicKeyPem: generated.publicKeyPem,
+        proofOfPossessionSignature: signature,
+        osVersion: typeof navigator !== 'undefined' ? navigator.platform : 'web',
+        appVersion: 'pwa-2.0.0',
+        attestationStatus: 'key_pair_verified',
+        replaceExisting: replaceExistingMobile,
+        replacementReason: 'Teacher mobile onboarding cryptographic key rotation',
+      });
+      setMobileKeyPair(generated);
+      setOtpVerification(null);
+      setNotice(`Mobile device "${res.device.displayName}" registered automatically with ECDSA P-256 device identity (${res.device.deviceId}).`);
+      await loadProfile();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to register mobile device identity');
+    }
+  };
+
+  // Step 3: Explicit geolocation consent + browser location readiness check
+  const handleCheckLocationReadiness = async () => {
+    if (!consentChecked) {
+      setError('Please confirm the NDPA 2023 campus-boundary geolocation consent notice first.');
+      return;
+    }
+    setCheckingLocation(true);
+    setError(null);
+    try {
+      let coords: { lat: number; lng: number } | undefined;
+      let accuracyMeters: number | undefined;
+      let foregroundPermission: 'granted' | 'denied' | 'unavailable' = 'unavailable';
+
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        try {
+          const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: true,
+              timeout: 8000,
+              maximumAge: 0,
+            });
+          });
+          coords = { lat: position.coords.latitude, lng: position.coords.longitude };
+          accuracyMeters = Math.round(position.coords.accuracy);
+          foregroundPermission = 'granted';
+        } catch (geoErr) {
+          const code = (geoErr as GeolocationPositionError)?.code;
+          foregroundPermission = code === 1 ? 'denied' : 'unavailable';
+        }
+      }
+
+      await asamClient.recordLocationConsent(actor, {
+        teacherId,
+        consentGranted: true,
+        purposeDisclosed: true,
+        privacyNoticeVersion: policy?.privacyNoticeVersion || 'v1.0-ndpa-2023',
+        foregroundPermissionStatus: foregroundPermission,
+        backgroundPermissionStatus: 'not_supported_pwa',
+        notificationPermissionStatus: 'not_requested',
+        locationServicesEnabled: foregroundPermission === 'granted',
+      });
+
+      const res = await asamClient.evaluateLocationReadiness(actor, {
+        teacherId,
+        coordinates: coords,
+        accuracyMeters,
+        clientMode: 'pwa_foreground',
+      });
+      setReadinessResult(res.readiness);
+      setNotice(res.readiness.summary);
+      await loadProfile();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Location readiness check failed');
+    } finally {
+      setCheckingLocation(false);
+    }
+  };
+
+  // Step 4: Preview & cryptographically approve/reject QR commissioning from mobile device
+  const handlePreviewQr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setError(null);
+      const parsed = JSON.parse(qrPayloadInput.trim()) as { transactionId?: string; token?: string };
+      if (!parsed.transactionId || !parsed.token) {
+        throw new Error('QR payload must include transactionId and token.');
+      }
+      const res = await asamClient.previewQrCommissioning(actor, parsed.transactionId, parsed.token);
+      setQrPreview({
+        transaction: res.transaction,
+        qrToken: parsed.token,
+        canonicalApprovalMessage: res.canonicalApprovalMessage,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to parse or verify QR commissioning code');
+    }
+  };
+
+  const handleApproveQr = async () => {
+    if (!qrPreview) return;
+    if (!mobileKeyPair || !phone) {
+      setError('Register this mobile device with an active ECDSA P-256 key pair in Step 2 before signing tablet commissioning.');
+      return;
+    }
+    try {
+      setError(null);
+      const canonicalApproval = [
+        'approve',
+        qrPreview.transaction.transactionId,
+        qrPreview.qrToken,
+        qrPreview.transaction.csuid,
+        qrPreview.transaction.tenantId,
+        qrPreview.transaction.schoolInstanceId,
+        phone.deviceId,
+      ].join('|');
+      const sig = await signCanonicalBrowserEcdsaP256(canonicalApproval, mobileKeyPair.privateKey);
+      await asamClient.approveQrCommissioning(actor, qrPreview.transaction.transactionId, {
+        qrToken: qrPreview.qrToken,
+        mobileDeviceId: phone.deviceId,
+        mobileApprovalSignature: sig,
+      });
+      setNotice(
+        `Tablet "${qrPreview.transaction.workstationDisplayName}" cryptographically approved. The school workstation tablet can now generate its own key pair to complete pairing.`,
+      );
+      setQrPreview(null);
+      setQrPayloadInput('');
+      await loadProfile();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'QR approval failed');
+    }
+  };
+
+  const handleRejectQr = async () => {
+    if (!qrPreview) return;
+    try {
+      setError(null);
+      await asamClient.rejectQrCommissioning(
+        actor,
+        qrPreview.transaction.transactionId,
+        qrPreview.qrToken,
+        'Rejected by teacher during QR confirmation',
+      );
+      setNotice('Workstation commissioning request rejected and logged.');
+      setQrPreview(null);
+      setQrPayloadInput('');
+      await loadProfile();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reject QR commissioning');
+    }
+  };
 
   const handleCloseWorkstation = async () => {
     if (!activeSession || activeSession.status !== 'active') return;
@@ -202,7 +456,15 @@ export const TeacherAsamAttendancePanel: React.FC<TeacherAsamAttendancePanelProp
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowOnboarding((v) => !v)}
+            className="px-3.5 py-2 text-xs font-semibold border border-emerald-700 text-emerald-800 bg-emerald-50 rounded-lg hover:bg-emerald-100 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            {showOnboarding ? 'Hide Device Onboarding' : 'Device Onboarding & QR Pairing'}
+          </button>
           <button
             type="button"
             onClick={() => setShowExeatForm((v) => !v)}
@@ -243,6 +505,209 @@ export const TeacherAsamAttendancePanel: React.FC<TeacherAsamAttendancePanelProp
       )}
 
       <div className="p-6 space-y-6">
+        {/* Guided 4-Step Teacher Device Onboarding & QR Tablet Pairing */}
+        {showOnboarding && (
+          <div className="border border-slate-200 bg-slate-50/70 rounded-xl p-5 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-200 pb-3">
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900">
+                  Automatic Device Recognition, Geolocation Consent & QR Tablet Pairing
+                </h4>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  CSUID: <strong className="text-slate-900">{onboardingStatus?.csuid || 'Pending OTP'}</strong> ·
+                  Employment: <strong className="text-slate-900">{humanize(onboardingStatus?.employmentStatus || 'missing')}</strong> ·
+                  Web PWA supports foreground location readiness; automated background campus geofencing runs on the native Android companion app.
+                </p>
+              </div>
+              <div className="text-xs font-medium text-slate-700">
+                {onboardingStatus?.attendanceMonitoringReady
+                  ? 'All onboarding prerequisites met'
+                  : `${onboardingStatus?.missingPrerequisites.length ?? 0} step(s) remaining`}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Step 1: Phone OTP */}
+              <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
+                  Step 1 · Verify Teacher Phone Number (OTP)
+                </div>
+                <form onSubmit={handleRequestOtp} className="flex gap-2">
+                  <input
+                    type="tel"
+                    value={phoneInput}
+                    onChange={(e) => setPhoneInput(e.target.value)}
+                    placeholder="08031000014 or +2348031000014"
+                    className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-lg cursor-pointer"
+                  >
+                    Send OTP
+                  </button>
+                </form>
+                {otpChallenge && (
+                  <form onSubmit={handleVerifyOtp} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={otpCodeInput}
+                      onChange={(e) => setOtpCodeInput(e.target.value)}
+                      placeholder="Enter 6-digit OTP"
+                      maxLength={6}
+                      className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg tabular-nums"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 text-xs font-semibold bg-emerald-700 text-white rounded-lg cursor-pointer"
+                    >
+                      Verify OTP
+                    </button>
+                  </form>
+                )}
+                {onboardingStatus?.phoneVerified && (
+                  <div className="text-xs text-emerald-700">
+                    Verified phone ({onboardingStatus.phoneMasked}) linked to CSUID {onboardingStatus.csuid}.
+                  </div>
+                )}
+              </div>
+
+              {/* Step 2: Cryptographic Mobile Registration */}
+              <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-emerald-700" />
+                  Step 2 · Automatic Mobile Cryptographic Identity (ECDSA P-256)
+                </div>
+                <p className="text-xs text-slate-600">
+                  Generates a non-extractable ECDSA P-256 key pair on this device—private keys never leave your device and no IMEI or SIM serial is collected.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={mobileDisplayName}
+                    onChange={(e) => setMobileDisplayName(e.target.value)}
+                    placeholder="Device label (e.g., Galaxy A55)"
+                    className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    disabled={!otpVerification}
+                    onClick={() => void handleRegisterMobileDevice()}
+                    className="px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-lg disabled:opacity-40 cursor-pointer"
+                  >
+                    Generate Key & Register Phone
+                  </button>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={replaceExistingMobile}
+                    onChange={(e) => setReplaceExistingMobile(e.target.checked)}
+                  />
+                  Replace previously registered personal mobile device if one is already active
+                </label>
+                {phone && (
+                  <div className="text-xs text-slate-600">
+                    Active mobile: <strong className="text-slate-900">{phone.displayName}</strong> ·{' '}
+                    {phone.keyAlgorithm || 'HMAC_SHA256'} · {humanize(phone.attestationStatus || 'unverified')}
+                  </div>
+                )}
+              </div>
+
+              {/* Step 3: Explicit Geolocation Consent & Readiness */}
+              <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                  Step 3 · Explicit Geolocation Consent & Campus-Boundary Check
+                </div>
+                <label className="flex items-start gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={consentChecked}
+                    onChange={(e) => setConsentChecked(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    I understand location is checked strictly for school campus entry/exit attendance verification under NDPA 2023 (no continuous tracking trails).
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  disabled={checkingLocation || !consentChecked}
+                  onClick={() => void handleCheckLocationReadiness()}
+                  className="px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  {checkingLocation ? 'Checking GPS & Campus Boundary...' : 'Grant Consent & Verify Location Readiness'}
+                </button>
+                {readinessResult && (
+                  <div className="text-xs border border-slate-200 rounded p-2.5 space-y-1 bg-slate-50">
+                    <div>
+                      Permissions: <strong>{readinessResult.permissionsGranted ? 'Granted' : 'Missing'}</strong> ·
+                      Campus Presence: <strong>{readinessResult.insideSchoolBoundary ? 'Inside School Boundary' : 'Outside School Boundary'}</strong>
+                    </div>
+                    <div className="text-slate-600">{readinessResult.summary}</div>
+                    {readinessResult.remediationSteps.length > 0 && (
+                      <ul className="list-disc pl-4 text-amber-800 space-y-0.5">
+                        {readinessResult.remediationSteps.map((step, i) => (
+                          <li key={i}>{step}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Step 4: Scan & Approve School Workstation Tablet QR */}
+              <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                  <QrCode className="w-3.5 h-3.5 text-emerald-700" />
+                  Step 4 · Authorise School Workstation Tablet via QR
+                </div>
+                <form onSubmit={handlePreviewQr} className="space-y-2">
+                  <textarea
+                    rows={2}
+                    value={qrPayloadInput}
+                    onChange={(e) => setQrPayloadInput(e.target.value)}
+                    placeholder="Scan or paste the single-use QR commissioning payload displayed on your school tablet..."
+                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 text-xs font-semibold border border-slate-300 text-slate-800 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  >
+                    Inspect Tablet Commissioning Request
+                  </button>
+                </form>
+                {qrPreview && (
+                  <div className="border border-emerald-200 bg-emerald-50/70 rounded-lg p-3 space-y-2 text-xs">
+                    <div className="font-semibold text-slate-900">Confirm Workstation Commissioning</div>
+                    <div>School: <strong>{qrPreview.transaction.schoolName}</strong></div>
+                    <div>Teacher: <strong>{qrPreview.transaction.teacherFullName} ({qrPreview.transaction.csuid})</strong></div>
+                    <div>Tablet: <strong>{qrPreview.transaction.workstationDisplayName}</strong></div>
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleApproveQr()}
+                        className="px-3 py-1.5 font-semibold bg-emerald-700 text-white rounded cursor-pointer"
+                      >
+                        Sign & Approve Tablet
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRejectQr()}
+                        className="px-3 py-1.5 font-semibold border border-rose-300 text-rose-700 bg-white rounded cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Today's Verification Summary */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="border border-slate-200 rounded-lg p-4">

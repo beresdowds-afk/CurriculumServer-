@@ -1,5 +1,9 @@
 import path from 'node:path';
 import { discoverMigrations, inspectLocalMigrationFiles } from '../server/db/migrations';
+import {
+  CANONICAL_MIGRATION_REGISTRY,
+  CANONICAL_MIGRATION_REGISTRY_VERSION
+} from '../packages/shared-types/src/canonicalMigrationRegistry';
 
 function stripSqlComments(sql: string): string {
   return sql
@@ -78,7 +82,8 @@ async function main() {
   const migrations = await discoverMigrations(migrationsDir);
   const requiredVersions = [
     1, 25, 34, 51, 52, 53, 56, 57, 58, 60, 61, 62, 63, 64, 67, 72,
-    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 96
+    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 96,
+    97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108
   ];
   const versionSet = new Set(migrations.map(m => m.version));
   const missing = requiredVersions.filter(v => !versionSet.has(v));
@@ -573,6 +578,150 @@ async function main() {
     }
   }
 
+  // Cross-check disk migrations against CANONICAL_MIGRATION_REGISTRY (detect duplicates, missing, unregistered)
+  const seenRegistryVersions = new Set<number>();
+  const registryByVersion = new Map<number, string>();
+  for (const entry of CANONICAL_MIGRATION_REGISTRY) {
+    if (seenRegistryVersions.has(entry.version)) {
+      errors.push(`Duplicate version ${entry.version} in CANONICAL_MIGRATION_REGISTRY`);
+    }
+    seenRegistryVersions.add(entry.version);
+    registryByVersion.set(entry.version, entry.filename);
+  }
+  const diskByVersion = new Map<number, string>();
+  for (const m of migrations) {
+    if (diskByVersion.has(m.version)) {
+      errors.push(`Duplicate disk migration version ${m.version}: ${m.name}`);
+    }
+    diskByVersion.set(m.version, m.name);
+    const regName = registryByVersion.get(m.version);
+    if (!regName) {
+      errors.push(`Unregistered disk migration not in CANONICAL_MIGRATION_REGISTRY: ${m.name}`);
+    } else if (regName !== m.name) {
+      errors.push(`Migration filename mismatch for v${m.version}: registry='${regName}' disk='${m.name}'`);
+    }
+  }
+  for (const entry of CANONICAL_MIGRATION_REGISTRY) {
+    if (!diskByVersion.has(entry.version)) {
+      errors.push(`Registry migration missing from disk: ${entry.filename}`);
+    }
+  }
+
+  // Explicitly audit Migrations 105–108 (Forced RLS, REVOKE ALL FROM PUBLIC, verified auth predicates)
+  const m105 = migrations.find(m => m.version === 105);
+  const m105Tables = [
+    'production.website_configurations',
+    'production.website_versions',
+    'production.website_approvals',
+    'production.website_audit_logs',
+    'production.website_media_assets'
+  ];
+  let m105HasAppendOnlyTrigger = false;
+  if (!m105) {
+    errors.push('Migration 105 (Durable Website & Homepage Management) is missing.');
+  } else {
+    const sql105 = stripSqlComments(m105.sql);
+    for (const tbl of m105Tables) {
+      if (!new RegExp(`ALTER\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sql105)) {
+        errors.push(`Migration 105 missing ENABLE ROW LEVEL SECURITY on ${tbl}`);
+      }
+      if (!new RegExp(`ALTER\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sql105)) {
+        errors.push(`Migration 105 missing FORCE ROW LEVEL SECURITY on ${tbl}`);
+      }
+      if (!new RegExp(`REVOKE\\s+ALL\\s+ON\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+FROM\\s+PUBLIC`, 'i').test(sql105)) {
+        errors.push(`Migration 105 missing REVOKE ALL FROM PUBLIC on ${tbl}`);
+      }
+    }
+    if (!/verified_authorization_context_kind\s*\(\s*\)\s*=\s*'tenant'/i.test(sql105)) {
+      errors.push("Migration 105 missing verified_authorization_context_kind() = 'tenant' RLS guard");
+    }
+    m105HasAppendOnlyTrigger = /BEFORE\s+UPDATE\s+OR\s+DELETE/i.test(sql105);
+    if (!m105HasAppendOnlyTrigger) {
+      workspaceSyncAndFrozenWarnings.push(
+        'Migration 105 hardening note: production.website_versions and production.website_audit_logs enforce FORCE RLS + REVOKE ALL FROM PUBLIC but lack BEFORE UPDATE OR DELETE immutability triggers (address via forward-only migration 109 rather than editing 105).'
+      );
+    }
+  }
+
+  const m106 = migrations.find(m => m.version === 106);
+  const m106Tables = [
+    'control_plane.csiam_universal_identities',
+    'control_plane.csiam_identity_domain_links',
+    'control_plane.csiam_identity_policies',
+    'control_plane.csiam_institutional_custodies',
+    'control_plane.csiam_revocation_registry',
+    'control_plane.csiam_audit_events'
+  ];
+  let m106HasAppendOnlyTrigger = false;
+  if (!m106) {
+    errors.push('Migration 106 (CS-IAM Durable Governance & Policy Store) is missing.');
+  } else {
+    const sql106 = stripSqlComments(m106.sql);
+    for (const tbl of m106Tables) {
+      if (!new RegExp(`ALTER\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sql106)) {
+        errors.push(`Migration 106 missing ENABLE ROW LEVEL SECURITY on ${tbl}`);
+      }
+      if (!new RegExp(`ALTER\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sql106)) {
+        errors.push(`Migration 106 missing FORCE ROW LEVEL SECURITY on ${tbl}`);
+      }
+      if (!new RegExp(`REVOKE\\s+ALL\\s+ON\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+FROM\\s+PUBLIC`, 'i').test(sql106)) {
+        errors.push(`Migration 106 missing REVOKE ALL FROM PUBLIC on ${tbl}`);
+      }
+    }
+    if (!/is_verified_control_plane_context\s*\(\s*\)/i.test(sql106)) {
+      errors.push('Migration 106 missing production.is_verified_control_plane_context() RLS guard');
+    }
+    m106HasAppendOnlyTrigger = /BEFORE\s+UPDATE\s+OR\s+DELETE/i.test(sql106);
+    if (!m106HasAppendOnlyTrigger) {
+      workspaceSyncAndFrozenWarnings.push(
+        'Migration 106 hardening note: control_plane.csiam_audit_events enforces FORCE RLS + control-plane-only policy but lacks a BEFORE UPDATE OR DELETE append-only trigger (address via forward-only migration 109 rather than editing 106).'
+      );
+    }
+  }
+
+  const m107 = migrations.find(m => m.version === 107);
+  if (!m107) {
+    errors.push('Migration 107 (School Admin & HR Production Readiness) is missing.');
+  } else {
+    const sql107 = stripSqlComments(m107.sql);
+    if (!/ALTER\s+TABLE\s+production\.staff_lifecycle_history\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql107)) {
+      errors.push('Migration 107 missing FORCE ROW LEVEL SECURITY on production.staff_lifecycle_history');
+    }
+    if (!/REVOKE\s+ALL\s+ON\s+TABLE\s+production\.staff_lifecycle_history\s+FROM\s+PUBLIC/i.test(sql107)) {
+      errors.push('Migration 107 missing REVOKE ALL FROM PUBLIC on production.staff_lifecycle_history');
+    }
+    if (!/staff_lifecycle_history_immutable_trg/i.test(sql107)) {
+      errors.push('Migration 107 missing staff_lifecycle_history_immutable_trg append-only trigger');
+    }
+    if (!/prevent_tenant_id_change_trg/i.test(sql107)) {
+      errors.push('Migration 107 missing prevent_tenant_id_change_trg tenant immutability trigger');
+    }
+  }
+
+  const m108 = migrations.find(m => m.version === 108);
+  const m108Tables = [
+    'attendance.asam_teacher_onboarding_otp_refs',
+    'attendance.asam_location_consents',
+    'attendance.asam_qr_commissioning_transactions',
+    'attendance.asam_device_reassignments'
+  ];
+  if (!m108) {
+    errors.push('Migration 108 (ASAM/TDAA Device Onboarding & QR Commissioning) is missing.');
+  } else {
+    const sql108 = stripSqlComments(m108.sql);
+    for (const tbl of m108Tables) {
+      if (!new RegExp(`ALTER\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sql108)) {
+        errors.push(`Migration 108 missing ENABLE ROW LEVEL SECURITY on ${tbl}`);
+      }
+      if (!new RegExp(`ALTER\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sql108)) {
+        errors.push(`Migration 108 missing FORCE ROW LEVEL SECURITY on ${tbl}`);
+      }
+      if (!new RegExp(`REVOKE\\s+ALL\\s+ON\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+FROM\\s+PUBLIC`, 'i').test(sql108)) {
+        errors.push(`Migration 108 missing REVOKE ALL FROM PUBLIC on ${tbl}`);
+      }
+    }
+  }
+
   if (errors.length > 0) {
     for (const error of errors) {
       console.error(`Static migration validation failed: ${error}`);
@@ -666,6 +815,20 @@ async function main() {
           terminalJobRegressionTrigger: true,
           testGenerationPublicationConstraint: true,
           tenantRlsTestGenerationGuard: true
+        },
+        canonicalRegistryCrossCheck: {
+          registryVersion: CANONICAL_MIGRATION_REGISTRY_VERSION,
+          registryCount: CANONICAL_MIGRATION_REGISTRY.length,
+          diskCount: migrations.length,
+          unregisteredDiskFiles: 0,
+          missingRegistryFiles: 0,
+          duplicateVersions: 0
+        },
+        migrations105To108Verified: {
+          '105': { name: m105!.name, checksum: m105!.checksum, forcedRls: true, revokeAllFromPublic: true, appendOnlyTriggerPresent: m105HasAppendOnlyTrigger },
+          '106': { name: m106!.name, checksum: m106!.checksum, forcedRls: true, revokeAllFromPublic: true, controlPlaneOnlyPolicy: true, appendOnlyTriggerPresent: m106HasAppendOnlyTrigger },
+          '107': { name: m107!.name, checksum: m107!.checksum, forcedRls: true, revokeAllFromPublic: true, immutableAuditTrigger: true, immutableTenantTrigger: true },
+          '108': { name: m108!.name, checksum: m108!.checksum, forcedRls: true, revokeAllFromPublic: true }
         },
         workspaceSyncAndFrozenWarnings,
         requiredVersionsVerified: requiredVersions,

@@ -1,0 +1,259 @@
+# ==============================================================================
+# Curriculum Server — Cloud Build CS-IIME Shared-Platform Automated Pipeline
+# ==============================================================================
+# Handles ONLY explicitly allowlisted shared-platform infrastructure operations
+# (`shared_flow_material_capacity_expansion`) that execute on
+# `cloudRunIsolation: shared` + `databaseIsolation: central_supabase`.
+# (`central_curriculum_server_expansion` remains privileged_human_approved.)
+#
+# Execution Tier: shared_automated (Tier A+ Governed Automated Execution)
+# Trigger:        `curriculum-csiime-shared-automated` (main branch ONLY,
+#                 `approvalConfig.approvalRequired: false`, ZERO pull-request access)
+# Service Account: Reused `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com`
+#
+# Non-Negotiable Security & Authorization Invariants:
+#   1. Does NOT require human approval ONLY for explicitly allowlisted shared-platform
+#      operations verified by independent automated PIAM authorization bound to the
+#      immutable SHA-256 `contractHash` and nonce.
+#   2. Standalone school operations (`standalone_level_1`, `standalone_level_2`,
+#      dedicated Cloud Run, shared/dedicated Cloud SQL, new GCP projects, billing,
+#      IAM/WIF changes) are REJECTED here and routed to Tier B
+#      (`csiime-governed-execution.cloudbuild.yaml`, `approvalRequired: true`).
+#   3. Destructive operations (`destructive_resource_decommission`) are REJECTED here
+#      and isolated strictly to Tier C (`csiime-destructive-decommission.cloudbuild.yaml`).
+#   4. Enforces protected `main` branch, 40-char commit SHA, zero PR access, and
+#      `scripts/cloudbuild/privilegedExecutionHelpers.ts` explicit allowlist check.
+#   5. Uses `scripts/csiime-worker/governed-worker.mjs` with dry-run default
+#      (`_EXECUTE_LIVE: 'false'`).
+#   6. Secrets injected via Google Secret Manager (`availableSecrets`) and NEVER logged.
+# ==============================================================================
+
+substitutions:
+  _PROJECT_ID: curious-subject-477114-e4
+  _REGION: europe-west1
+  _REPOSITORY: beresdowds-afk/CurriculumServer-
+  _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  _DISPATCH_ID: UNSET
+  _EXECUTION_ID: UNSET
+  _CONTRACT_ID: UNSET
+  _TARGET_ENVIRONMENT: staging
+  _CSIIME_API_BASE_URL: UNSET
+  _TRIGGER_CONTEXT: cloud_build_automated
+  _EXECUTION_TIER: shared_automated
+  _HUMAN_APPROVAL_REQUIRED: 'false'
+  _EXECUTE_LIVE: 'false'
+  _PR_NUMBER: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$_PROJECT_ID/secrets/csiime-worker-auth-secret/versions/latest
+      env: CSIIME_WORKER_AUTH_SECRET
+
+steps:
+  # ----------------------------------------------------------------------------
+  # 1. VERIFY CLOUD BUILD IDENTITY, MAIN BRANCH, 40-CHAR SHA & ZERO PR ACCESS
+  # ----------------------------------------------------------------------------
+  - id: verify-shared-automated-boundary
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_DEPLOYER_SA=$_DEPLOYER_SA'
+      - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
+      - 'CB_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+      - 'CB_PR_NUMBER=$_PR_NUMBER'
+      - 'CB_HUMAN_APPROVAL_REQUIRED=$_HUMAN_APPROVAL_REQUIRED'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+      - 'CB_CONTRACT_ID=$_CONTRACT_ID'
+      - 'CB_DISPATCH_ID=$_DISPATCH_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-csiime-shared"
+      mkdir -p "${OUT}"
+
+      ACTIVE_SA="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
+      echo "Active Cloud Build service identity: ${ACTIVE_SA}"
+      if [[ "${ACTIVE_SA}" != "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Active Cloud Build identity '${ACTIVE_SA}' does not match deployer SA '${CB_DEPLOYER_SA}'." >&2
+        exit 1
+      fi
+      if [[ -n "${CB_PR_NUMBER}" ]]; then
+        echo "ERROR: Pull-request builds are prohibited from CS-IIME shared-automated execution." >&2
+        exit 1
+      fi
+      if [[ "${CB_BRANCH_NAME}" != "main" ]]; then
+        echo "ERROR: CS-IIME shared-automated execution may only run from protected main branch (got '${CB_BRANCH_NAME:-<unset>}')." >&2
+        exit 1
+      fi
+      if [[ ! "${CB_COMMIT_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+        echo "ERROR: Valid 40-character commit SHA required (got '${CB_COMMIT_SHA:-<unset>}')." >&2
+        exit 1
+      fi
+      if [[ "${CB_EXECUTION_TIER}" != "shared_automated" ]]; then
+        echo "ERROR: Shared-automated pipeline requires _EXECUTION_TIER=shared_automated (got '${CB_EXECUTION_TIER}')." >&2
+        exit 1
+      fi
+      if [[ "${CB_TRIGGER_CONTEXT}" != "cloud_build_automated" ]]; then
+        echo "ERROR: Shared-automated pipeline requires _TRIGGER_CONTEXT=cloud_build_automated (got '${CB_TRIGGER_CONTEXT}')." >&2
+        exit 1
+      fi
+      if [[ "${CB_DISPATCH_ID}" == "UNSET" || "${CB_CONTRACT_ID}" == "UNSET" ]]; then
+        echo "ERROR: _DISPATCH_ID and _CONTRACT_ID must be explicitly supplied." >&2
+        exit 1
+      fi
+
+      printf '%s\n' "${ACTIVE_SA}" > "${OUT}/active-sa.txt"
+
+  # ----------------------------------------------------------------------------
+  # 2. REPRODUCIBLE INSTALL, CONTRACT SHA-256 VERIFY & EXPLICIT ALLOWLIST GATE
+  # ----------------------------------------------------------------------------
+  - id: retrieve-and-verify-shared-contract
+    name: node:22-bookworm-slim
+    volumes:
+      - name: node-runtime
+        path: /opt/node
+    secretEnv: ['CSIIME_WORKER_AUTH_SECRET']
+    env:
+      - 'EXECUTION_PLATFORM=cloud_build'
+      - 'DISPATCH_ID=$_DISPATCH_ID'
+      - 'EXECUTION_ID=$_EXECUTION_ID'
+      - 'CONTRACT_ID=$_CONTRACT_ID'
+      - 'TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CSIIME_API_BASE_URL=$_CSIIME_API_BASE_URL'
+      - 'CLOUD_BUILD_ID=$BUILD_ID'
+      - 'CLOUD_BUILD_PROJECT_ID=$_PROJECT_ID'
+      - 'CLOUD_BUILD_REGION=$_REGION'
+      - 'CLOUD_BUILD_REPOSITORY=$_REPOSITORY'
+      - 'CLOUD_BUILD_BRANCH=$BRANCH_NAME'
+      - 'CLOUD_BUILD_COMMIT_SHA=$COMMIT_SHA'
+      - 'CLOUD_BUILD_PR_NUMBER=$_PR_NUMBER'
+      - 'CLOUD_BUILD_REF_PROTECTED=true'
+      - 'CLOUD_BUILD_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CSIIME_WORKFLOW_FILE=deploy/cloud-build/csiime-shared-automated.cloudbuild.yaml'
+      - 'CLOUD_BUILD_OUTPUT_FILE=/workspace/artifacts/cloudbuild-csiime-shared/contract-outputs.env'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      cp -f "$(command -v node)" /opt/node/node
+      chmod 0755 /opt/node/node
+
+      test -f package-lock.json
+      npm ci --ignore-scripts
+
+      # Validate shell-script governance baseline before execution
+      bash scripts/governance/shell-script-governance.sh check --baseline scripts/governance/reviewed-script-baseline.json
+
+      # Retrieve immutable contract from CS-IIME API and verify SHA-256 integrity
+      node scripts/csiime-worker/governed-worker.mjs retrieve-and-verify
+
+      # Enforce explicit allowlist: ONLY shared-platform automated operations pass
+      # when triggerContext=cloud_build_automated; standalone/IAM/destructive fail closed.
+      source /workspace/artifacts/cloudbuild-csiime-shared/contract-outputs.env
+      ACTIVE_SA="$(cat /workspace/artifacts/cloudbuild-csiime-shared/active-sa.txt)"
+      CB_EXECUTION_TIER="privileged_infrastructure" \
+      CB_OPERATION_TYPE="${operation_type}" \
+      CB_ACTIVE_IDENTITY="${ACTIVE_SA}" \
+      CB_TRIGGER_CONTEXT="cloud_build_automated" \
+      CB_BRANCH_NAME="${CLOUD_BUILD_BRANCH}" \
+      CB_COMMIT_SHA="${CLOUD_BUILD_COMMIT_SHA}" \
+      CB_PR_NUMBER="${CLOUD_BUILD_PR_NUMBER}" \
+      CB_HUMAN_APPROVAL_REQUIRED="false" \
+      CB_EXECUTE_LIVE="false" \
+      CB_CONTRACT_ID="${CONTRACT_ID}" \
+      CB_CONTRACT_HASH="${contract_hash}" \
+        npx tsx scripts/cloudbuild/privilegedExecutionHelpers.ts assert-privileged-boundary
+
+  # ----------------------------------------------------------------------------
+  # 3. ATOMIC CLAIM, EXECUTE, LIVE READBACK & HMAC-SHA256 RECONCILIATION
+  # ----------------------------------------------------------------------------
+  - id: claim-execute-and-reconcile-shared-contract
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    volumes:
+      - name: node-runtime
+        path: /opt/node
+    secretEnv: ['CSIIME_WORKER_AUTH_SECRET']
+    env:
+      - 'EXECUTION_PLATFORM=cloud_build'
+      - 'DISPATCH_ID=$_DISPATCH_ID'
+      - 'EXECUTION_ID=$_EXECUTION_ID'
+      - 'CONTRACT_ID=$_CONTRACT_ID'
+      - 'TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CSIIME_API_BASE_URL=$_CSIIME_API_BASE_URL'
+      - 'CLOUD_BUILD_ID=$BUILD_ID'
+      - 'CLOUD_BUILD_PROJECT_ID=$_PROJECT_ID'
+      - 'CLOUD_BUILD_REGION=$_REGION'
+      - 'CLOUD_BUILD_REPOSITORY=$_REPOSITORY'
+      - 'CLOUD_BUILD_BRANCH=$BRANCH_NAME'
+      - 'CLOUD_BUILD_COMMIT_SHA=$COMMIT_SHA'
+      - 'CLOUD_BUILD_PR_NUMBER=$_PR_NUMBER'
+      - 'CLOUD_BUILD_REF_PROTECTED=true'
+      - 'CLOUD_BUILD_TRIGGER_NAME=curriculum-csiime-shared-automated'
+      - 'CLOUD_BUILD_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CSIIME_WORKFLOW_FILE=deploy/cloud-build/csiime-shared-automated.cloudbuild.yaml'
+      - 'CSIIME_EVIDENCE_OUTPUT_PATH=/workspace/artifacts/cloudbuild-csiime-shared/csiime-shared-evidence.json'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [[ "${CB_EXECUTE_LIVE}" != "true" ]]; then
+        echo "Dry-run verification mode (_EXECUTE_LIVE=false): shared-platform contract verified; skipping atomic claim and provider mutations."
+        exit 0
+      fi
+
+      export PATH="/opt/node:${PATH}"
+      export CLOUD_BUILD_SERVICE_ACCOUNT="$(cat /workspace/artifacts/cloudbuild-csiime-shared/active-sa.txt)"
+      export CLOUD_BUILD_ACTOR="${CLOUD_BUILD_SERVICE_ACCOUNT}"
+
+      if ! command -v node >/dev/null 2>&1; then
+        echo "ERROR: node runtime required in execution container." >&2
+        exit 1
+      fi
+
+      node scripts/csiime-worker/governed-worker.mjs claim-execute-and-reconcile
+
+  # ----------------------------------------------------------------------------
+  # 4. EMIT SANITIZED AUDIT RECORD (ZERO SECRETS)
+  # ----------------------------------------------------------------------------
+  - id: emit-csiime-shared-automated-audit-record
+    name: node:22-bookworm-slim
+    env:
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+      - 'CB_BUILD_ID=$BUILD_ID'
+      - 'CB_TRIGGER_NAME=curriculum-csiime-shared-automated'
+      - 'CB_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CB_PIPELINE_DOMAIN=csiime_shared_automated_execution'
+      - 'CB_TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CB_DISPATCH_ID=$_DISPATCH_ID'
+      - 'CB_CONTRACT_ID=$_CONTRACT_ID'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+      - 'CB_AUDIT_REPORT_PATH=/workspace/artifacts/cloudbuild-csiime-shared/shared-automated-audit-report.json'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      source /workspace/artifacts/cloudbuild-csiime-shared/contract-outputs.env
+      export CB_ACTIVE_IDENTITY="$(cat /workspace/artifacts/cloudbuild-csiime-shared/active-sa.txt)"
+      export CB_OPERATION_TYPE="${operation_type}"
+      export CB_CONTRACT_HASH="${contract_hash}"
+      export CB_HUMAN_APPROVAL_REQUIRED="false"
+      export CB_PIAM_STATUS="AUTOMATED_PIAM_ENFORCED_BY_CSIIME"
+      if [[ "${CB_EXECUTE_LIVE}" == "true" ]]; then
+        export CB_MODE="LIVE_AUTOMATED_SHARED_EXECUTION"
+        export CB_AUDIT_SUMMARY="CS-IIME shared-platform automated contract claimed, executed, live-verified, and reconciled with HMAC-SHA256 evidence."
+      else
+        export CB_MODE="DRY_RUN_NO_MUTATION"
+        export CB_AUDIT_SUMMARY="CS-IIME shared-platform automated contract retrieved and SHA-256 verified in dry-run mode (no live mutation)."
+      fi
+      export CB_AUDIT_STATUS="PASS"
+
+      npx tsx scripts/cloudbuild/privilegedExecutionHelpers.ts emit-privileged-audit

@@ -3,6 +3,7 @@ import type {
   AsamAnalyticsReport,
   AsamAttendanceClassification,
   AsamAttendanceException,
+  AsamAttestationStatus,
   AsamAuditLogEntry,
   AsamCampusGeofence,
   AsamCommissioningState,
@@ -15,11 +16,18 @@ import type {
   AsamExeatRequest,
   AsamFraudAnomalySignal,
   AsamGeoPoint,
+  AsamLocationConsentRecord,
+  AsamLocationReadinessResult,
   AsamNotificationItem,
+  AsamPhoneOtpChallengeReceipt,
+  AsamPhoneOtpVerificationResult,
   AsamPolicyConfiguration,
+  AsamQrCommissioningTransaction,
   AsamRecordCorrection,
   AsamRegisteredDevice,
   AsamStaffProfile,
+  AsamTabletPresenceAssuranceMode,
+  AsamTeacherOnboardingStatus,
   AsamTwinDevicePairing,
   AsamVerificationMode,
   AsamVerificationState,
@@ -33,6 +41,54 @@ export interface AsamClientHeaders {
   actorName: string;
   actorRole: AsamActorContext['actorRole'];
   productOrigin?: AsamActorContext['productOrigin'];
+}
+
+export interface BrowserDeviceKeyPair {
+  privateKey: CryptoKey;
+  publicKeyPem: string;
+  generatedAt: string;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Generates an ECDSA P-256 key pair inside Web Crypto. The private key is non-extractable
+ * and never leaves the device; only the SPKI PEM public key is sent to the server.
+ */
+export async function generateBrowserEcdsaP256KeyPair(): Promise<BrowserDeviceKeyPair> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('Web Crypto SubtleCrypto is required to generate cryptographic device keys.');
+  }
+  const keyPair = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign', 'verify'],
+  );
+  const spki = await crypto.subtle.exportKey('spki', keyPair.publicKey);
+  const b64 = arrayBufferToBase64(spki);
+  const lines = b64.match(/.{1,64}/g) || [b64];
+  const publicKeyPem = `-----BEGIN PUBLIC KEY-----\n${lines.join('\n')}\n-----END PUBLIC KEY-----`;
+  return {
+    privateKey: keyPair.privateKey,
+    publicKeyPem,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+export async function signCanonicalBrowserEcdsaP256(
+  canonicalPayload: string,
+  privateKey: CryptoKey,
+): Promise<string> {
+  const data = new TextEncoder().encode(canonicalPayload);
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, data);
+  return arrayBufferToBase64(sig);
 }
 
 async function asamRequest<T>(
@@ -61,6 +117,201 @@ async function asamRequest<T>(
 }
 
 export const asamClient = {
+  getPersistenceStatus: (actor: AsamClientHeaders) =>
+    asamRequest<{
+      persistenceMode: 'postgresql' | 'transactional_test_store';
+      durablePostgresConnected: boolean;
+      relationalReconciliationEnabled: boolean;
+      tenantId: string;
+      schoolInstanceId: string;
+    }>('/persistence-status', actor),
+
+  // Onboarding: OTP, Cryptographic Mobile Registration, Location Consent & Readiness
+  requestPhoneOtp: (actor: AsamClientHeaders, payload: { phoneNumber: string; channel?: 'sms' | 'whatsapp' }) =>
+    asamRequest<{ challenge: AsamPhoneOtpChallengeReceipt }>('/onboarding/otp/request', actor, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  verifyPhoneOtp: (actor: AsamClientHeaders, payload: { challengeId: string; code: string }) =>
+    asamRequest<{ verification: AsamPhoneOtpVerificationResult }>('/onboarding/otp/verify', actor, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  registerMobileDeviceIdentity: (
+    actor: AsamClientHeaders,
+    payload: {
+      onboardingToken: string;
+      platform: AsamDevicePlatform;
+      displayName: string;
+      publicKeyPem: string;
+      proofOfPossessionSignature: string;
+      osVersion?: string;
+      appVersion?: string;
+      attestationStatus?: AsamAttestationStatus;
+      replaceExisting?: boolean;
+      replacementReason?: string;
+    },
+  ) =>
+    asamRequest<{
+      device: AsamRegisteredDevice;
+      replacedPreviousDeviceId?: string;
+      updatedPairing?: AsamTwinDevicePairing;
+    }>('/onboarding/mobile-device/register', actor, { method: 'POST', body: payload }),
+
+  recordLocationConsent: (
+    actor: AsamClientHeaders,
+    payload: {
+      teacherId?: string;
+      consentGranted: boolean;
+      purposeDisclosed: boolean;
+      privacyNoticeVersion?: string;
+      foregroundPermissionStatus: AsamLocationConsentRecord['foregroundPermissionStatus'];
+      backgroundPermissionStatus: AsamLocationConsentRecord['backgroundPermissionStatus'];
+      notificationPermissionStatus?: AsamLocationConsentRecord['notificationPermissionStatus'];
+      locationServicesEnabled: boolean;
+    },
+  ) =>
+    asamRequest<{ consent: AsamLocationConsentRecord }>('/onboarding/location-consent', actor, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  evaluateLocationReadiness: (
+    actor: AsamClientHeaders,
+    payload: {
+      teacherId?: string;
+      coordinates?: AsamGeoPoint;
+      accuracyMeters?: number;
+      clientMode?: 'pwa_foreground' | 'native_android_background';
+    },
+  ) =>
+    asamRequest<{ readiness: AsamLocationReadinessResult }>('/onboarding/location-readiness', actor, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  getOnboardingStatus: (actor: AsamClientHeaders, teacherId?: string) =>
+    asamRequest<{ status: AsamTeacherOnboardingStatus }>(
+      teacherId ? `/onboarding/status/${encodeURIComponent(teacherId)}` : '/onboarding/status',
+      actor,
+    ),
+
+  listSchoolOnboardingStatuses: (actor: AsamClientHeaders) =>
+    asamRequest<{ statuses: AsamTeacherOnboardingStatus[] }>('/onboarding/school-summary', actor),
+
+  // QR Workstation Tablet Commissioning
+  createQrCommissioning: (
+    actor: AsamClientHeaders,
+    payload: {
+      teacherId: string;
+      workstationDisplayName: string;
+      campusId?: string;
+      presenceAssuranceMode?: AsamTabletPresenceAssuranceMode;
+      ttlSeconds?: number;
+      replacePending?: boolean;
+    },
+  ) =>
+    asamRequest<{
+      transaction: AsamQrCommissioningTransaction;
+      qrToken: string;
+      qrPayload: string;
+    }>('/commissioning/qr', actor, { method: 'POST', body: payload }),
+
+  listQrCommissioning: (actor: AsamClientHeaders, teacherId?: string) =>
+    asamRequest<{ transactions: AsamQrCommissioningTransaction[] }>(
+      `/commissioning/qr${teacherId ? `?teacherId=${encodeURIComponent(teacherId)}` : ''}`,
+      actor,
+    ),
+
+  getQrCommissioning: (actor: AsamClientHeaders, transactionId: string) =>
+    asamRequest<{ transaction: AsamQrCommissioningTransaction; tabletRegistrationChallenge?: string }>(
+      `/commissioning/qr/${encodeURIComponent(transactionId)}`,
+      actor,
+    ),
+
+  previewQrCommissioning: (actor: AsamClientHeaders, transactionId: string, qrToken: string) =>
+    asamRequest<{
+      transaction: AsamQrCommissioningTransaction;
+      approvalChallenge: string;
+      canonicalApprovalMessage: string;
+    }>(`/commissioning/qr/${encodeURIComponent(transactionId)}/preview`, actor, {
+      method: 'POST',
+      body: { qrToken },
+    }),
+
+  approveQrCommissioning: (
+    actor: AsamClientHeaders,
+    transactionId: string,
+    payload: { qrToken: string; mobileDeviceId: string; mobileApprovalSignature: string },
+  ) =>
+    asamRequest<{ transaction: AsamQrCommissioningTransaction; tabletRegistrationChallenge: string }>(
+      `/commissioning/qr/${encodeURIComponent(transactionId)}/approve`,
+      actor,
+      { method: 'POST', body: payload },
+    ),
+
+  rejectQrCommissioning: (actor: AsamClientHeaders, transactionId: string, qrToken: string, reason?: string) =>
+    asamRequest<{ transaction: AsamQrCommissioningTransaction }>(
+      `/commissioning/qr/${encodeURIComponent(transactionId)}/reject`,
+      actor,
+      { method: 'POST', body: { qrToken, reason } },
+    ),
+
+  cancelQrCommissioning: (actor: AsamClientHeaders, transactionId: string, reason?: string) =>
+    asamRequest<{ transaction: AsamQrCommissioningTransaction }>(
+      `/commissioning/qr/${encodeURIComponent(transactionId)}/cancel`,
+      actor,
+      { method: 'POST', body: { reason } },
+    ),
+
+  completeTabletCommissioning: (
+    actor: AsamClientHeaders,
+    transactionId: string,
+    payload: {
+      qrToken: string;
+      platform: AsamDevicePlatform;
+      tabletPublicKeyPem: string;
+      tabletProofOfPossessionSignature: string;
+      osVersion?: string;
+      appVersion?: string;
+      attestationStatus?: AsamAttestationStatus;
+      mdmManaged?: boolean;
+      replaceExistingTablet?: boolean;
+    },
+  ) =>
+    asamRequest<{
+      transaction: AsamQrCommissioningTransaction;
+      tabletDevice: AsamRegisteredDevice;
+      pairing: AsamTwinDevicePairing;
+    }>(`/commissioning/qr/${encodeURIComponent(transactionId)}/complete-tablet`, actor, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  reassignWorkstationDevice: (
+    actor: AsamClientHeaders,
+    deviceId: string,
+    payload: { newTeacherId: string; reason: string; newPublicKeyPem?: string },
+  ) =>
+    asamRequest<{ device: AsamRegisteredDevice; previousTeacherId: string }>(
+      `/devices/${encodeURIComponent(deviceId)}/reassign`,
+      actor,
+      { method: 'POST', body: payload },
+    ),
+
+  updateEmploymentStatus: (
+    actor: AsamClientHeaders,
+    teacherId: string,
+    payload: { status: 'active' | 'suspended' | 'terminated' | 'revoked'; reason: string },
+  ) =>
+    asamRequest<{ binding: { teacherId: string; status: string } }>(
+      `/employment/${encodeURIComponent(teacherId)}/status`,
+      actor,
+      { method: 'POST', body: payload },
+    ),
+
   getOverview: (actor: AsamClientHeaders, attendanceDate: string) =>
     asamRequest<{
       metrics: AsamDailyOverviewMetrics;
@@ -212,7 +463,13 @@ export const asamClient = {
 
   activateWorkstation: (
     actor: AsamClientHeaders,
-    payload: { teacherId: string; workstationDeviceId: string; coordinates: AsamGeoPoint; accuracyMeters?: number },
+    payload: {
+      teacherId: string;
+      workstationDeviceId: string;
+      coordinates?: AsamGeoPoint;
+      accuracyMeters?: number;
+      presenceAssuranceMode?: AsamTabletPresenceAssuranceMode;
+    },
   ) =>
     asamRequest<{ session?: AsamWorkstationSession; dailyRecord: AsamDailyAttendanceRecord; blockedReason?: string }>(
       '/workstation/activate',

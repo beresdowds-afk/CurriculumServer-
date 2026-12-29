@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0.0",
+  "generatedAt": "2026-12-29T10:03:00Z",
+  "repository": "beresdowds-afk/CurriculumServer-",
+  "targetBranch": "main",
+  "workspaceGitMetadataPresent": false,
+  "gcpProjectId": "curious-subject-477114-e4",
+  "gcpProjectNumber": "797788066041",
+  "region": "europe-west1",
+  "artifactRegistry": "europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry",
+  "liveInfrastructureMutationsExecuted": false,
+  "productionReadinessVerdict": "NOT READY — EXTERNAL INFRASTRUCTURE VERIFICATION REQUIRED",
+  "scmeStatus": "NOT_COMMISSIONED_BLOCKED",
+  "migrationGovernance": {
+    "registryVersion": "2026.12.29-m108",
+    "totalDiskMigrations": 108,
+    "totalRegistryMigrations": 108,
+    "unregisteredDiskFiles": 0,
+    "missingRegistryFiles": 0,
+    "duplicateVersions": 0,
+    "historical001To096Modified": false,
+    "staticVerificationStatus": "PASS",
+    "livePostgres17Status": "NOT VERIFIED",
+    "centralDatabaseAllocation": {
+      "provider": "Supabase PostgreSQL 17",
+      "runtimePoolPort": 6543,
+      "migrationDirectPort": 5432,
+      "supavisorTransactionPortRejectedForMigrations": true
+    },
+    "hardeningBacklog": [
+      "Migration 105: add BEFORE UPDATE OR DELETE immutability triggers on production.website_versions and production.website_audit_logs via forward-only Migration 109",
+      "Migration 106: add BEFORE UPDATE OR DELETE append-only trigger on control_plane.csiam_audit_events via forward-only Migration 109"
+    ],
+    "checksums105To108": {
+      "105": "7f7ff6373036226ff0bfe8c1b12d3463539d9886dcb77b590a4cd78b6b4f0258",
+      "106": "d0781ed575765df48a4e563116f97a01ab25bd52e22327f3933d9306df2561c2",
+      "107": "337c4274f86e3d1f611251fe7d1246d750f40c3f92c25248471b8e04c869bace",
+      "108": "2c889cb6330c881c7ac499c11c26e28e9247d278c98e079be9cf8cdf5de78f9c"
+    }
+  },
+  "cloudBuildProvenance": {
+    "soleCiCdAuthority": "GOOGLE_CLOUD_BUILD",
+    "githubWorkflowFilesFound": 0,
+    "pipelinesVerified": 12,
+    "defaultTriggerContext": "manual",
+    "defaultExecuteDeploy": false,
+    "defaultManualDeployApproved": false,
+    "defaultApprovalRef": "UNSET",
+    "missingBranchFallbackToMainRemoved": true,
+    "gitHeadAndCleanlinessChecksAdded": true,
+    "liveTriggerAndIamVerificationStatus": "NOT VERIFIED"
+  },
+  "scmeCommissioning": {
+    "canonicalTopology": {
+      "provider": "GOOGLE_CLOUD_SQL",
+      "engine": "POSTGRES_17",
+      "dedicatedInstanceName": "curriculum-scme-postgres",
+      "databaseName": "curriculum_scme",
+      "networkMode": "private_ip_only",
+      "sharedWithCentralSupabaseDb": false,
+      "sharedWithSchoolInstances": false,
+      "sharedWithEastForte": false
+    },
+    "totalControls": 15,
+    "staticControlsPassed": 5,
+    "liveAndPiamControlsBlocked": 10,
+    "staticPassedControlIds": [
+      "GATE_03_ZERO_SUPABASE_FALLBACK",
+      "GATE_04_STANDALONE_SCHOOL_DB_SEPARATION_GUARD",
+      "GATE_11_PIAM_AND_AUDIT_SEPARATION_OF_DUTIES",
+      "GATE_12_SHARED_CORE_CONNECTION_POOL_BUDGET",
+      "GATE_14_SAFE_READYZ_AND_GRACEFUL_SHUTDOWN"
+    ],
+    "blockedControlIds": [
+      "GATE_01_DEDICATED_CLOUD_SQL_DB_ON_EXISTING_SHARED_CORE",
+      "GATE_02_DEDICATED_NON_OWNER_SCME_ROLE",
+      "GATE_05_DEDICATED_SECRET_MANAGER_DB_SECRETS",
+      "GATE_06_SCME_VAULT_AND_CONTROL_PLANE_SECRETS",
+      "GATE_07_CLOUD_KMS_KEY_AND_RUNTIME_IAM",
+      "GATE_08_SCME_SCHEMA_MIGRATIONS_APPLIED",
+      "GATE_09_INTERNAL_INGRESS_AND_ZERO_PUBLIC_IAM",
+      "GATE_10_OIDC_INVOKER_BINDING_BACKEND_ONLY",
+      "GATE_13_TENANT_CREDENTIAL_ISOLATION_TESTS_PASSED",
+      "GATE_15_EXPLICIT_HUMAN_COMMISSIONING_APPROVAL"
+    ]
+  },
+  "verificationSummary": {
+    "staticMigrations": "PASS",
+    "cicdAuthority": "PASS",
+    "targetedNodeTests": {
+      "total": 97,
+      "passed": 97,
+      "failed": 0,
+      "skipped": 0
+    },
+    "liveCloudRunDeployment": "NOT VERIFIED",
+    "livePostgresReplay": "NOT VERIFIED",
+    "liveGcpIamBindings": "NOT VERIFIED"
+  }
+}

@@ -284,46 +284,62 @@ test('privileged-execution-triggers.yaml enforces native human approval, zero PR
 
   const expectedTriggers = [
     {
+      name: 'curriculum-csiime-shared-automated',
+      configFile: 'deploy/cloud-build/csiime-shared-automated.cloudbuild.yaml',
+      sa: CANONICAL_DEPLOYER_SA,
+      approvalRequired: false
+    },
+    {
       name: 'curriculum-csiime-governed-execution',
       configFile: 'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml',
-      sa: CANONICAL_DEPLOYER_SA
+      sa: CANONICAL_DEPLOYER_SA,
+      approvalRequired: true
     },
     {
       name: 'curriculum-csiime-destructive-decommission',
       configFile: 'deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml',
-      sa: CANONICAL_DEPLOYER_SA
+      sa: CANONICAL_DEPLOYER_SA,
+      approvalRequired: true
     },
     {
       name: 'curriculum-piam-governance-coordination',
       configFile: 'deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml',
-      sa: CANONICAL_VALIDATION_SA
+      sa: CANONICAL_VALIDATION_SA,
+      approvalRequired: true
     },
     {
       name: 'curriculum-provision-postgresql-databases',
       configFile: 'deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml',
-      sa: CANONICAL_DEPLOYER_SA
+      sa: CANONICAL_DEPLOYER_SA,
+      approvalRequired: true
     },
     {
       name: 'curriculum-scme-cloud-sql-provision',
       configFile: 'deploy/cloud-build/provision-scme-cloud-sql.cloudbuild.yaml',
-      sa: CANONICAL_DEPLOYER_SA
+      sa: CANONICAL_DEPLOYER_SA,
+      approvalRequired: true
     },
     {
       name: 'curriculum-scme-database-migration',
       configFile: 'deploy/cloud-build/migrate-scme-database.cloudbuild.yaml',
-      sa: CANONICAL_DEPLOYER_SA
+      sa: CANONICAL_DEPLOYER_SA,
+      approvalRequired: true
     }
   ];
 
-  // Exactly 6 approvalRequired: true declarations in active YAML (one per trigger)
-  const approvalMatches = active.match(/^\s+approvalRequired:\s*true$/gm) ?? [];
-  assert.equal(approvalMatches.length, expectedTriggers.length, 'Every privileged trigger must require native Cloud Build approval');
+  // Exactly 6 approvalRequired: true (privileged/standalone/destructive) and 1 approvalRequired: false (shared-automated)
+  const expectedApprovalTrueCount = expectedTriggers.filter((t) => t.approvalRequired).length;
+  const expectedApprovalFalseCount = expectedTriggers.filter((t) => !t.approvalRequired).length;
+  const approvalTrueMatches = active.match(/^\s+approvalRequired:\s*true$/gm) ?? [];
+  const approvalFalseMatches = active.match(/^\s+approvalRequired:\s*false$/gm) ?? [];
+  assert.equal(approvalTrueMatches.length, expectedApprovalTrueCount, 'Every privileged/standalone/destructive trigger must require native Cloud Build approval');
+  assert.equal(approvalFalseMatches.length, expectedApprovalFalseCount, 'Only the shared-automated trigger may disable native Cloud Build human approval');
 
   const manualMatches = active.match(/^\s+manualTrigger:\s*true$/gm) ?? [];
-  assert.equal(manualMatches.length, expectedTriggers.length, 'Every privileged trigger must be manual-only');
+  assert.equal(manualMatches.length, expectedTriggers.length, 'Every CS-IIME trigger must be manual-only');
 
   const branchMatches = active.match(/^\s+approvedBranch:\s*\^main\$$/gm) ?? [];
-  assert.equal(branchMatches.length, expectedTriggers.length, 'Every privileged trigger must be pinned to ^main$');
+  assert.equal(branchMatches.length, expectedTriggers.length, 'Every CS-IIME trigger must be pinned to ^main$');
 
   for (const trigger of expectedTriggers) {
     assert.ok(active.includes(`name: ${trigger.name}`), `Missing trigger ${trigger.name}`);

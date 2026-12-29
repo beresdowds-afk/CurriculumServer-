@@ -23,12 +23,16 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import type {
+  CloudRunIsolation,
   CsIimeExecutionContract,
   CsIimeGovernedOperationType,
   CsIimeInfrastructureArchitecture,
   CsIimePolicyDecision,
   CsIimeProjectOwnershipScope,
-  CsIimeTargetApplication
+  CsIimeTargetApplication,
+  DatabaseIsolation,
+  SchoolArchitectureClassification,
+  ValidatedArchitectureScope
 } from '../../packages/shared-types/src/csiime';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import type { CsIimeLedgerStore } from './ledgerRepository';
@@ -46,6 +50,45 @@ export const DIRECT_SHARED_OPERATIONS: readonly CsIimeGovernedOperationType[] = 
   'shared_flow_routine_autoscale_policy'
 ];
 
+/**
+ * Shared-platform operations eligible for governed automatic Google Cloud Build
+ * execution (no routine human approval once billing, PIAM automated auth, contract,
+ * and readiness gates pass).
+ */
+export const SHARED_AUTOMATED_CLOUD_BUILD_OPERATIONS: readonly CsIimeGovernedOperationType[] = [
+  'shared_flow_material_capacity_expansion',
+  'shared_database_migration',
+  'shared_storage_prefix_or_bucket',
+  'shared_tenant_configuration'
+];
+
+/**
+ * Standalone school provisioning operations requiring independent human approval
+ * BEFORE provisioning automation starts.
+ */
+export const STANDALONE_HUMAN_APPROVAL_OPERATIONS: readonly CsIimeGovernedOperationType[] = [
+  'new_gcp_project_creation',
+  'cloud_billing_association',
+  'dedicated_school_cloud_run_service',
+  'dedicated_school_cloud_sql_instance',
+  'dedicated_school_infrastructure_bootstrap',
+  'cross_project_tenant_migration'
+];
+
+/**
+ * Tier C destructive operations requiring isolated trigger, human approval,
+ * short-lived PIAM approval, and separate destructive confirmation token.
+ */
+export const DESTRUCTIVE_TIER_C_OPERATIONS: readonly CsIimeGovernedOperationType[] = [
+  'destructive_resource_decommission'
+];
+
+/**
+ * Legacy Path B operation list preserved for backward compatibility with existing
+ * callers and Migration 059 DB CHECK constraints. Note: being in this list does NOT
+ * force routine human approval for eligible shared-platform operations; approval is
+ * derived from the authoritative architecture matrix and explicit security scope.
+ */
 export const GITHUB_GOVERNED_OPERATIONS: readonly CsIimeGovernedOperationType[] = [
   'new_gcp_project_creation',
   'cloud_billing_association',
@@ -78,9 +121,23 @@ export const SCHOOL_WORKLOAD_OPERATIONS: readonly CsIimeGovernedOperationType[] 
   'cross_project_tenant_migration'
 ];
 
+export const VALID_CLOUD_RUN_ISOLATIONS: readonly CloudRunIsolation[] = Object.freeze([
+  'shared',
+  'dedicated'
+]);
+
+export const VALID_DATABASE_ISOLATIONS: readonly DatabaseIsolation[] = Object.freeze([
+  'central_supabase',
+  'shared_cloudsql',
+  'dedicated_cloudsql'
+]);
+
 export type CsIimePolicyErrorCode =
   | 'EXECUTION_BLOCKED_BY_POLICY'
   | 'CURRICULUM_SERVER_INDEPENDENT_SCALING_VIOLATION'
+  | 'INVALID_ARCHITECTURE_COMBINATION'
+  | 'ARCHITECTURE_ISOLATION_REQUIRED'
+  | 'LEGACY_STANDALONE_FLAG_MISMATCH'
   | 'MUTABLE_CONTAINER_IMAGE_FORBIDDEN'
   | 'INVALID_SCRIPT_CHECKSUM'
   | 'INVALID_CONTRACT_DEADLINE'
@@ -102,11 +159,174 @@ export class CsIimePolicyError extends Error {
   }
 }
 
+export interface ResolveArchitectureInput {
+  readonly cloudRunIsolation?: CloudRunIsolation | string | null;
+  readonly databaseIsolation?: DatabaseIsolation | string | null;
+  /** Legacy compatibility hint only — NEVER authoritative. Mismatches are rejected. */
+  readonly legacyStandaloneSchoolProvisioning?: boolean;
+  /** Optional explicit context indicating whether isolation fields are mandatory. */
+  readonly requireExplicit?: boolean;
+}
+
+/**
+ * Authoritative 4-row infrastructure classification matrix (Directive Section 3):
+ *   - shared    + central_supabase   -> shared_platform    (no routine human approval)
+ *   - dedicated + shared_cloudsql    -> standalone_level_1 (mandatory human approval)
+ *   - dedicated + dedicated_cloudsql -> standalone_level_2 (mandatory human approval)
+ *   - shared    + dedicated_cloudsql -> REJECTED (INVALID_ARCHITECTURE_COMBINATION)
+ *
+ * Fails closed on missing/invalid/contradictory isolation values and rejects any
+ * mismatch against the legacy `standaloneSchoolProvisioning` Boolean.
+ */
+export function resolveAndValidateArchitecture(
+  input: ResolveArchitectureInput
+): ValidatedArchitectureScope {
+  const rawCr = typeof input.cloudRunIsolation === 'string' ? input.cloudRunIsolation.trim() : '';
+  const rawDb = typeof input.databaseIsolation === 'string' ? input.databaseIsolation.trim() : '';
+
+  if (!rawCr || !rawDb) {
+    if (input.requireExplicit !== false) {
+      throw new CsIimePolicyError(
+        'ARCHITECTURE_ISOLATION_REQUIRED',
+        'Both cloudRunIsolation (shared|dedicated) and databaseIsolation (central_supabase|shared_cloudsql|dedicated_cloudsql) are required and cannot be defaulted from client flags.',
+        400
+      );
+    }
+  }
+
+  if (!VALID_CLOUD_RUN_ISOLATIONS.includes(rawCr as CloudRunIsolation)) {
+    throw new CsIimePolicyError(
+      'INVALID_ARCHITECTURE_COMBINATION',
+      `Invalid cloudRunIsolation '${rawCr || '<unset>'}'. Allowed: shared, dedicated.`,
+      400
+    );
+  }
+  if (!VALID_DATABASE_ISOLATIONS.includes(rawDb as DatabaseIsolation)) {
+    throw new CsIimePolicyError(
+      'INVALID_ARCHITECTURE_COMBINATION',
+      `Invalid databaseIsolation '${rawDb || '<unset>'}'. Allowed: central_supabase, shared_cloudsql, dedicated_cloudsql.`,
+      400
+    );
+  }
+
+  const cloudRunIsolation = rawCr as CloudRunIsolation;
+  const databaseIsolation = rawDb as DatabaseIsolation;
+
+  let scope: ValidatedArchitectureScope;
+  if (cloudRunIsolation === 'shared' && databaseIsolation === 'central_supabase') {
+    scope = {
+      cloudRunIsolation,
+      databaseIsolation,
+      databaseProvider: 'central_supabase_postgres',
+      architectureClassification: 'shared_platform',
+      isStandalone: false,
+      requiresHumanApproval: false
+    };
+  } else if (cloudRunIsolation === 'dedicated' && databaseIsolation === 'shared_cloudsql') {
+    scope = {
+      cloudRunIsolation,
+      databaseIsolation,
+      databaseProvider: 'shared_cloud_sql_allocation',
+      architectureClassification: 'standalone_level_1',
+      isStandalone: true,
+      requiresHumanApproval: true
+    };
+  } else if (cloudRunIsolation === 'dedicated' && databaseIsolation === 'dedicated_cloudsql') {
+    scope = {
+      cloudRunIsolation,
+      databaseIsolation,
+      databaseProvider: 'dedicated_cloud_sql_instance',
+      architectureClassification: 'standalone_level_2',
+      isStandalone: true,
+      requiresHumanApproval: true
+    };
+  } else if (cloudRunIsolation === 'shared' && databaseIsolation === 'dedicated_cloudsql') {
+    throw new CsIimePolicyError(
+      'INVALID_ARCHITECTURE_COMBINATION',
+      'Invalid architecture combination: shared Cloud Run with dedicated_cloudsql is strictly forbidden and cannot be silently reinterpreted.',
+      400
+    );
+  } else {
+    throw new CsIimePolicyError(
+      'INVALID_ARCHITECTURE_COMBINATION',
+      `Unsupported architecture combination: cloudRunIsolation='${cloudRunIsolation}' with databaseIsolation='${databaseIsolation}'.`,
+      400
+    );
+  }
+
+  if (
+    input.legacyStandaloneSchoolProvisioning !== undefined &&
+    input.legacyStandaloneSchoolProvisioning !== scope.isStandalone
+  ) {
+    throw new CsIimePolicyError(
+      'LEGACY_STANDALONE_FLAG_MISMATCH',
+      `Legacy standaloneSchoolProvisioning=${String(input.legacyStandaloneSchoolProvisioning)} conflicts with validated architecture '${scope.architectureClassification}' (isStandalone=${String(scope.isStandalone)}).`,
+      400
+    );
+  }
+
+  return Object.freeze(scope);
+}
+
+/**
+ * Derives a validated isolation pair from trusted server-side `infrastructureArchitecture`
+ * ONLY when callers use the legacy architecture enum without explicit isolation fields.
+ * Never trusts client-supplied `standaloneSchoolProvisioning` as authority.
+ */
+export function deriveValidatedArchitectureFromLegacyEnum(
+  architecture: CsIimeInfrastructureArchitecture,
+  operationType: CsIimeGovernedOperationType,
+  legacyStandaloneFlag?: boolean
+): ValidatedArchitectureScope | null {
+  if (operationType === 'dedicated_school_cloud_sql_instance') {
+    return resolveAndValidateArchitecture({
+      cloudRunIsolation: 'dedicated',
+      databaseIsolation: 'dedicated_cloudsql',
+      legacyStandaloneSchoolProvisioning: legacyStandaloneFlag
+    });
+  }
+  if (
+    operationType === 'dedicated_school_cloud_run_service' ||
+    operationType === 'dedicated_school_infrastructure_bootstrap'
+  ) {
+    return resolveAndValidateArchitecture({
+      cloudRunIsolation: 'dedicated',
+      databaseIsolation: architecture === 'dedicated_gcp_project' ? 'dedicated_cloudsql' : 'shared_cloudsql',
+      legacyStandaloneSchoolProvisioning: legacyStandaloneFlag
+    });
+  }
+  if (architecture === 'shared_multitenant') {
+    return resolveAndValidateArchitecture({
+      cloudRunIsolation: 'shared',
+      databaseIsolation: 'central_supabase',
+      legacyStandaloneSchoolProvisioning: legacyStandaloneFlag
+    });
+  }
+  if (architecture === 'dedicated_cloud_run_shared_project' || architecture === 'hybrid') {
+    return resolveAndValidateArchitecture({
+      cloudRunIsolation: 'dedicated',
+      databaseIsolation: 'shared_cloudsql',
+      legacyStandaloneSchoolProvisioning: legacyStandaloneFlag
+    });
+  }
+  if (architecture === 'dedicated_gcp_project') {
+    return resolveAndValidateArchitecture({
+      cloudRunIsolation: 'dedicated',
+      databaseIsolation: 'dedicated_cloudsql',
+      legacyStandaloneSchoolProvisioning: legacyStandaloneFlag
+    });
+  }
+  return null;
+}
+
 export interface CsIimeClassifyOperationInput {
   readonly operationType: CsIimeGovernedOperationType;
   readonly targetApplication: CsIimeTargetApplication;
   readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
   readonly environment: 'ci' | 'staging' | 'production' | 'local';
+  readonly cloudRunIsolation?: CloudRunIsolation | null;
+  readonly databaseIsolation?: DatabaseIsolation | null;
+  readonly standaloneSchoolProvisioning?: boolean;
   readonly tenantId?: string | null;
   readonly schoolId?: string | null;
   readonly destructive?: boolean;
@@ -153,12 +373,112 @@ export function resolveProtectedGitHubEnvironment(
     : 'csiime-privileged-staging';
 }
 
+export function resolveCloudBuildTriggerName(
+  tier: 'shared_automated' | 'standalone_human_approved' | 'privileged_human_approved' | 'destructive_tier_c'
+): string {
+  switch (tier) {
+    case 'shared_automated':
+      return 'curriculum-csiime-shared-automated';
+    case 'destructive_tier_c':
+      return 'curriculum-csiime-destructive-decommission';
+    case 'standalone_human_approved':
+    case 'privileged_human_approved':
+    default:
+      return 'curriculum-csiime-governed-execution';
+  }
+}
+
 /**
- * Classifies any CS-IIME operation into Path A (DIRECT_SHARED_EXECUTION),
- * Path B (GITHUB_GOVERNED_EXECUTION), or BLOCKED_EXECUTION.
+ * Classifies any CS-IIME operation into:
+ *  - Path A (`DIRECT_SHARED_EXECUTION`): direct shared-platform operations (no Cloud Build trigger needed)
+ *  - Path B Shared Automated (`GITHUB_GOVERNED_EXECUTION` DB alias + `executionTier: 'shared_automated'`):
+ *      governed automatic Cloud Build execution (requires automated PIAM auth, NO routine human approval)
+ *  - Path B Standalone/Privileged (`executionTier: 'standalone_human_approved' | 'privileged_human_approved'`):
+ *      protected Cloud Build trigger requiring independent human approval BEFORE provisioning starts
+ *  - Path B Destructive Tier C (`executionTier: 'destructive_tier_c'`):
+ *      isolated destructive trigger requiring human approval + short-lived PIAM + confirmation token
+ *  - `BLOCKED_EXECUTION`: invalid architecture, Curriculum Server scaling violation, or unknown op.
  */
 export function classifyExecutionOperation(input: CsIimeClassifyOperationInput): CsIimePolicyDecision {
   const hasSchoolContext = Boolean(input.tenantId?.trim() || input.schoolId?.trim());
+
+  // 0. Validate explicit two-dimensional architecture matrix when provided or derivable
+  let validatedScope: ValidatedArchitectureScope | null = null;
+  if (input.cloudRunIsolation != null || input.databaseIsolation != null) {
+    try {
+      validatedScope = resolveAndValidateArchitecture({
+        cloudRunIsolation: input.cloudRunIsolation,
+        databaseIsolation: input.databaseIsolation,
+        legacyStandaloneSchoolProvisioning: input.standaloneSchoolProvisioning,
+        requireExplicit: true
+      });
+    } catch (err: unknown) {
+      const policyErr = err instanceof CsIimePolicyError ? err : null;
+      return {
+        operationType: input.operationType,
+        targetApplication: input.targetApplication,
+        infrastructureArchitecture: input.infrastructureArchitecture,
+        cloudRunIsolation: input.cloudRunIsolation ?? undefined,
+        databaseIsolation: input.databaseIsolation ?? undefined,
+        classification: 'BLOCKED_EXECUTION',
+        allowed: false,
+        requiresGitHubWorkflow: false,
+        requiresCloudBuildTrigger: false,
+        requiresHumanApproval: true,
+        executionTier: 'blocked',
+        approvalPolicy: {
+          requiresPiam: true,
+          requiresGitHubEnvironmentApproval: false,
+          requiredGitHubEnvironment: null,
+          requiresCloudBuildHumanApproval: true,
+          requiredCloudBuildTrigger: null,
+          minimumReviewers: 1,
+          preventSelfReview: true,
+          requiresSeparateDestructiveToken: Boolean(input.destructive)
+        },
+        curriculumServerProtected: true,
+        blockCode: policyErr?.code ?? 'INVALID_ARCHITECTURE_COMBINATION',
+        rationale: policyErr?.message ?? 'Invalid or incomplete Cloud Run / database isolation architecture.'
+      };
+    }
+  } else if (
+    input.infrastructureArchitecture &&
+    SCHOOL_WORKLOAD_OPERATIONS.includes(input.operationType)
+  ) {
+    try {
+      validatedScope = deriveValidatedArchitectureFromLegacyEnum(
+        input.infrastructureArchitecture,
+        input.operationType,
+        input.standaloneSchoolProvisioning
+      );
+    } catch (err: unknown) {
+      const policyErr = err instanceof CsIimePolicyError ? err : null;
+      return {
+        operationType: input.operationType,
+        targetApplication: input.targetApplication,
+        infrastructureArchitecture: input.infrastructureArchitecture,
+        classification: 'BLOCKED_EXECUTION',
+        allowed: false,
+        requiresGitHubWorkflow: false,
+        requiresCloudBuildTrigger: false,
+        requiresHumanApproval: true,
+        executionTier: 'blocked',
+        approvalPolicy: {
+          requiresPiam: true,
+          requiresGitHubEnvironmentApproval: false,
+          requiredGitHubEnvironment: null,
+          requiresCloudBuildHumanApproval: true,
+          requiredCloudBuildTrigger: null,
+          minimumReviewers: 1,
+          preventSelfReview: true,
+          requiresSeparateDestructiveToken: Boolean(input.destructive)
+        },
+        curriculumServerProtected: true,
+        blockCode: policyErr?.code ?? 'LEGACY_STANDALONE_FLAG_MISMATCH',
+        rationale: policyErr?.message ?? 'Legacy standaloneSchoolProvisioning conflicts with architecture.'
+      };
+    }
+  }
 
   // 1. Non-negotiable Curriculum Server Control-Plane Isolation Guard
   if (input.targetApplication === 'curriculum_server') {
@@ -173,13 +493,21 @@ export function classifyExecutionOperation(input: CsIimeClassifyOperationInput):
         operationType: input.operationType,
         targetApplication: input.targetApplication,
         infrastructureArchitecture: input.infrastructureArchitecture,
+        cloudRunIsolation: validatedScope?.cloudRunIsolation,
+        databaseIsolation: validatedScope?.databaseIsolation,
+        architectureClassification: validatedScope?.architectureClassification,
         classification: 'BLOCKED_EXECUTION',
         allowed: false,
         requiresGitHubWorkflow: false,
+        requiresCloudBuildTrigger: false,
+        requiresHumanApproval: true,
+        executionTier: 'blocked',
         approvalPolicy: {
           requiresPiam: true,
           requiresGitHubEnvironmentApproval: true,
           requiredGitHubEnvironment: resolveProtectedGitHubEnvironment(input.environment),
+          requiresCloudBuildHumanApproval: true,
+          requiredCloudBuildTrigger: null,
           minimumReviewers: 1,
           preventSelfReview: true,
           requiresSeparateDestructiveToken: Boolean(input.destructive)
@@ -196,13 +524,21 @@ export function classifyExecutionOperation(input: CsIimeClassifyOperationInput):
         operationType: input.operationType,
         targetApplication: input.targetApplication,
         infrastructureArchitecture: input.infrastructureArchitecture,
+        cloudRunIsolation: validatedScope?.cloudRunIsolation,
+        databaseIsolation: validatedScope?.databaseIsolation,
+        architectureClassification: validatedScope?.architectureClassification,
         classification: 'BLOCKED_EXECUTION',
         allowed: false,
         requiresGitHubWorkflow: false,
+        requiresCloudBuildTrigger: false,
+        requiresHumanApproval: true,
+        executionTier: 'blocked',
         approvalPolicy: {
           requiresPiam: true,
           requiresGitHubEnvironmentApproval: true,
           requiredGitHubEnvironment: resolveProtectedGitHubEnvironment(input.environment),
+          requiresCloudBuildHumanApproval: true,
+          requiredCloudBuildTrigger: null,
           minimumReviewers: 1,
           preventSelfReview: true,
           requiresSeparateDestructiveToken: Boolean(input.destructive)
@@ -221,13 +557,21 @@ export function classifyExecutionOperation(input: CsIimeClassifyOperationInput):
       operationType: input.operationType,
       targetApplication: input.targetApplication,
       infrastructureArchitecture: input.infrastructureArchitecture,
+      cloudRunIsolation: validatedScope?.cloudRunIsolation,
+      databaseIsolation: validatedScope?.databaseIsolation,
+      architectureClassification: validatedScope?.architectureClassification,
       classification: 'BLOCKED_EXECUTION',
       allowed: false,
       requiresGitHubWorkflow: false,
+      requiresCloudBuildTrigger: false,
+      requiresHumanApproval: true,
+      executionTier: 'blocked',
       approvalPolicy: {
         requiresPiam: true,
         requiresGitHubEnvironmentApproval: true,
         requiredGitHubEnvironment: resolveProtectedGitHubEnvironment(input.environment),
+        requiresCloudBuildHumanApproval: true,
+        requiredCloudBuildTrigger: null,
         minimumReviewers: 1,
         preventSelfReview: true,
         requiresSeparateDestructiveToken: false
@@ -239,37 +583,74 @@ export function classifyExecutionOperation(input: CsIimeClassifyOperationInput):
     };
   }
 
-  // 2. Determine Path B (GITHUB_GOVERNED_EXECUTION) triggers
+  // 2. Determine Path B (Cloud Build governed — Migration 059 DB alias GITHUB_GOVERNED_EXECUTION)
+  const isDestructive =
+    DESTRUCTIVE_TIER_C_OPERATIONS.includes(input.operationType) || Boolean(input.destructive);
+  const isStandalone =
+    STANDALONE_HUMAN_APPROVAL_OPERATIONS.includes(input.operationType) ||
+    Boolean(validatedScope?.isStandalone) ||
+    Boolean(input.requiresNewGcpProject) ||
+    Boolean(input.requiresBillingAssociation);
+  const isPrivilegedControlPlane =
+    input.operationType === 'privileged_iam_or_wif_modification' ||
+    input.operationType === 'privileged_infrastructure_script_apply' ||
+    input.operationType === 'privileged_payment_provider_onboarding' ||
+    input.operationType === 'central_curriculum_server_expansion' ||
+    Boolean(input.modifiesPrivilegedIamOrWif);
+  const isSharedAutomatedCloudBuild =
+    !isDestructive &&
+    !isStandalone &&
+    !isPrivilegedControlPlane &&
+    SHARED_AUTOMATED_CLOUD_BUILD_OPERATIONS.includes(input.operationType) &&
+    input.operationType === 'shared_flow_material_capacity_expansion';
+
   const isPathBOperation =
     GITHUB_GOVERNED_OPERATIONS.includes(input.operationType) ||
-    Boolean(input.destructive) ||
-    Boolean(input.requiresNewGcpProject) ||
-    Boolean(input.requiresBillingAssociation) ||
-    Boolean(input.modifiesPrivilegedIamOrWif);
+    isDestructive ||
+    isStandalone ||
+    isPrivilegedControlPlane;
 
   if (isPathBOperation) {
     const githubEnv = resolveProtectedGitHubEnvironment(input.environment);
-    const requiresDestructiveToken =
-      input.operationType === 'destructive_resource_decommission' || Boolean(input.destructive);
+    const executionTier: 'shared_automated' | 'standalone_human_approved' | 'privileged_human_approved' | 'destructive_tier_c' =
+      isDestructive
+        ? 'destructive_tier_c'
+        : isSharedAutomatedCloudBuild
+          ? 'shared_automated'
+          : isStandalone
+            ? 'standalone_human_approved'
+            : 'privileged_human_approved';
+    const requiresHumanApproval = executionTier !== 'shared_automated';
+    const triggerName = resolveCloudBuildTriggerName(executionTier);
 
     return {
       operationType: input.operationType,
       targetApplication: input.targetApplication,
       infrastructureArchitecture: input.infrastructureArchitecture,
+      cloudRunIsolation: validatedScope?.cloudRunIsolation,
+      databaseIsolation: validatedScope?.databaseIsolation,
+      architectureClassification: validatedScope?.architectureClassification,
+      // Preserves Migration 059 CHECK constraint alias while authoritative execution is Cloud Build.
       classification: 'GITHUB_GOVERNED_EXECUTION',
       allowed: true,
-      requiresGitHubWorkflow: true,
+      requiresGitHubWorkflow: false,
+      requiresCloudBuildTrigger: true,
+      requiresHumanApproval,
+      executionTier,
       approvalPolicy: {
         requiresPiam: true,
-        requiresGitHubEnvironmentApproval: true,
-        requiredGitHubEnvironment: githubEnv,
-        minimumReviewers: 1,
-        preventSelfReview: true,
-        requiresSeparateDestructiveToken: requiresDestructiveToken
+        requiresGitHubEnvironmentApproval: false,
+        requiredGitHubEnvironment: requiresHumanApproval ? githubEnv : null,
+        requiresCloudBuildHumanApproval: requiresHumanApproval,
+        requiredCloudBuildTrigger: triggerName,
+        minimumReviewers: requiresHumanApproval ? 1 : 0,
+        preventSelfReview: requiresHumanApproval,
+        requiresSeparateDestructiveToken: isDestructive
       },
       curriculumServerProtected: true,
-      rationale:
-        `Operation '${input.operationType}' requires Path B (GITHUB_GOVERNED_EXECUTION) via protected GitHub Environment '${githubEnv}' with independent PIAM dual control bound to an immutable contractHash.`
+      rationale: requiresHumanApproval
+        ? `Operation '${input.operationType}' (${executionTier}) executes via approval-protected Google Cloud Build trigger '${triggerName}' with independent PIAM and human approval bound to an immutable contractHash.`
+        : `Operation '${input.operationType}' (${executionTier}) executes via automated governed Google Cloud Build trigger '${triggerName}' after authenticated PIAM authorization and all required gates (no routine human approval).`
     };
   }
 
@@ -279,20 +660,28 @@ export function classifyExecutionOperation(input: CsIimeClassifyOperationInput):
       operationType: input.operationType,
       targetApplication: input.targetApplication,
       infrastructureArchitecture: input.infrastructureArchitecture,
+      cloudRunIsolation: validatedScope?.cloudRunIsolation ?? 'shared',
+      databaseIsolation: validatedScope?.databaseIsolation ?? 'central_supabase',
+      architectureClassification: validatedScope?.architectureClassification ?? 'shared_platform',
       classification: 'DIRECT_SHARED_EXECUTION',
       allowed: true,
       requiresGitHubWorkflow: false,
+      requiresCloudBuildTrigger: false,
+      requiresHumanApproval: false,
+      executionTier: 'shared_automated',
       approvalPolicy: {
         requiresPiam: false,
         requiresGitHubEnvironmentApproval: false,
         requiredGitHubEnvironment: null,
+        requiresCloudBuildHumanApproval: false,
+        requiredCloudBuildTrigger: null,
         minimumReviewers: 0,
         preventSelfReview: false,
         requiresSeparateDestructiveToken: false
       },
       curriculumServerProtected: true,
       rationale:
-        `Operation '${input.operationType}' executes via Path A (DIRECT_SHARED_EXECUTION) within approved shared GCP infrastructure without GitHub Actions dispatch, new GCP project creation, or routine human approval.`
+        `Operation '${input.operationType}' executes via Path A (DIRECT_SHARED_EXECUTION) within approved shared GCP infrastructure (shared Cloud Run + central Supabase) without GitHub Actions dispatch, new GCP project creation, or routine human approval.`
     };
   }
 
@@ -301,13 +690,21 @@ export function classifyExecutionOperation(input: CsIimeClassifyOperationInput):
     operationType: input.operationType,
     targetApplication: input.targetApplication,
     infrastructureArchitecture: input.infrastructureArchitecture,
+    cloudRunIsolation: validatedScope?.cloudRunIsolation,
+    databaseIsolation: validatedScope?.databaseIsolation,
+    architectureClassification: validatedScope?.architectureClassification,
     classification: 'BLOCKED_EXECUTION',
     allowed: false,
     requiresGitHubWorkflow: false,
+    requiresCloudBuildTrigger: false,
+    requiresHumanApproval: true,
+    executionTier: 'blocked',
     approvalPolicy: {
       requiresPiam: true,
-      requiresGitHubEnvironmentApproval: true,
+      requiresGitHubEnvironmentApproval: false,
       requiredGitHubEnvironment: resolveProtectedGitHubEnvironment(input.environment),
+      requiresCloudBuildHumanApproval: true,
+      requiredCloudBuildTrigger: null,
       minimumReviewers: 1,
       preventSelfReview: true,
       requiresSeparateDestructiveToken: false
@@ -321,7 +718,9 @@ export function classifyExecutionOperation(input: CsIimeClassifyOperationInput):
 export type CsIimeExecutionContractHashInput = Omit<CsIimeExecutionContract, 'contractHash'>;
 
 /**
- * Computes the canonical SHA-256 contractHash bound across CS-IIME, PIAM, and GitHub Actions.
+ * Computes the canonical SHA-256 contractHash bound across CS-IIME, PIAM, and Google Cloud Build.
+ * Explicitly includes validated isolation fields whenever present so any change in
+ * Cloud Run or database isolation changes the immutable contractHash.
  */
 export function computeExecutionContractHash(contract: CsIimeExecutionContractHashInput): string {
   const payload: CsIimeExecutionContractHashInput = {
@@ -334,6 +733,10 @@ export function computeExecutionContractHash(contract: CsIimeExecutionContractHa
     executionClassification: contract.executionClassification,
     targetApplication: contract.targetApplication,
     infrastructureArchitecture: contract.infrastructureArchitecture,
+    ...(contract.cloudRunIsolation !== undefined ? { cloudRunIsolation: contract.cloudRunIsolation } : {}),
+    ...(contract.databaseIsolation !== undefined ? { databaseIsolation: contract.databaseIsolation } : {}),
+    ...(contract.databaseProvider !== undefined ? { databaseProvider: contract.databaseProvider } : {}),
+    ...(contract.architectureClassification !== undefined ? { architectureClassification: contract.architectureClassification } : {}),
     targetProjectId: contract.targetProjectId,
     targetProjectOwnership: contract.targetProjectOwnership,
     region: contract.region,
@@ -411,6 +814,9 @@ export interface BuildExecutionContractInput {
   readonly operationType: CsIimeGovernedOperationType;
   readonly targetApplication: CsIimeTargetApplication;
   readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
+  readonly cloudRunIsolation?: CloudRunIsolation | null;
+  readonly databaseIsolation?: DatabaseIsolation | null;
+  readonly standaloneSchoolProvisioning?: boolean;
   readonly targetProjectId: string;
   readonly targetProjectOwnership: CsIimeProjectOwnershipScope;
   readonly region: string;
@@ -464,6 +870,9 @@ export async function buildImmutableExecutionContract(
     operationType: input.operationType,
     targetApplication: input.targetApplication,
     infrastructureArchitecture: input.infrastructureArchitecture,
+    cloudRunIsolation: input.cloudRunIsolation ?? null,
+    databaseIsolation: input.databaseIsolation ?? null,
+    standaloneSchoolProvisioning: input.standaloneSchoolProvisioning,
     environment: input.environment,
     tenantId: input.tenantId ?? null,
     schoolId: input.schoolId ?? null,
@@ -477,7 +886,13 @@ export async function buildImmutableExecutionContract(
     const code: CsIimePolicyErrorCode =
       decision.blockCode === 'CURRICULUM_SERVER_INDEPENDENT_SCALING_VIOLATION'
         ? 'CURRICULUM_SERVER_INDEPENDENT_SCALING_VIOLATION'
-        : 'EXECUTION_BLOCKED_BY_POLICY';
+        : decision.blockCode === 'INVALID_ARCHITECTURE_COMBINATION'
+          ? 'INVALID_ARCHITECTURE_COMBINATION'
+          : decision.blockCode === 'ARCHITECTURE_ISOLATION_REQUIRED'
+            ? 'ARCHITECTURE_ISOLATION_REQUIRED'
+            : decision.blockCode === 'LEGACY_STANDALONE_FLAG_MISMATCH'
+              ? 'LEGACY_STANDALONE_FLAG_MISMATCH'
+              : 'EXECUTION_BLOCKED_BY_POLICY';
     throw new CsIimePolicyError(code, decision.rationale, 403, decision);
   }
 
@@ -524,6 +939,15 @@ export async function buildImmutableExecutionContract(
     );
   }
 
+  const databaseProvider =
+    decision.databaseIsolation === 'central_supabase'
+      ? 'central_supabase_postgres'
+      : decision.databaseIsolation === 'shared_cloudsql'
+        ? 'shared_cloud_sql_allocation'
+        : decision.databaseIsolation === 'dedicated_cloudsql'
+          ? 'dedicated_cloud_sql_instance'
+          : undefined;
+
   const contractId = input.contractId?.trim() || randomUUID();
   const base: CsIimeExecutionContractHashInput = {
     contractId,
@@ -535,6 +959,10 @@ export async function buildImmutableExecutionContract(
     executionClassification: decision.classification,
     targetApplication: input.targetApplication,
     infrastructureArchitecture: input.infrastructureArchitecture,
+    ...(decision.cloudRunIsolation ? { cloudRunIsolation: decision.cloudRunIsolation } : {}),
+    ...(decision.databaseIsolation ? { databaseIsolation: decision.databaseIsolation } : {}),
+    ...(databaseProvider ? { databaseProvider } : {}),
+    ...(decision.architectureClassification ? { architectureClassification: decision.architectureClassification } : {}),
     targetProjectId: input.targetProjectId.trim(),
     targetProjectOwnership: input.targetProjectOwnership,
     region: (input.region || 'europe-west1').trim(),
@@ -579,8 +1007,14 @@ export async function buildImmutableExecutionContract(
       contractHash: saved.contractHash,
       operationType: saved.operationType,
       executionClassification: saved.executionClassification,
+      executionTier: decision.executionTier,
+      cloudRunIsolation: saved.cloudRunIsolation ?? null,
+      databaseIsolation: saved.databaseIsolation ?? null,
+      architectureClassification: saved.architectureClassification ?? null,
       targetApplication: saved.targetApplication,
-      requiresGitHubWorkflow: decision.requiresGitHubWorkflow
+      requiresCloudBuildTrigger: Boolean(decision.requiresCloudBuildTrigger),
+      requiresCloudBuildHumanApproval: Boolean(decision.approvalPolicy.requiresCloudBuildHumanApproval),
+      requiresGitHubWorkflow: false
     }
   }, principal);
 

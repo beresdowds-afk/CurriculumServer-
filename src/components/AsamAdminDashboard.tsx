@@ -8,6 +8,7 @@ import {
   FileCheck2,
   Laptop,
   MapPin,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -17,6 +18,7 @@ import type {
   AsamAnalyticsReport,
   AsamAttendanceClassification,
   AsamAttendanceException,
+  AsamAuditLogEntry,
   AsamCampusGeofence,
   AsamCommissioningState,
   AsamDailyAttendanceRecord,
@@ -24,13 +26,22 @@ import type {
   AsamExeatRequest,
   AsamFraudAnomalySignal,
   AsamPolicyConfiguration,
+  AsamQrCommissioningTransaction,
   AsamRecordCorrection,
   AsamRegisteredDevice,
+  AsamStaffProfile,
+  AsamTabletPresenceAssuranceMode,
+  AsamTeacherOnboardingStatus,
   AsamTwinDevicePairing,
   AsamVerificationMode,
   AsamWorkstationSession,
 } from '../../packages/shared-types/src/asamAttendance';
-import { asamClient, type AsamClientHeaders } from '../services/asamAttendanceClient';
+import {
+  asamClient,
+  generateBrowserEcdsaP256KeyPair,
+  signCanonicalBrowserEcdsaP256,
+  type AsamClientHeaders,
+} from '../services/asamAttendanceClient';
 
 interface AsamAdminDashboardProps {
   tenantId?: string;
@@ -99,6 +110,41 @@ function classificationTone(cls: AsamAttendanceClassification): string {
   }
 }
 
+/** Deterministic 21x21 QR-style visual matrix with standard 3-corner finder patterns for tablet commissioning display. */
+function buildVisualQrMatrix(seedText: string): boolean[][] {
+  const size = 21;
+  const grid: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+  const drawFinder = (r0: number, c0: number) => {
+    for (let r = 0; r < 7; r += 1) {
+      for (let c = 0; c < 7; c += 1) {
+        const border = r === 0 || r === 6 || c === 0 || c === 6;
+        const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+        grid[r0 + r][c0 + c] = border || center;
+      }
+    }
+  };
+  drawFinder(0, 0);
+  drawFinder(0, size - 7);
+  drawFinder(size - 7, 0);
+
+  let hash = 2166136261;
+  for (let i = 0; i < seedText.length; i += 1) {
+    hash ^= seedText.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  for (let r = 0; r < size; r += 1) {
+    for (let c = 0; c < size; c += 1) {
+      const inFinder =
+        (r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8);
+      if (inFinder) continue;
+      hash ^= (r * 31 + c * 17) & 0xff;
+      hash = Math.imul(hash, 16777619);
+      grid[r][c] = (hash & 1) === 1;
+    }
+  }
+  return grid;
+}
+
 export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
   tenantId = 'tenant-greenfield',
   schoolInstanceId = 'school-greenfield',
@@ -139,6 +185,25 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
   const [sessions, setSessions] = useState<AsamWorkstationSession[]>([]);
   const [analytics, setAnalytics] = useState<AsamAnalyticsReport | null>(null);
   const [commissioning, setCommissioning] = useState<AsamCommissioningState | null>(null);
+  const [staff, setStaff] = useState<AsamStaffProfile[]>([]);
+  const [onboardingStatuses, setOnboardingStatuses] = useState<AsamTeacherOnboardingStatus[]>([]);
+  const [qrTransactions, setQrTransactions] = useState<AsamQrCommissioningTransaction[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AsamAuditLogEntry[]>([]);
+
+  // QR workstation tablet commissioning state
+  const [qrTeacherId, setQrTeacherId] = useState<string>('');
+  const [qrTabletName, setQrTabletName] = useState<string>('School Workstation Tablet');
+  const [qrPresenceMode, setQrPresenceMode] = useState<AsamTabletPresenceAssuranceMode>('independent_gps_verified');
+  const [activeQrIssue, setActiveQrIssue] = useState<{
+    transaction: AsamQrCommissioningTransaction;
+    qrToken: string;
+    qrPayload: string;
+  } | null>(null);
+
+  // Reassign unbound workstation tablet state
+  const [reassignDeviceId, setReassignDeviceId] = useState<string | null>(null);
+  const [reassignNewTeacherId, setReassignNewTeacherId] = useState<string>('');
+  const [reassignReason, setReassignReason] = useState<string>('');
 
   // Correction modal state
   const [correctingTeacher, setCorrectingTeacher] = useState<{ teacherId: string; teacherName: string; current: AsamAttendanceClassification } | null>(null);
@@ -180,6 +245,10 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
         sessionsRes,
         analyticsRes,
         commissioningRes,
+        staffRes,
+        onboardingRes,
+        qrRes,
+        auditRes,
       ] = await Promise.all([
         asamClient.getOverview(actor, attendanceDate),
         asamClient.getPolicy(actor),
@@ -193,6 +262,10 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
         asamClient.listWorkstationSessions(actor),
         asamClient.getAnalytics(actor, 'weekly', attendanceDate, attendanceDate),
         asamClient.getCommissioning(actor),
+        asamClient.listStaff(actor),
+        asamClient.listSchoolOnboardingStatuses(actor).catch(() => ({ statuses: [] })),
+        asamClient.listQrCommissioning(actor).catch(() => ({ transactions: [] })),
+        asamClient.listAuditLogs(actor).catch(() => ({ auditLogs: [] })),
       ]);
       setMetrics(overviewRes.metrics);
       setRecords(overviewRes.records);
@@ -207,12 +280,19 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
       setSessions(sessionsRes.sessions);
       setAnalytics(analyticsRes.report);
       setCommissioning(commissioningRes.commissioning);
+      setStaff(staffRes.staff);
+      setOnboardingStatuses(onboardingRes.statuses);
+      setQrTransactions(qrRes.transactions);
+      setAuditLogs(auditRes.auditLogs);
+      if (!qrTeacherId && staffRes.staff.length > 0) {
+        setQrTeacherId(staffRes.staff[0].teacherId);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load ASAM attendance data');
     } finally {
       setLoading(false);
     }
-  }, [actor, attendanceDate]);
+  }, [actor, attendanceDate, qrTeacherId]);
 
   useEffect(() => {
     void loadAll();
@@ -319,6 +399,101 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to revoke device');
+    }
+  };
+
+  const handleCreateQrCommissioning = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qrTeacherId || !qrTabletName.trim()) return;
+    try {
+      setError(null);
+      const res = await asamClient.createQrCommissioning(actor, {
+        teacherId: qrTeacherId,
+        workstationDisplayName: qrTabletName.trim(),
+        presenceAssuranceMode: qrPresenceMode,
+        replacePending: true,
+      });
+      setActiveQrIssue(res);
+      setNotice(
+        `Single-use QR commissioning token generated for ${res.transaction.teacherFullName}. Display on school workstation tablet for teacher mobile approval.`,
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate QR commissioning token');
+    }
+  };
+
+  const handleCancelQrCommissioning = async (transactionId: string) => {
+    try {
+      setError(null);
+      await asamClient.cancelQrCommissioning(actor, transactionId, 'Cancelled by school administrator');
+      if (activeQrIssue?.transaction.transactionId === transactionId) {
+        setActiveQrIssue(null);
+      }
+      setNotice(`QR commissioning transaction ${transactionId} cancelled.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to cancel QR commissioning transaction');
+    }
+  };
+
+  const handleCompleteTabletCommissioning = async () => {
+    if (!activeQrIssue) return;
+    try {
+      setError(null);
+      const detail = await asamClient.getQrCommissioning(actor, activeQrIssue.transaction.transactionId);
+      if (detail.transaction.status !== 'teacher_approved' || !detail.tabletRegistrationChallenge) {
+        setError('Awaiting cryptographic approval from the teacher’s registered mobile phone first.');
+        return;
+      }
+      // Tablet independently generates its own non-extractable ECDSA P-256 key pair
+      const tabletKeyPair = await generateBrowserEcdsaP256KeyPair();
+      const canonicalTabletPop = [
+        'commission_tablet',
+        detail.transaction.transactionId,
+        detail.tabletRegistrationChallenge,
+        detail.transaction.tenantId,
+        detail.transaction.schoolInstanceId,
+        detail.transaction.teacherId,
+      ].join('|');
+      const tabletPopSig = await signCanonicalBrowserEcdsaP256(canonicalTabletPop, tabletKeyPair.privateKey);
+      const completed = await asamClient.completeTabletCommissioning(actor, detail.transaction.transactionId, {
+        qrToken: activeQrIssue.qrToken,
+        platform: 'managed_tablet_android',
+        tabletPublicKeyPem: tabletKeyPair.publicKeyPem,
+        tabletProofOfPossessionSignature: tabletPopSig,
+        osVersion: 'Android Tablet 14',
+        appVersion: 'tablet-kiosk-2.0.0',
+        attestationStatus: 'key_pair_verified',
+        mdmManaged: true,
+        replaceExistingTablet: true,
+      });
+      setActiveQrIssue(null);
+      setNotice(
+        `Tablet ${completed.tabletDevice.deviceId} generated its independent ECDSA P-256 identity and completed twin-device pairing (${completed.pairing.pairingId}).`,
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tablet commissioning completion failed');
+    }
+  };
+
+  const handleReassignTablet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reassignDeviceId || !reassignNewTeacherId || !reassignReason.trim()) return;
+    try {
+      setError(null);
+      const res = await asamClient.reassignWorkstationDevice(actor, reassignDeviceId, {
+        newTeacherId: reassignNewTeacherId,
+        reason: reassignReason.trim(),
+      });
+      setNotice(`Unbound workstation tablet reassigned to ${res.device.teacherId} (${res.device.deviceId}).`);
+      setReassignDeviceId(null);
+      setReassignNewTeacherId('');
+      setReassignReason('');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reassign workstation tablet');
     }
   };
 
@@ -641,9 +816,182 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
           </div>
         )}
 
-        {/* SECTION 2: TDAA TWIN-DEVICE PAIRING */}
+        {/* SECTION 2: TDAA TWIN-DEVICE PAIRING, ONBOARDING & QR COMMISSIONING */}
         {section === 'devices' && (
           <div className="space-y-6">
+            {/* QR-Based School Workstation Tablet Commissioning */}
+            <div className="border border-slate-200 rounded-lg p-5 space-y-4">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <QrCode className="w-4 h-4 text-emerald-700" />
+                  QR-Based School Workstation Tablet Commissioning
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Select an actively employed teacher to issue a short-lived single-use QR commissioning token. The teacher approves on their registered mobile phone, then the tablet generates its own independent ECDSA P-256 key pair to finish pairing.
+                </p>
+              </div>
+              <form onSubmit={handleCreateQrCommissioning} className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                <label className="text-xs font-medium text-slate-700">
+                  Active Teacher
+                  <select
+                    value={qrTeacherId}
+                    onChange={(e) => setQrTeacherId(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    {staff.map((s) => (
+                      <option key={s.teacherId} value={s.teacherId}>
+                        {s.fullName} ({s.staffCode})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-medium text-slate-700">
+                  Workstation Tablet Name
+                  <input
+                    type="text"
+                    required
+                    value={qrTabletName}
+                    onChange={(e) => setQrTabletName(e.target.value)}
+                    placeholder="e.g., Galaxy Tab S9 FE (Lab #04)"
+                    className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-700">
+                  Presence Assurance Mode
+                  <select
+                    value={qrPresenceMode}
+                    onChange={(e) => setQrPresenceMode(e.target.value as AsamTabletPresenceAssuranceMode)}
+                    className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="independent_gps_verified">Independent Tablet GPS Verified</option>
+                    <option value="fixed_school_perimeter_corroborated">Fixed School Perimeter Corroborated</option>
+                  </select>
+                </label>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+                >
+                  Generate Commissioning QR
+                </button>
+              </form>
+
+              {activeQrIssue && (
+                <div className="border border-emerald-200 bg-emerald-50/50 rounded-lg p-4 grid grid-cols-1 md:grid-cols-[148px_1fr] gap-4 items-center">
+                  <div className="bg-white p-2 border border-slate-200 rounded-lg w-[140px] h-[140px] flex items-center justify-center">
+                    <svg viewBox="0 0 21 21" className="w-full h-full" role="img" aria-label="Workstation commissioning QR matrix">
+                      {buildVisualQrMatrix(activeQrIssue.qrPayload).map((row, r) =>
+                        row.map((cell, c) =>
+                          cell ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#0f172a" /> : null,
+                        ),
+                      )}
+                    </svg>
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    <div className="font-semibold text-slate-900">
+                      {activeQrIssue.transaction.workstationDisplayName} → {activeQrIssue.transaction.teacherFullName} ({activeQrIssue.transaction.csuid})
+                    </div>
+                    <div className="text-slate-600">
+                      Transaction: <span className="font-mono">{activeQrIssue.transaction.transactionId}</span> · Expires {formatTime(activeQrIssue.transaction.expiresAt)}
+                    </div>
+                    <textarea
+                      readOnly
+                      rows={2}
+                      value={activeQrIssue.qrPayload}
+                      className="w-full px-2.5 py-1.5 text-[11px] font-mono bg-white border border-slate-300 rounded"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleCompleteTabletCommissioning()}
+                        className="px-3 py-1.5 font-semibold bg-emerald-700 text-white rounded cursor-pointer"
+                      >
+                        Complete Tablet Registration (Independent ECDSA Key)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCancelQrCommissioning(activeQrIssue.transaction.transactionId)}
+                        className="px-3 py-1.5 font-semibold border border-rose-300 text-rose-700 bg-white rounded cursor-pointer"
+                      >
+                        Cancel QR Request
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {qrTransactions.length > 0 && (
+                <div className="text-xs text-slate-600 space-y-1">
+                  <div className="font-semibold text-slate-800">Recent QR Commissioning Transactions ({qrTransactions.length})</div>
+                  {qrTransactions.slice(0, 4).map((tx) => (
+                    <div key={tx.transactionId} className="flex flex-wrap items-center justify-between gap-2 border border-slate-200 rounded px-3 py-2 bg-slate-50/60">
+                      <span>
+                        <strong className="text-slate-900">{tx.teacherFullName}</strong> · {tx.workstationDisplayName} · {humanizeCode(tx.status)}
+                      </span>
+                      <span className="tabular-nums text-slate-500">
+                        {formatTime(tx.createdAt)}
+                        {(tx.status === 'pending_scan' || tx.status === 'teacher_approved') && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCancelQrCommissioning(tx.transactionId)}
+                            className="ml-3 text-rose-700 underline cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Teacher Onboarding & Permission Readiness Visibility */}
+            {onboardingStatuses.length > 0 && (
+              <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  Teacher Device Onboarding & Geolocation Readiness ({onboardingStatuses.length})
+                </div>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">Teacher / CSUID</th>
+                      <th className="px-4 py-2.5 font-medium">Phone OTP</th>
+                      <th className="px-4 py-2.5 font-medium">Mobile Identity</th>
+                      <th className="px-4 py-2.5 font-medium">Location Consent & GPS</th>
+                      <th className="px-4 py-2.5 font-medium">Missing Prerequisites</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {onboardingStatuses.map((st) => (
+                      <tr key={st.teacherId}>
+                        <td className="px-4 py-2.5">
+                          <div className="font-medium text-slate-900">{st.fullName || st.teacherId}</div>
+                          <div className="text-slate-500">{st.csuid || 'Unlinked'} · {humanizeCode(st.employmentStatus)}</div>
+                        </td>
+                        <td className="px-4 py-2.5">{st.phoneVerified ? `Verified (${st.phoneMasked})` : 'Pending OTP'}</td>
+                        <td className="px-4 py-2.5">
+                          {st.activeMobileDevice
+                            ? `${st.activeMobileDevice.displayName} (${st.activeMobileDevice.keyAlgorithm || 'HMAC_SHA256'})`
+                            : 'Not registered'}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {st.locationConsent?.consentGranted
+                            ? `Granted (${st.locationConsent.foregroundPermissionStatus})`
+                            : 'Consent missing'}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-600">
+                          {st.missingPrerequisites.length === 0
+                            ? 'Ready'
+                            : st.missingPrerequisites.map(humanizeCode).join(', ')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Twin-Device Pairings Table */}
             <div className="border border-slate-200 rounded-lg overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
@@ -661,14 +1009,17 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
                     const phone = deviceLookup.get(pair.personalMobileDeviceId);
                     return (
                       <tr key={pair.pairingId}>
-                        <td className="px-4 py-3 font-medium text-slate-900">{pair.teacherId}</td>
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          <div>{pair.teacherId}</div>
+                          {pair.csuid && <div className="text-xs font-normal text-slate-500">{pair.csuid}</div>}
+                        </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2 text-slate-900 font-medium">
                             <Laptop className="w-4 h-4 text-slate-500" />
                             <span>{tablet?.displayName || pair.schoolWorkstationDeviceId}</span>
                           </div>
                           <div className="text-xs text-slate-500">
-                            {tablet?.hardwareIdentifier} · {tablet?.mdmManaged ? 'MDM Managed' : 'App Bound'} · {tablet?.status}
+                            {tablet?.keyAlgorithm || 'HMAC_SHA256'} · {tablet?.mdmManaged ? 'MDM Managed' : 'App Bound'} · {tablet?.status}
                           </div>
                         </td>
                         <td className="px-4 py-3">
@@ -677,20 +1028,20 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
                             <span>{phone?.displayName || pair.personalMobileDeviceId}</span>
                           </div>
                           <div className="text-xs text-slate-500">
-                            {phone?.hardwareIdentifier} · {phone?.platform} · {phone?.status}
+                            {phone?.keyAlgorithm || 'HMAC_SHA256'} · {phone?.platform} · {phone?.status}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-600">
                           <div className="font-medium text-slate-900">{humanizeCode(pair.status)}</div>
                           <div>Replacements: {pair.replacementHistory.length}</div>
                         </td>
-                        <td className="px-4 py-3 text-right space-x-3">
+                        <td className="px-4 py-3 text-right space-x-2.5">
                           <button
                             type="button"
                             onClick={() => setReplacingPairingId(pair.pairingId)}
                             className="text-xs font-medium text-slate-900 underline cursor-pointer"
                           >
-                            Replace Device
+                            Replace
                           </button>
                           {tablet && tablet.status === 'active' && (
                             <button
@@ -701,6 +1052,27 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
                               Revoke Tablet
                             </button>
                           )}
+                          {phone && phone.status === 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeDevice(phone.deviceId)}
+                              className="text-xs font-medium text-rose-700 underline cursor-pointer"
+                            >
+                              Revoke Phone
+                            </button>
+                          )}
+                          {tablet && tablet.status !== 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReassignDeviceId(tablet.deviceId);
+                                setReassignNewTeacherId(staff[0]?.teacherId || '');
+                              }}
+                              className="text-xs font-medium text-emerald-700 underline cursor-pointer"
+                            >
+                              Reassign Tablet
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -708,6 +1080,50 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
                 </tbody>
               </table>
             </div>
+
+            {reassignDeviceId && (
+              <form onSubmit={handleReassignTablet} className="border border-emerald-200 bg-emerald-50/40 rounded-lg p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold text-slate-900">
+                    Reassign Unbound Workstation Tablet ({reassignDeviceId}) Within School Tenant
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setReassignDeviceId(null)}
+                    className="text-xs text-slate-600 underline cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <select
+                    value={reassignNewTeacherId}
+                    onChange={(e) => setReassignNewTeacherId(e.target.value)}
+                    className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                  >
+                    {staff.map((s) => (
+                      <option key={s.teacherId} value={s.teacherId}>
+                        {s.fullName} ({s.staffCode})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    value={reassignReason}
+                    onChange={(e) => setReassignReason(e.target.value)}
+                    placeholder="Reason for within-school tablet reassignment"
+                    className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded cursor-pointer"
+                  >
+                    Confirm Reassignment
+                  </button>
+                </div>
+              </form>
+            )}
 
             {replacingPairingId && (
               <form onSubmit={handleReplaceDevice} className="border border-slate-300 bg-slate-50 rounded-lg p-5 space-y-4">
@@ -1137,6 +1553,28 @@ export const AsamAdminDashboard: React.FC<AsamAdminDashboardProps> = ({
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Immutable Onboarding, Pairing & Attendance Audit History ({auditLogs.length})
+              </h3>
+              <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 max-h-72 overflow-y-auto">
+                {auditLogs.slice(0, 25).map((log) => (
+                  <div key={log.auditId} className="px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-slate-900">{humanizeCode(log.action)}</span>
+                      <span className="text-slate-600"> — {log.summary}</span>
+                    </div>
+                    <div className="text-slate-500 tabular-nums shrink-0">
+                      {log.actorId} · {formatTime(log.createdAt)}
+                    </div>
+                  </div>
+                ))}
+                {auditLogs.length === 0 && (
+                  <div className="p-4 text-xs text-slate-500 text-center">No audit entries recorded yet.</div>
+                )}
+              </div>
             </div>
           </div>
         )}

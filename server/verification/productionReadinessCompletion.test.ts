@@ -314,19 +314,19 @@ test('Phase 4.1: Cloud Build monitor handles SUCCESS, TIMEOUT, CANCELLED, STATUS
 });
 
 // =============================================================================
-// 3. Migration Registry Consistency (v2026.12.25-m096, 001–096)
+// 3. Migration Registry Consistency (v2026.12.29-m108, 001–108)
 // =============================================================================
-test('Phase 1.2: CANONICAL_MIGRATION_REGISTRY v2026.12.25-m096 is contiguous 001–096 and isolates central SCME/textbook migrations', () => {
-  assert.equal(CANONICAL_MIGRATION_REGISTRY_VERSION, '2026.12.25-m096');
-  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 96);
+test('Phase 1.2: CANONICAL_MIGRATION_REGISTRY v2026.12.29-m108 is contiguous 001–108 and isolates central SCME/textbook migrations', () => {
+  assert.equal(CANONICAL_MIGRATION_REGISTRY_VERSION, '2026.12.29-m108');
+  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 108);
   for (let i = 0; i < CANONICAL_MIGRATION_REGISTRY.length; i += 1) {
     assert.equal(CANONICAL_MIGRATION_REGISTRY[i].version, i + 1);
   }
 
   const report = generateF0ToF15MigrationCoverageReport(REPO_ROOT);
-  assert.equal(report.registryVersion, '2026.12.25-m096');
-  assert.equal(report.totalDiskMigrations, 96);
-  assert.equal(report.totalRegistryMigrations, 96);
+  assert.equal(report.registryVersion, '2026.12.29-m108');
+  assert.equal(report.totalDiskMigrations, 108);
+  assert.equal(report.totalRegistryMigrations, 108);
   assert.equal(report.unregisteredDiskFiles.length, 0);
   assert.equal(report.missingRegistryFiles.length, 0);
   assert.equal(report.allValid, true);

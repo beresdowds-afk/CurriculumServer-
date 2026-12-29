@@ -52,6 +52,7 @@ import {
 } from './infrastructureExecutionAdapters';
 import { InMemoryCsIimeLedgerStore, sha256Hex, type CsIimeLedgerStore } from './ledgerRepository';
 import { AUTHORITATIVE_PIAM_POLICY_VERSION, CsIimePiamGovernanceAdapter } from './piamGovernanceBridge';
+import type { PiamVerificationAdapter } from '../piamVerificationAdapter';
 
 export type ConnectivityTestStatus = 'PASS' | 'FAIL' | 'NOT_TESTED' | 'SKIPPED';
 
@@ -102,6 +103,7 @@ export interface RunCloudBuildConnectivityOptions {
   readonly tokenProvider?: () => Promise<string | null>;
   readonly apiClient?: CloudBuildApiClient;
   readonly ledger?: CsIimeLedgerStore;
+  readonly piamAdapter?: PiamVerificationAdapter;
   readonly commitSha?: string;
 }
 
@@ -401,8 +403,45 @@ export async function runCloudBuildConnectivitySuite(
     operation: 'audit'
   });
 
-  // TEST 9 prep (PIAM read-only validation evaluation — non-mutating, zero human approval required)
-  const piamBridge = new CsIimePiamGovernanceAdapter();
+  // TEST 9 prep (PIAM read-only validation evaluation — non-mutating, automated PIAM verification required)
+  // In mocked_contract mode only, inject a deterministic automated-PIAM test double if none was supplied.
+  // Live mode NEVER fabricates PIAM authorization and fails closed with PIAM_UNAVAILABLE if unconfigured.
+  const effectivePiamAdapter: PiamVerificationAdapter | undefined =
+    options.piamAdapter ??
+    (options.mode === 'mocked_contract'
+      ? {
+          async verifyAndConsume() {
+            return { status: 'unavailable', reason: 'mocked_contract automated validation only' };
+          },
+          async verifyAutomatedAuthorization(req) {
+            return {
+              status: 'authorized',
+              verifier: 'mocked-contract-piam-verifier',
+              executionId: req.executionId,
+              contractHash: req.contractHash,
+              operation: req.operation,
+              principal: req.principal,
+              serviceIdentity: req.serviceIdentity,
+              targetProjectId: req.targetProjectId,
+              targetResource: req.targetResource,
+              environment: req.environment,
+              cloudRunIsolation: req.cloudRunIsolation ?? null,
+              databaseIsolation: req.databaseIsolation ?? null,
+              policyVersion: req.policyVersion,
+              expiresAt: req.expiresAt,
+              nonce: req.nonce,
+              replayed: false,
+              signatureVerified: true,
+              evidenceReference: `mock-auto-ev-${req.executionId}`,
+              evidenceHash: sha256Hex({ executionId: req.executionId, contractHash: req.contractHash, nonce: req.nonce })
+            };
+          }
+        }
+      : undefined);
+  const piamBridge = new CsIimePiamGovernanceAdapter({
+    piamAdapter: effectivePiamAdapter,
+    expectedPolicyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION
+  });
   const piamEval = await piamBridge.evaluateAuthorization({
     executionId,
     principal: {

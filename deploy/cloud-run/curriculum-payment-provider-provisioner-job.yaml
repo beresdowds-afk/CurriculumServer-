@@ -1,3 +1,6 @@
+# STATUS: PENDING IMAGE BUILD, ACTAS VERIFICATION, AND JOB DEPLOY
+# Deployer SA: payment-prov-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Runtime SA:  payment-prov-job-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
 # Build source: apps/payment-provider-provisioner/Dockerfile (npm run build:payment-provisioner)
 apiVersion: run.googleapis.com/v2
 kind: Job
@@ -11,7 +14,7 @@ metadata:
 spec:
   template:
     template:
-      serviceAccount: payment-provider-provisioner-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+      serviceAccount: payment-prov-job-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
       maxRetries: 2
       timeout: 900s
       containers:

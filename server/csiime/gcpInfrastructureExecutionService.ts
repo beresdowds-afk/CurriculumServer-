@@ -19,9 +19,15 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import type {
+  CloudRunIsolation,
+  DatabaseIsolation,
+  ValidatedArchitectureScope
+} from '../../packages/shared-types/src/csiime';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import { redactSensitiveOutput } from '../cfipre/scriptExecutionRegistry';
 import { CSIIME_CLOUD_BUILD_PROJECT_ID, CSIIME_CLOUD_BUILD_REGION, CSIIME_DEFAULT_GITHUB_REPO } from './cloudBuildExecutionAdapter';
+import { CsIimePolicyError, resolveAndValidateArchitecture } from './executionPolicyEngine';
 import {
   GoogleCloudBuildSubmissionAdapter,
   type CloudBuildMonitoringOutcome
@@ -125,7 +131,8 @@ export class GcpInfrastructureExecutionError extends Error {
       | 'ROLLBACK_NOT_ELIGIBLE'
       | 'ROLLBACK_APPROVAL_REQUIRED'
       | 'ROLLBACK_VERIFICATION_FAILED'
-      | 'RECONCILIATION_PRECONDITION_FAILED',
+      | 'RECONCILIATION_PRECONDITION_FAILED'
+      | 'CAPABILITY_SCOPE_VIOLATION',
     message: string,
     public readonly httpStatus = 400
   ) {
@@ -187,6 +194,9 @@ export interface GcpInfrastructureOperationRequest {
   readonly authorizationId?: string | null;
   readonly tenantId?: string | null;
   readonly schoolId?: string | null;
+  readonly cloudRunIsolation?: CloudRunIsolation | null;
+  readonly databaseIsolation?: DatabaseIsolation | null;
+  /** Legacy compatibility hint only — NEVER authoritative. Mismatches are rejected. */
   readonly standaloneSchoolProvisioning?: boolean;
   readonly centralPlatformDatabaseTarget?: boolean;
   readonly privilegedIamModification?: boolean;
@@ -196,7 +206,13 @@ export interface GcpInfrastructureOperationRequest {
   readonly identityGrantedIamPermissions?: readonly string[];
   readonly recoveryStrategy?: string | null;
   readonly adoptBeforeCreateVerified?: boolean;
-  readonly databaseProvider?: 'supabase_postgres' | 'gcp_cloudsql_dedicated' | 'none';
+  readonly databaseProvider?:
+    | 'supabase_postgres'
+    | 'central_supabase_postgres'
+    | 'shared_cloud_sql_allocation'
+    | 'gcp_cloudsql_dedicated'
+    | 'dedicated_cloud_sql_instance'
+    | 'none';
   readonly bypassCloudBuild?: boolean;
   readonly executeReadOnlyDirectly?: boolean;
   readonly nowMs?: number;
@@ -433,13 +449,38 @@ export class GcpInfrastructureExecutionService {
       this.blockDirectExecutionBypass(String(input.operation), input.targetResource);
     }
 
-    // 3. Central Capability Registry lookup & boundary enforcement (Security Negative Tests #1 & #13)
+    // 3b. Validate two-dimensional Cloud Run / database isolation matrix when supplied
+    let validatedScope: ValidatedArchitectureScope | null = null;
+    if (input.cloudRunIsolation != null || input.databaseIsolation != null) {
+      try {
+        validatedScope = resolveAndValidateArchitecture({
+          cloudRunIsolation: input.cloudRunIsolation,
+          databaseIsolation: input.databaseIsolation,
+          legacyStandaloneSchoolProvisioning: input.standaloneSchoolProvisioning,
+          requireExplicit: true
+        });
+      } catch (err: unknown) {
+        const policyErr = err instanceof CsIimePolicyError ? err : null;
+        throw new GcpInfrastructureExecutionError(
+          'CAPABILITY_SCOPE_VIOLATION',
+          policyErr?.message ?? 'Invalid Cloud Run / database isolation architecture.',
+          policyErr?.httpStatus ?? 400
+        );
+      }
+    }
+
+    // 3c. Central Capability Registry lookup & boundary enforcement (Security Negative Tests #1 & #13)
+    const effectiveStandalone = validatedScope
+      ? validatedScope.isStandalone
+      : input.standaloneSchoolProvisioning;
     const capability: GcpInfrastructureCapability = this.capabilities.validateOperationAllowed({
       capabilityId: input.capabilityId,
       operation: input.operation,
       targetResource: input.targetResource,
-      standaloneSchoolScope: input.standaloneSchoolProvisioning,
-      centralPlatformDatabaseTarget: input.centralPlatformDatabaseTarget,
+      standaloneSchoolScope: effectiveStandalone,
+      centralPlatformDatabaseTarget:
+        input.centralPlatformDatabaseTarget === true ||
+        validatedScope?.databaseIsolation === 'central_supabase',
       requestedSecretPayloadAccess: input.requestedSecretPayloadAccess
     });
 
@@ -452,8 +493,14 @@ export class GcpInfrastructureExecutionService {
     }
 
     const humanApprovalRequired =
-      this.capabilities.requiresHumanApproval(capability.capabilityId, input.operation) ||
-      Boolean(input.standaloneSchoolProvisioning) ||
+      this.capabilities.requiresHumanApproval(capability.capabilityId, input.operation, {
+        architectureClassification: validatedScope?.architectureClassification,
+        cloudRunIsolation: validatedScope?.cloudRunIsolation,
+        databaseIsolation: validatedScope?.databaseIsolation,
+        destructive: Boolean(input.destructive),
+        privilegedIamModification: Boolean(input.privilegedIamModification)
+      }) ||
+      Boolean(effectiveStandalone) ||
       Boolean(input.privilegedIamModification) ||
       Boolean(input.destructive);
 
@@ -470,10 +517,22 @@ export class GcpInfrastructureExecutionService {
       capabilityId: capability.capabilityId,
       targetProjectId: input.targetProjectId,
       targetResource: input.targetResource,
+      cloudRunIsolation: validatedScope?.cloudRunIsolation ?? null,
+      databaseIsolation: validatedScope?.databaseIsolation ?? null,
       nowIso
     }).slice(0, 20)}`;
 
-    const planIntegrityHash = sha256Hex(input.plan);
+    const planIntegrityHash = sha256Hex(
+      validatedScope
+        ? {
+            plan: input.plan,
+            cloudRunIsolation: validatedScope.cloudRunIsolation,
+            databaseIsolation: validatedScope.databaseIsolation,
+            databaseProvider: validatedScope.databaseProvider,
+            architectureClassification: validatedScope.architectureClassification
+          }
+        : input.plan
+    );
 
     let record: GcpInfrastructureOperationRecord = {
       executionId,
@@ -716,8 +775,10 @@ export class GcpInfrastructureExecutionService {
         planHash: planIntegrityHash,
         policyVersion: input.policyVersion ?? AUTHORITATIVE_PIAM_POLICY_VERSION,
         destructive: Boolean(input.destructive),
-        standaloneSchoolProvisioning: Boolean(input.standaloneSchoolProvisioning),
-        privilegedIamModification: Boolean(input.privilegedIamModification || capability.domain === 'iam_and_service_accounts' && !capability.readOnly),
+        cloudRunIsolation: validatedScope?.cloudRunIsolation ?? null,
+        databaseIsolation: validatedScope?.databaseIsolation ?? null,
+        standaloneSchoolProvisioning: Boolean(effectiveStandalone),
+        privilegedIamModification: Boolean(input.privilegedIamModification || (capability.domain === 'iam_and_service_accounts' && !capability.readOnly)),
         requestedRoles: input.requestedRoles,
         piamApprovalId: input.piamApprovalId ?? null,
         approvalBoundPlanHash: input.approvalBoundPlanHash ?? null,
@@ -825,7 +886,14 @@ export class GcpInfrastructureExecutionService {
           targetProjectId: input.targetProjectId,
           targetRegion: input.targetRegion,
           targetResourceScope: input.targetResource,
-          databaseProvider: input.databaseProvider ?? 'none',
+          databaseProvider:
+            input.databaseProvider === 'central_supabase_postgres'
+              ? 'supabase_postgres'
+              : input.databaseProvider === 'dedicated_cloud_sql_instance'
+                ? 'gcp_cloudsql_dedicated'
+                : input.databaseProvider === 'shared_cloud_sql_allocation'
+                  ? 'gcp_cloudsql_dedicated'
+                  : (input.databaseProvider ?? 'none'),
           adoptBeforeCreateVerified: Boolean(input.adoptBeforeCreateVerified),
           approvalRef: record.humanApprovalReference,
           commitSha: input.commitSha ?? null

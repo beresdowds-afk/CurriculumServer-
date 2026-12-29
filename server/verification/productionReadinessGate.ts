@@ -1046,31 +1046,37 @@ export function evaluateProductionReadinessGate(options?: {
         : null
   });
 
-  // REPO-03: Canonical migration registry (001-096) & manifest integrity
+  // REPO-03: Canonical migration registry (001-108) & manifest integrity
   const migrationsDir = path.join(workspaceRoot, 'src/db/migrations');
   const missingMigrations = CANONICAL_MIGRATION_REGISTRY.filter(
     (entry) => !fs.existsSync(path.join(migrationsDir, entry.filename))
   );
+  const diskSqlFiles = fs.existsSync(migrationsDir)
+    ? fs.readdirSync(migrationsDir).filter((f) => /^\d{3}_.*\.sql$/.test(f))
+    : [];
+  const registeredFilenames = new Set(CANONICAL_MIGRATION_REGISTRY.map((e) => e.filename));
+  const unregisteredDiskMigrations = diskSqlFiles.filter((f) => !registeredFilenames.has(f));
   const repo03Pass =
-    CANONICAL_MIGRATION_REGISTRY_VERSION === '2026.12.25-m096' &&
-    CANONICAL_MIGRATION_REGISTRY.length === 96 &&
+    CANONICAL_MIGRATION_REGISTRY_VERSION === '2026.12.29-m108' &&
+    CANONICAL_MIGRATION_REGISTRY.length === 108 &&
     missingMigrations.length === 0 &&
+    unregisteredDiskMigrations.length === 0 &&
     !forgedRepoPromotionIds.includes('REPO-03');
   checks.push({
     id: 'REPO-03',
     domain: 'REPOSITORY',
-    title: 'Canonical PostgreSQL migration registry (001–096) structural integrity',
+    title: 'Canonical PostgreSQL migration registry (001–108) structural integrity',
     status: repo03Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
     evidenceClassification: repo03Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
     owner: 'Database Engineering',
     evidence: [
       `Registry version: ${CANONICAL_MIGRATION_REGISTRY_VERSION}`,
-      `Canonical migrations present on disk: ${CANONICAL_MIGRATION_REGISTRY.length - missingMigrations.length}/96 (STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`
+      `Canonical migrations present on disk: ${CANONICAL_MIGRATION_REGISTRY.length - missingMigrations.length}/108 (unregistered disk files: ${unregisteredDiskMigrations.length}; STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`
     ],
     remediation: repo03Pass
       ? null
-      : `Restore missing migration files: ${missingMigrations.map((m) => m.filename).join(', ')}`
+      : `Restore missing migration files (${missingMigrations.map((m) => m.filename).join(', ') || 'none'}) and register any unregistered disk files (${unregisteredDiskMigrations.join(', ') || 'none'}).`
   });
 
   // REPO-04: Shell script governance 24/24 SHA-256 baseline integrity

@@ -1,3 +1,8 @@
+import type {
+  LanguageMetadataContext,
+  MultilingualValidationCheckResult
+} from './multilingualCurriculum';
+
 export type AiApplicationId =
   | 'CURRICULUM_SERVER'
   | 'CURRICULUM_FLOW'
@@ -49,6 +54,8 @@ export type AiTaskType =
   | 'question_bank_items'
   | 'f19_assignment_generation'
   | 'f19_subjective_grading_assist'
+  | 'educational_translation'
+  | 'educational_transliteration'
   | 'provisioning_recommend';
 
 export type AiProviderId = 'GOOGLE_GEMINI';
@@ -64,6 +71,7 @@ export interface AiGatewayRequestEnvelope<TPayload extends Record<string, unknow
   tenantId?: string;
   applicationInstanceId?: string;
   payload: TPayload;
+  languageContext?: LanguageMetadataContext;
   modelOverride?: string;
   idempotencyKey?: string;
   correlationId?: string;
@@ -99,6 +107,8 @@ export interface AiGatewayResponseEnvelope<TData = unknown> {
   readOnlyAdvisory: boolean;
   routing: AiRoutingDecisionSummary;
   usage: AiTokenUsageSummary;
+  languageContext?: LanguageMetadataContext;
+  multilingualValidation?: MultilingualValidationCheckResult;
   data: TData;
   timestamp: string;
 }

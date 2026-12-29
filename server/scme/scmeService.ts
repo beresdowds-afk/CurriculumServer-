@@ -1022,7 +1022,7 @@ export class ScmeService {
     const sa = this.config.integrationServiceAccounts;
     const backendSa = this.resolveConfiguredSa(sa.backendRuntime, 'backend-runtime');
     const geminiSa = this.resolveConfiguredSa(sa.geminiAi, 'gemini-ai-runtime');
-    const paymentSa = this.resolveConfiguredSa(sa.paymentProvisioner, 'payment-provider-provisioner-runtime');
+    const paymentSa = this.resolveConfiguredSa(sa.paymentProvisioner, 'payment-prov-job-runtime');
     const provSa = this.resolveConfiguredSa(sa.provisioningAgent, 'provisioning-agent-runtime');
     const cfSa = this.resolveConfiguredSa(sa.cfFrontend, 'cf-frontend-runtime');
     const csSa = this.resolveConfiguredSa(sa.csFrontend, 'cs-frontend-runtime');

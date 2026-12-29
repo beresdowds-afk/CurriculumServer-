@@ -1,8 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { SubjectCurriculum, CurriculumTopic, LessonPlanResponse, ClassGrade, Term } from '../types';
 import { NERDC_SUBJECTS_DATABASE } from '../data/nerdcDatabase';
 import { aiGatewayClient } from '../services/aiGatewayClient';
 import { unifiedApiClient } from '../services/unifiedApiClient';
+import {
+  createEnglishVoiceInputController,
+  parseEnglishCurriculumInstruction,
+  type EnglishVoiceInputController,
+  type VoiceInputStatus
+} from '../utils/englishVoiceInput';
+import type {
+  LanguageMetadataContext,
+  MultilingualOperation
+} from '../../packages/shared-types/src/multilingualCurriculum';
 import {
   teachingEvidenceApiClient,
   type TeacherSubjectAssignmentDto,
@@ -20,7 +30,10 @@ import {
   Loader2,
   AlertCircle,
   BookmarkCheck,
-  Info
+  Info,
+  Mic,
+  MicOff,
+  Languages
 } from 'lucide-react';
 
 interface LessonPlanModalProps {
@@ -66,6 +79,28 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
   const [lessonPlan, setLessonPlan] = useState<LessonPlanResponse | null>(null);
   const [lastGatewayRequestId, setLastGatewayRequestId] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+
+  // Multilingual & English-only voice input state (text-only output, zero TTS)
+  const [outputLanguage, setOutputLanguage] = useState<string>('en');
+  const [operation, setOperation] = useState<MultilingualOperation>('native_generation');
+  const [sourceTextForTransform, setSourceTextForTransform] = useState<string>('');
+  const [transformOutput, setTransformOutput] = useState<{
+    kind: 'translation' | 'transliteration';
+    text: string;
+    meta: string;
+    direction: 'ltr' | 'rtl';
+  } | null>(null);
+  const [voiceTranscript, setVoiceTranscript] = useState<string>('');
+  const [voiceStatus, setVoiceStatus] = useState<VoiceInputStatus>('idle');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceControllerRef = useRef<EnglishVoiceInputController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      voiceControllerRef.current?.dispose();
+      voiceControllerRef.current = null;
+    };
+  }, []);
 
   // Authoritative assignment & curriculum resolution context
   const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
@@ -182,23 +217,130 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
     }
   };
 
+  const handleToggleEnglishVoice = () => {
+    if (!voiceControllerRef.current) {
+      voiceControllerRef.current = createEnglishVoiceInputController({
+        locale: 'en-NG',
+        onTranscriptChange: (text) => setVoiceTranscript(text),
+        onStatusChange: (status, msg) => {
+          setVoiceStatus(status);
+          setVoiceError(msg || null);
+        }
+      });
+    }
+    const ctrl = voiceControllerRef.current;
+    if (ctrl.getStatus() === 'listening') {
+      ctrl.stop();
+    } else {
+      ctrl.start();
+    }
+  };
+
+  const handleApplyVoiceInstruction = () => {
+    const parsed = parseEnglishCurriculumInstruction(voiceTranscript);
+    if (parsed.detectedOutputLanguage) {
+      setOutputLanguage(parsed.detectedOutputLanguage);
+    }
+    if (parsed.detectedOperation) {
+      setOperation(parsed.detectedOperation);
+    }
+    if (parsed.detectedTerm && !activeAssignment) {
+      setTerm(parsed.detectedTerm);
+    }
+    if (parsed.detectedClassGrade && !activeAssignment) {
+      setClassGrade(parsed.detectedClassGrade as ClassGrade);
+    }
+    if (parsed.detectedSubject && !activeAssignment) {
+      const match = NERDC_SUBJECTS_DATABASE.find(
+        (s) => s.name.toLowerCase().includes(parsed.detectedSubject!.toLowerCase().split(' ')[0])
+      );
+      if (match) {
+        setSelectedSubjectId(match.id);
+      }
+    }
+    if (parsed.topicHint) {
+      setTopicTitle(parsed.topicHint);
+    }
+    setContextNotes((prev) =>
+      prev.includes(parsed.rawTranscript) ? prev : `${prev}\nSpoken English Instruction: ${parsed.rawTranscript}`.trim()
+    );
+  };
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+    setSavedNotice(null);
+    setSaveError(null);
+
+    if (operation === 'translation' || operation === 'transliteration') {
+      const sourceText = sourceTextForTransform.trim() || lessonPlan?.summaryAndConclusion || topicTitle.trim();
+      if (!sourceText) {
+        setError('Provide educational text to translate or transliterate.');
+        return;
+      }
+      setIsLoading(true);
+      try {
+        const subjectName = activeAssignment?.subjectName || activeSubject.name;
+        if (operation === 'translation') {
+          const res = await aiGatewayClient.translateEducationalText({
+            sourceText,
+            sourceLanguage: 'en',
+            targetLanguage: outputLanguage,
+            subjectName,
+            classGrade: activeAssignment?.classGradeName || classGrade
+          });
+          setTransformOutput({
+            kind: 'translation',
+            text: res.data.translatedText,
+            meta: `Translation: en → ${outputLanguage} (${res.multilingualValidation?.validationTier || 'machine_generated'})`,
+            direction: outputLanguage === 'ar' ? 'rtl' : 'ltr'
+          });
+        } else {
+          const isArabicSource = /[\u0600-\u06FF]/.test(sourceText);
+          const sourceScript = isArabicSource ? 'Arabic' : 'Latin';
+          const targetScript = isArabicSource ? 'Latin' : 'Arabic';
+          const res = await aiGatewayClient.transliterateEducationalText({
+            sourceText,
+            sourceScript,
+            targetScript,
+            languageCode: outputLanguage === 'ha' ? 'ha' : 'ar',
+            subjectName
+          });
+          setTransformOutput({
+            kind: 'transliteration',
+            text: res.data.transliteratedText,
+            meta: `Script Transliteration (not translation): ${sourceScript} → ${targetScript}`,
+            direction: targetScript === 'Arabic' ? 'rtl' : 'ltr'
+          });
+        }
+      } catch (err: unknown) {
+        setError((err instanceof Error ? err.message : String(err)) || 'Multilingual text transformation failed.');
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
     if (!topicTitle.trim()) {
       setError('Please provide a Topic Title.');
       return;
     }
 
     setIsLoading(true);
-    setError(null);
-    setSavedNotice(null);
-    setSaveError(null);
+    setTransformOutput(null);
 
     try {
       const subjectName = activeAssignment?.subjectName || activeSubject.name;
+      const languageContext: LanguageMetadataContext = {
+        subjectLanguage: outputLanguage,
+        outputLanguage,
+        inputLanguage: 'en',
+        operation: 'native_generation'
+      };
       const result = await aiGatewayClient.generateCurriculum<LessonPlanResponse>({
         capability: 'LESSON_GENERATION',
         taskType: 'lesson_note',
+        languageContext,
         payload: {
           subjectName,
           classGrade: activeAssignment?.classGradeName || classGrade,
@@ -509,6 +651,105 @@ ${lessonPlan.teacherRemarks || 'Lesson preparation draft.'}
                 />
               </div>
 
+              {/* Multilingual Output Language & Operation */}
+              <div className="space-y-2.5 bg-slate-900/70 p-3 rounded-lg border border-slate-700/70">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5">
+                    <Languages className="w-3.5 h-3.5" /> Multilingual Controls
+                  </span>
+                  <span className="text-[10px] text-slate-400">Input: EN | Text Only</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">Output Language</label>
+                    <select
+                      value={outputLanguage}
+                      onChange={(e) => setOutputLanguage(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 text-slate-200 rounded-lg px-2 py-1.5 text-xs"
+                    >
+                      <option value="en">English (LTR)</option>
+                      <option value="yo">Yorùbá (LTR)</option>
+                      <option value="ig">Igbo (LTR)</option>
+                      <option value="ha">Hausa (LTR)</option>
+                      <option value="ar">العربية Arabic (RTL)</option>
+                      <option value="fr">Français (LTR)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">Operation</label>
+                    <select
+                      value={operation}
+                      onChange={(e) => setOperation(e.target.value as MultilingualOperation)}
+                      className="w-full bg-slate-950 border border-slate-700 text-slate-200 rounded-lg px-2 py-1.5 text-xs"
+                    >
+                      <option value="native_generation">Native Generation</option>
+                      <option value="translation">Educational Translation</option>
+                      <option value="transliteration">Script Transliteration</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* English-Only Microphone Input (Explicit User Trigger, Editable Transcript, Zero TTS) */}
+                <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-medium text-slate-300">
+                      English Voice Instruction (en-NG)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleToggleEnglishVoice}
+                      className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 border ${
+                        voiceStatus === 'listening'
+                          ? 'bg-rose-600/20 border-rose-500/40 text-rose-200'
+                          : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {voiceStatus === 'listening' ? (
+                        <>
+                          <MicOff className="w-3 h-3" /> Stop Mic
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3 h-3" /> Speak English
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={voiceTranscript}
+                    onChange={(e) => setVoiceTranscript(e.target.value)}
+                    placeholder="Speak or type English instruction (editable before applying)..."
+                    className="w-full bg-slate-950 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                  {voiceError && <p className="text-[11px] text-amber-300">{voiceError}</p>}
+                  {voiceTranscript.trim() && (
+                    <button
+                      type="button"
+                      onClick={handleApplyVoiceInstruction}
+                      className="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 text-[11px] font-medium border border-slate-700"
+                    >
+                      Apply Spoken Instruction to Parameters
+                    </button>
+                  )}
+                </div>
+
+                {(operation === 'translation' || operation === 'transliteration') && (
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      Source Educational Text ({operation === 'translation' ? 'for Translation' : 'for Script Transliteration'})
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={sourceTextForTransform}
+                      onChange={(e) => setSourceTextForTransform(e.target.value)}
+                      placeholder="Paste or type educational text to process..."
+                      className="w-full bg-slate-950 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+
               {/* Context notes */}
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">Teaching Focus</label>
@@ -547,9 +788,25 @@ ${lessonPlan.teacherRemarks || 'Lesson preparation draft.'}
             </form>
 
             {/* Output Display Column */}
-            <div className="lg:col-span-8">
+            <div className="lg:col-span-8 space-y-4">
+              {transformOutput && (
+                <div
+                  dir={transformOutput.direction}
+                  lang={outputLanguage}
+                  className="bg-slate-850 border border-emerald-700/60 rounded-xl p-5 space-y-2 text-slate-100"
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                    {transformOutput.meta}
+                  </div>
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{transformOutput.text}</p>
+                </div>
+              )}
               {lessonPlan ? (
-                <div className="bg-slate-850 border border-slate-700/80 rounded-xl p-6 space-y-6 text-slate-200 shadow-lg print:text-black print:bg-white">
+                <div
+                  dir={outputLanguage === 'ar' ? 'rtl' : 'ltr'}
+                  lang={outputLanguage}
+                  className="bg-slate-850 border border-slate-700/80 rounded-xl p-6 space-y-6 text-slate-200 shadow-lg print:text-black print:bg-white"
+                >
                   {/* Top Actions */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 pb-3">
                     <div className="flex items-center gap-2">

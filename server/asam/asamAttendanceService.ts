@@ -5,6 +5,7 @@ import type {
   AsamApprovedLeave,
   AsamAttendanceClassification,
   AsamAttendanceException,
+  AsamAttestationStatus,
   AsamAuditLogEntry,
   AsamBiometricCorroborationEvent,
   AsamCampusGeofence,
@@ -13,6 +14,7 @@ import type {
   AsamDailyAttendanceRecord,
   AsamDailyOverviewMetrics,
   AsamDeviceEventPayload,
+  AsamDeviceKeyAlgorithm,
   AsamDevicePlatform,
   AsamDeviceType,
   AsamExeatDecision,
@@ -27,6 +29,7 @@ import type {
   AsamRegisteredDevice,
   AsamScheduleRule,
   AsamStaffProfile,
+  AsamTabletPresenceAssuranceMode,
   AsamTwinDevicePairing,
   AsamVerificationMode,
   AsamVerificationState,
@@ -36,9 +39,34 @@ import {
   detectLocationIntegrityWarnings,
   evaluateMultiCampusGeofence,
   hashSecret,
+  validateEcdsaP256PublicKeyPem,
   validatePolygon,
   verifyDeviceEventSignature,
 } from './geofenceEngine';
+
+export interface AsamSerializedSchoolState {
+  tenantId: string;
+  schoolInstanceId: string;
+  policy: AsamPolicyConfiguration;
+  campuses: AsamCampusGeofence[];
+  staff: AsamStaffProfile[];
+  approvedLeaves: AsamApprovedLeave[];
+  devices: AsamRegisteredDevice[];
+  deviceSecrets: Record<string, string>;
+  pairings: AsamTwinDevicePairing[];
+  locationEvents: AsamLocationEvent[];
+  lastDeviceFix: Record<string, { point: AsamGeoPoint; timestampIso: string }>;
+  workstationSessions: AsamWorkstationSession[];
+  exeats: AsamExeatRequest[];
+  biometricCorroborations: AsamBiometricCorroborationEvent[];
+  dailyRecords: AsamDailyAttendanceRecord[];
+  exceptions: AsamAttendanceException[];
+  corrections: AsamRecordCorrection[];
+  fraudSignals: AsamFraudAnomalySignal[];
+  notifications: AsamNotificationItem[];
+  auditLogs: AsamAuditLogEntry[];
+  commissioning: AsamCommissioningState;
+}
 
 export class AsamDomainError extends Error {
   readonly statusCode: number;
@@ -705,12 +733,43 @@ export class AsamAttendanceService {
       mdmManaged?: boolean;
       attestationLevel?: AsamRegisteredDevice['attestationLevel'];
       allowPendingReplacement?: boolean;
+      allowAuthenticatedSelfRegister?: boolean;
+      csuid?: string;
+      employmentAssociationId?: string;
+      keyAlgorithm?: AsamDeviceKeyAlgorithm;
+      publicKeyPem?: string;
+      credentialFingerprint?: string;
+      osVersion?: string;
+      appVersion?: string;
+      attestationStatus?: AsamAttestationStatus;
+      presenceAssuranceMode?: AsamTabletPresenceAssuranceMode;
     },
   ): { device: AsamRegisteredDevice; signingSecretOnce: string } {
-    this.assertAdmin(actor);
+    if (input.allowAuthenticatedSelfRegister) {
+      this.assertTeacherOrAdminForStaff(actor, input.teacherId);
+    } else {
+      this.assertAdmin(actor);
+    }
     const bucket = this.getOrCreateBucket(actor.tenantId, actor.schoolInstanceId, actor.actorId);
     if (!bucket.staff.has(input.teacherId)) {
       throw new AsamDomainError('Teacher profile must be registered before binding devices.', 404, 'STAFF_NOT_FOUND');
+    }
+
+    const keyAlgorithm: AsamDeviceKeyAlgorithm = input.keyAlgorithm || (input.publicKeyPem ? 'ECDSA_P256' : 'HMAC_SHA256');
+    let normalizedPublicKeyPem: string | undefined;
+    let credentialFingerprint = input.credentialFingerprint?.trim();
+
+    if (keyAlgorithm === 'ECDSA_P256') {
+      const validation = validateEcdsaP256PublicKeyPem(input.publicKeyPem || '');
+      if (!validation.valid || !validation.normalizedPem || !validation.fingerprint) {
+        throw new AsamDomainError(
+          validation.reason || 'Valid ECDSA P-256 SPKI public key is required for cryptographic device identity.',
+          400,
+          'INVALID_DEVICE_PUBLIC_KEY',
+        );
+      }
+      normalizedPublicKeyPem = validation.normalizedPem;
+      credentialFingerprint = validation.fingerprint;
     }
 
     // Enforce one active device per type per teacher unless creating a replacement
@@ -727,16 +786,29 @@ export class AsamAttendanceService {
       }
     }
 
-    // Prevent hardware identifier reuse across active devices in same school
+    // Prevent hardware identifier or cryptographic key fingerprint reuse across active devices in same school
     const existingHardware = Array.from(bucket.devices.values()).find(
       (d) => d.hardwareIdentifier === input.hardwareIdentifier && d.status === 'active',
     );
     if (existingHardware) {
       throw new AsamDomainError(
-        `Hardware identifier ${input.hardwareIdentifier} is already actively bound to ${existingHardware.teacherId}.`,
+        `Device identifier ${input.hardwareIdentifier} is already actively bound to ${existingHardware.teacherId}.`,
         409,
         'HARDWARE_ALREADY_BOUND',
       );
+    }
+
+    if (credentialFingerprint) {
+      const existingKeyOwner = Array.from(bucket.devices.values()).find(
+        (d) => d.credentialFingerprint === credentialFingerprint && d.status === 'active',
+      );
+      if (existingKeyOwner) {
+        throw new AsamDomainError(
+          `Cryptographic device key fingerprint is already actively registered to device ${existingKeyOwner.deviceId}. Each device must hold a unique key pair.`,
+          409,
+          'DEVICE_KEY_ALREADY_REGISTERED',
+        );
+      }
     }
 
     const deviceId = input.deviceId || makeId(input.deviceType === 'school_workstation_tablet' ? 'tab' : 'mob');
@@ -747,12 +819,23 @@ export class AsamAttendanceService {
       tenantId: bucket.tenantId,
       schoolInstanceId: bucket.schoolInstanceId,
       teacherId: input.teacherId,
+      csuid: input.csuid,
+      employmentAssociationId: input.employmentAssociationId,
       deviceType: input.deviceType,
       platform: input.platform,
       displayName: input.displayName.trim(),
       hardwareIdentifier: input.hardwareIdentifier.trim(),
       mdmManaged: input.mdmManaged ?? input.deviceType === 'school_workstation_tablet',
       attestationLevel: input.attestationLevel || (input.deviceType === 'school_workstation_tablet' ? 'os_managed' : 'app_signed'),
+      keyAlgorithm,
+      publicKeyPem: normalizedPublicKeyPem,
+      credentialFingerprint: credentialFingerprint || hashSecret(signingSecretOnce),
+      osVersion: input.osVersion?.trim(),
+      appVersion: input.appVersion?.trim(),
+      attestationStatus: input.attestationStatus || (keyAlgorithm === 'ECDSA_P256' ? 'key_pair_verified' : 'unverified'),
+      presenceAssuranceMode:
+        input.presenceAssuranceMode ||
+        (input.deviceType === 'school_workstation_tablet' ? 'independent_gps_verified' : undefined),
       status: 'active',
       signingSecretHash: hashSecret(signingSecretOnce),
       registeredBy: actor.actorId,
@@ -767,8 +850,14 @@ export class AsamAttendanceService {
       'DEVICE_REGISTERED',
       'device',
       deviceId,
-      `Registered ${device.deviceType} "${device.displayName}" for teacher ${device.teacherId}.`,
-      { platform: device.platform, mdmManaged: device.mdmManaged },
+      `Registered ${device.deviceType} "${device.displayName}" (${keyAlgorithm}) for teacher ${device.teacherId}.`,
+      {
+        platform: device.platform,
+        mdmManaged: device.mdmManaged,
+        keyAlgorithm,
+        csuid: device.csuid,
+        attestationStatus: device.attestationStatus,
+      },
     );
 
     return { device: { ...device }, signingSecretOnce };
@@ -780,9 +869,19 @@ export class AsamAttendanceService {
       teacherId: string;
       schoolWorkstationDeviceId: string;
       personalMobileDeviceId: string;
+      csuid?: string;
+      employmentAssociationId?: string;
+      commissioningTransactionId?: string;
+      teacherAuthorisedAt?: string;
+      expiresAt?: string;
+      allowCommissioningSystem?: boolean;
     },
   ): AsamTwinDevicePairing {
-    this.assertAdmin(actor);
+    if (input.allowCommissioningSystem) {
+      this.assertAuthorizedOrigin(actor);
+    } else {
+      this.assertAdmin(actor);
+    }
     const bucket = this.getOrCreateBucket(actor.tenantId, actor.schoolInstanceId, actor.actorId);
     const tablet = bucket.devices.get(input.schoolWorkstationDeviceId);
     const phone = bucket.devices.get(input.personalMobileDeviceId);
@@ -792,6 +891,13 @@ export class AsamAttendanceService {
     }
     if (!phone || phone.status !== 'active' || phone.deviceType !== 'personal_mobile_phone') {
       throw new AsamDomainError('A valid, active personal mobile phone is required for twin-device pairing.', 400, 'INVALID_PERSONAL_PHONE');
+    }
+    if (tablet.deviceId === phone.deviceId || (tablet.credentialFingerprint && tablet.credentialFingerprint === phone.credentialFingerprint)) {
+      throw new AsamDomainError(
+        'Workstation tablet and personal mobile phone must hold distinct cryptographic device identities.',
+        409,
+        'DUPLICATE_DEVICE_KEY_FOR_PAIRING',
+      );
     }
     if (tablet.teacherId !== input.teacherId || phone.teacherId !== input.teacherId) {
       // Flag conflicting identity anomaly for investigation
@@ -820,8 +926,13 @@ export class AsamAttendanceService {
       tenantId: bucket.tenantId,
       schoolInstanceId: bucket.schoolInstanceId,
       teacherId: input.teacherId,
+      csuid: input.csuid || tablet.csuid || phone.csuid,
+      employmentAssociationId: input.employmentAssociationId || tablet.employmentAssociationId || phone.employmentAssociationId,
       schoolWorkstationDeviceId: tablet.deviceId,
       personalMobileDeviceId: phone.deviceId,
+      commissioningTransactionId: input.commissioningTransactionId,
+      teacherAuthorisedAt: input.teacherAuthorisedAt,
+      expiresAt: input.expiresAt,
       status: 'active',
       createdBy: actor.actorId,
       createdAt: new Date().toISOString(),
@@ -837,8 +948,175 @@ export class AsamAttendanceService {
       message: `Your school workstation tablet (${tablet.displayName}) and personal phone (${phone.displayName}) are now paired for automated attendance.`,
       referenceId: pairing.pairingId,
     });
-    this.appendAudit(bucket, actor, 'TWIN_DEVICE_PAIRED', 'pairing', pairing.pairingId, `Paired tablet ${tablet.deviceId} and mobile ${phone.deviceId} for ${input.teacherId}.`);
+    this.appendAudit(
+      bucket,
+      actor,
+      'TWIN_DEVICE_PAIRED',
+      'pairing',
+      pairing.pairingId,
+      `Paired tablet ${tablet.deviceId} and mobile ${phone.deviceId} for ${input.teacherId}.`,
+      {
+        commissioningTransactionId: pairing.commissioningTransactionId,
+        csuid: pairing.csuid,
+        expiresAt: pairing.expiresAt,
+      },
+    );
     return { ...pairing, replacementHistory: [...pairing.replacementHistory] };
+  }
+
+  /**
+   * Controlled reassignment of an unbound/revoked school workstation tablet to another active teacher
+   * within the SAME tenant and school instance. Never permits cross-tenant reassignment or silent
+   * takeover of an actively bound device.
+   */
+  reassignWorkstationDevice(
+    actor: AsamActorContext,
+    input: {
+      deviceId: string;
+      newTeacherId: string;
+      newCsuid?: string;
+      newEmploymentAssociationId?: string;
+      reason: string;
+      newPublicKeyPem?: string;
+      newHardwareIdentifier?: string;
+    },
+  ): { device: AsamRegisteredDevice; previousTeacherId: string; signingSecretOnce: string } {
+    this.assertAdmin(actor);
+    const bucket = this.getOrCreateBucket(actor.tenantId, actor.schoolInstanceId, actor.actorId);
+    const existing = bucket.devices.get(input.deviceId);
+    if (!existing) {
+      throw new AsamDomainError('Device not found in this school instance.', 404, 'DEVICE_NOT_FOUND');
+    }
+    if (existing.tenantId !== actor.tenantId || existing.schoolInstanceId !== actor.schoolInstanceId) {
+      throw new AsamDomainError('Cross-tenant or cross-school device reassignment is prohibited.', 403, 'CROSS_TENANT_REASSIGNMENT_BLOCKED');
+    }
+    if (existing.deviceType !== 'school_workstation_tablet') {
+      throw new AsamDomainError('Only school-owned workstation tablets can be reassigned to another teacher.', 400, 'ONLY_WORKSTATION_REASSIGNABLE');
+    }
+    if (existing.status === 'active') {
+      throw new AsamDomainError(
+        'Device must be explicitly revoked/unbound from its previous teacher before reassignment.',
+        409,
+        'DEVICE_MUST_BE_UNBOUND_FIRST',
+      );
+    }
+    if (!bucket.staff.has(input.newTeacherId)) {
+      throw new AsamDomainError('Target teacher profile does not exist in this school instance.', 404, 'STAFF_NOT_FOUND');
+    }
+    const existingNewTeacherTablet = Array.from(bucket.devices.values()).find(
+      (d) => d.teacherId === input.newTeacherId && d.deviceType === 'school_workstation_tablet' && d.status === 'active',
+    );
+    if (existingNewTeacherTablet) {
+      throw new AsamDomainError(
+        `Target teacher ${input.newTeacherId} already has an active workstation tablet (${existingNewTeacherTablet.deviceId}).`,
+        409,
+        'DUPLICATE_ACTIVE_DEVICE_TYPE',
+      );
+    }
+
+    const previousTeacherId = existing.teacherId;
+    const now = new Date().toISOString();
+    const { device: reassignedDevice, signingSecretOnce } = this.registerDevice(actor, {
+      teacherId: input.newTeacherId,
+      csuid: input.newCsuid,
+      employmentAssociationId: input.newEmploymentAssociationId,
+      deviceType: 'school_workstation_tablet',
+      platform: existing.platform,
+      displayName: existing.displayName,
+      hardwareIdentifier: input.newHardwareIdentifier || `${existing.hardwareIdentifier}-reassigned-${Date.now().toString(36)}`,
+      mdmManaged: existing.mdmManaged,
+      attestationLevel: existing.attestationLevel,
+      keyAlgorithm: input.newPublicKeyPem ? 'ECDSA_P256' : 'HMAC_SHA256',
+      publicKeyPem: input.newPublicKeyPem,
+      presenceAssuranceMode: existing.presenceAssuranceMode,
+    });
+
+    const stored = bucket.devices.get(reassignedDevice.deviceId)!;
+    stored.reassignedFromTeacherId = previousTeacherId;
+    stored.reassignedAt = now;
+    existing.replacedByDeviceId = stored.deviceId;
+
+    this.appendAudit(
+      bucket,
+      actor,
+      'WORKSTATION_DEVICE_REASSIGNED',
+      'device',
+      stored.deviceId,
+      `Reassigned school workstation tablet from ${previousTeacherId} to ${input.newTeacherId} (${input.reason}).`,
+      {
+        previousDeviceId: existing.deviceId,
+        previousTeacherId,
+        newTeacherId: input.newTeacherId,
+        reason: input.reason,
+      },
+      now,
+    );
+
+    return { device: { ...stored }, previousTeacherId, signingSecretOnce };
+  }
+
+  /**
+   * Immediately revokes active devices, pairings, and workstation sessions when a teacher's
+   * employment association is suspended or terminated, while preserving all historical records.
+   */
+  invalidateTeacherDevicesOnEmploymentChange(
+    actor: AsamActorContext,
+    input: { teacherId: string; status: 'suspended' | 'terminated' | 'revoked'; reason: string },
+  ): { revokedDeviceIds: string[]; revokedPairingIds: string[]; terminatedSessionIds: string[] } {
+    this.assertAdmin(actor);
+    const bucket = this.getOrCreateBucket(actor.tenantId, actor.schoolInstanceId, actor.actorId);
+    const now = new Date().toISOString();
+    const revokedDeviceIds: string[] = [];
+    const revokedPairingIds: string[] = [];
+    const terminatedSessionIds: string[] = [];
+
+    const staff = bucket.staff.get(input.teacherId);
+    if (staff) {
+      staff.active = false;
+    }
+
+    for (const device of bucket.devices.values()) {
+      if (device.teacherId === input.teacherId && device.status === 'active') {
+        device.status = 'revoked';
+        device.revokedAt = now;
+        device.revokedBy = actor.actorId;
+        device.revocationReason = `Employment ${input.status}: ${input.reason}`;
+        bucket.deviceSecrets.delete(device.deviceId);
+        revokedDeviceIds.push(device.deviceId);
+      }
+    }
+
+    for (const pairing of bucket.pairings.values()) {
+      if (pairing.teacherId === input.teacherId && pairing.status === 'active') {
+        pairing.status = 'revoked';
+        pairing.revokedAt = now;
+        pairing.revokedBy = actor.actorId;
+        pairing.revocationReason = `Employment ${input.status}: ${input.reason}`;
+        revokedPairingIds.push(pairing.pairingId);
+      }
+    }
+
+    for (const session of bucket.workstationSessions.values()) {
+      if (session.teacherId === input.teacherId && session.status === 'active') {
+        session.status = 'terminated_admin';
+        session.closedAt = now;
+        session.closureNote = `Terminated automatically on employment ${input.status}: ${input.reason}`;
+        terminatedSessionIds.push(session.sessionId);
+      }
+    }
+
+    this.appendAudit(
+      bucket,
+      actor,
+      'EMPLOYMENT_CHANGE_DEVICES_INVALIDATED',
+      'staff_profile',
+      input.teacherId,
+      `Invalidated ${revokedDeviceIds.length} active device(s) and ${revokedPairingIds.length} pairing(s) due to employment ${input.status}. Historical attendance records preserved.`,
+      { status: input.status, reason: input.reason, revokedDeviceIds, revokedPairingIds, terminatedSessionIds },
+      now,
+    );
+
+    return { revokedDeviceIds, revokedPairingIds, terminatedSessionIds };
   }
 
   replaceDevice(
@@ -1103,12 +1381,20 @@ export class AsamAttendanceService {
     if (!activePairing || activePairing.personalMobileDeviceId !== device.deviceId) {
       throw new AsamDomainError('Personal mobile phone does not have an active twin-device pairing.', 403, 'PAIRING_NOT_ACTIVE');
     }
+    if (activePairing.expiresAt && Date.parse(activePairing.expiresAt) < Date.parse(serverReceivedAt)) {
+      throw new AsamDomainError('Twin-device pairing has expired and requires reauthorisation.', 403, 'PAIRING_EXPIRED');
+    }
 
-    // HMAC signature validation
+    // Cryptographic signature validation (supports ECDSA P-256 asymmetric public keys and HMAC-SHA256)
     const deviceSecret = bucket.deviceSecrets.get(device.deviceId) || '';
     const signatureProvided = Boolean(payload.signature);
-    const signatureVerified = signatureProvided ? verifyDeviceEventSignature(payload, deviceSecret) : false;
-    if ((bucket.policy.requireSignedDeviceEvents || signatureProvided) && !signatureVerified) {
+    const signatureVerified = signatureProvided
+      ? verifyDeviceEventSignature(payload, deviceSecret, {
+          keyAlgorithm: device.keyAlgorithm,
+          publicKeyPem: device.publicKeyPem,
+        })
+      : false;
+    if ((bucket.policy.requireSignedDeviceEvents || signatureProvided || device.keyAlgorithm === 'ECDSA_P256') && !signatureVerified) {
       throw new AsamDomainError('Device event cryptographic signature verification failed.', 401, 'INVALID_DEVICE_SIGNATURE');
     }
 
@@ -1759,9 +2045,11 @@ export class AsamAttendanceService {
     input: {
       teacherId: string;
       workstationDeviceId: string;
-      coordinates: AsamGeoPoint;
+      coordinates?: AsamGeoPoint;
       accuracyMeters?: number;
       activatedAt?: string;
+      presenceAssuranceMode?: AsamTabletPresenceAssuranceMode;
+      corroboratedCampusId?: string;
     },
   ): {
     session?: AsamWorkstationSession;
@@ -1819,6 +2107,9 @@ export class AsamAttendanceService {
     if (!pairing || pairing.schoolWorkstationDeviceId !== tablet.deviceId) {
       throw new AsamDomainError('Workstation tablet does not have an active twin-device pairing for this teacher.', 403, 'PAIRING_NOT_ACTIVE');
     }
+    if (pairing.expiresAt && Date.parse(pairing.expiresAt) < Date.parse(now)) {
+      throw new AsamDomainError('Twin-device pairing has expired and requires reauthorisation.', 403, 'PAIRING_EXPIRED');
+    }
 
     // Check if an un-restored locked breach session exists for this tablet today
     const lockedSession = Array.from(bucket.workstationSessions.values()).find(
@@ -1832,78 +2123,105 @@ export class AsamAttendanceService {
       );
     }
 
-    // Validate tablet is inside school campus polygon
-    const evaluation = evaluateMultiCampusGeofence({
-      coordinates: input.coordinates,
-      accuracyMeters: input.accuracyMeters,
-      campuses: Array.from(bucket.campuses.values()),
-      maxAllowedGpsAccuracyMeters: bucket.policy.maxAllowedGpsAccuracyMeters,
-      boundaryUncertaintyToleranceMeters: bucket.policy.boundaryUncertaintyToleranceMeters,
-    });
+    const requestedMode: AsamTabletPresenceAssuranceMode =
+      input.presenceAssuranceMode || tablet.presenceAssuranceMode || 'independent_gps_verified';
 
-    const record = this.getOrCreateDailyRecord(bucket, input.teacherId, attendanceDate, evaluation.matchedCampusId, now);
+    let matchedCampusId: string | undefined = input.corroboratedCampusId || bucket.staff.get(input.teacherId)?.assignedCampusId;
+    let matchedCampusName: string | undefined = matchedCampusId ? bucket.campuses.get(matchedCampusId)?.name : undefined;
 
-    if (evaluation.outcome === 'uncertain_low_accuracy') {
-      // Do NOT falsely breach or lock on low-accuracy single GPS reading!
-      record.movementTimeline.push({
-        timestamp: now,
-        source: 'school_workstation_tablet',
-        eventType: 'PERIMETER_CHECK_UNCERTAIN',
-        summary: `Workstation location accuracy (${input.accuracyMeters}m) exceeded threshold; awaiting clear fix without triggering breach`,
-        referenceId: tablet.deviceId,
+    if (requestedMode === 'independent_gps_verified' || input.coordinates) {
+      // Validate tablet is inside school campus polygon via independent GPS fix
+      const evaluation = evaluateMultiCampusGeofence({
+        coordinates: input.coordinates,
+        accuracyMeters: input.accuracyMeters,
+        campuses: Array.from(bucket.campuses.values()),
+        maxAllowedGpsAccuracyMeters: bucket.policy.maxAllowedGpsAccuracyMeters,
+        boundaryUncertaintyToleranceMeters: bucket.policy.boundaryUncertaintyToleranceMeters,
       });
-      return {
-        dailyRecord: record,
-        uncertainLocation: true,
-        blockedReason: 'Location accuracy is currently too low to confirm campus perimeter. Please retry once GPS stabilizes.',
-      };
+
+      const record = this.getOrCreateDailyRecord(bucket, input.teacherId, attendanceDate, evaluation.matchedCampusId, now);
+
+      if (evaluation.outcome === 'uncertain_low_accuracy') {
+        // Do NOT falsely breach or lock on low-accuracy single GPS reading!
+        record.movementTimeline.push({
+          timestamp: now,
+          source: 'school_workstation_tablet',
+          eventType: 'PERIMETER_CHECK_UNCERTAIN',
+          summary: `Workstation location accuracy (${input.accuracyMeters}m) exceeded threshold; awaiting clear fix without triggering breach`,
+          referenceId: tablet.deviceId,
+        });
+        return {
+          dailyRecord: record,
+          uncertainLocation: true,
+          blockedReason: 'Location accuracy is currently too low to confirm campus perimeter. Please retry once GPS stabilizes.',
+        };
+      }
+
+      if (evaluation.outcome === 'outside_polygon' || evaluation.outcome === 'no_coordinates') {
+        record.classification = 'WORKSTATION_BREACH';
+        record.verificationState = 'ATTENDANCE_EXCEPTION';
+        record.lifecycleStatus = 'PENDING_REVIEW';
+        const exc = this.createException(bucket, {
+          teacherId: input.teacherId,
+          attendanceDate,
+          recordId: record.recordId,
+          code: 'WORKSTATION_GEOFENCE_BREACH',
+          severity: 'critical',
+          summary: 'Workstation activation attempted outside approved school campus geofence',
+          details: `Tablet ${tablet.deviceId} reported position ${evaluation.distanceToBoundaryMeters ?? 'unknown'}m outside school perimeter. Activation blocked.`,
+          createdAt: now,
+        });
+        this.createFraudSignal(bucket, {
+          teacherId: input.teacherId,
+          attendanceDate,
+          category: 'WORKSTATION_GEOFENCE_BREACH',
+          severity: 'critical',
+          neutralDescription: `Workstation tablet ${tablet.deviceId} attempted activation outside approved school perimeter.`,
+          evidenceRefs: [tablet.deviceId, exc.exceptionId],
+          detectedAt: now,
+        });
+        this.pushNotification(bucket, {
+          recipientType: 'school_admin',
+          recipientId: 'school_admin',
+          category: 'workstation_breach',
+          title: 'Workstation Geofence Breach on Activation',
+          message: `Blocked workstation activation for ${input.teacherId} outside approved campus boundary.`,
+          referenceId: exc.exceptionId,
+          createdAt: now,
+        });
+        record.movementTimeline.push({
+          timestamp: now,
+          source: 'school_workstation_tablet',
+          eventType: 'WORKSTATION_GEOFENCE_BREACH',
+          summary: 'Activation blocked outside approved school geofence perimeter',
+          referenceId: exc.exceptionId,
+        });
+        record.updatedAt = now;
+        return {
+          dailyRecord: record,
+          blockedReason: 'Workstation tablet is outside the approved school campus geofence. Activation blocked and administrator notified.',
+        };
+      }
+      matchedCampusId = evaluation.matchedCampusId || matchedCampusId;
+      matchedCampusName = evaluation.matchedCampusName || matchedCampusName;
+    } else if (requestedMode === 'fixed_school_perimeter_corroborated') {
+      // Fixed-school tablet without standalone GPS requires explicit school MDM/fixed-device binding
+      // and verified campus polygon configuration (NEVER treats phone QR approval alone as physical presence).
+      if (!tablet.mdmManaged) {
+        throw new AsamDomainError(
+          'Fixed-school perimeter corroboration requires a school-managed workstation tablet or an independent GPS fix.',
+          403,
+          'FIXED_PERIMETER_REQUIRES_MANAGED_TABLET',
+        );
+      }
+      if (!matchedCampusId || !bucket.campuses.has(matchedCampusId)) {
+        const firstActiveCampus = Array.from(bucket.campuses.values()).find((c) => c.active);
+        matchedCampusId = firstActiveCampus?.campusId;
+        matchedCampusName = firstActiveCampus?.name;
+      }
     }
 
-    if (evaluation.outcome === 'outside_polygon' || evaluation.outcome === 'no_coordinates') {
-      record.classification = 'WORKSTATION_BREACH';
-      record.verificationState = 'ATTENDANCE_EXCEPTION';
-      record.lifecycleStatus = 'PENDING_REVIEW';
-      const exc = this.createException(bucket, {
-        teacherId: input.teacherId,
-        attendanceDate,
-        recordId: record.recordId,
-        code: 'WORKSTATION_GEOFENCE_BREACH',
-        severity: 'critical',
-        summary: 'Workstation activation attempted outside approved school campus geofence',
-        details: `Tablet ${tablet.deviceId} reported position ${evaluation.distanceToBoundaryMeters ?? 'unknown'}m outside school perimeter. Activation blocked.`,
-        createdAt: now,
-      });
-      this.createFraudSignal(bucket, {
-        teacherId: input.teacherId,
-        attendanceDate,
-        category: 'WORKSTATION_GEOFENCE_BREACH',
-        severity: 'critical',
-        neutralDescription: `Workstation tablet ${tablet.deviceId} attempted activation outside approved school perimeter.`,
-        evidenceRefs: [tablet.deviceId, exc.exceptionId],
-        detectedAt: now,
-      });
-      this.pushNotification(bucket, {
-        recipientType: 'school_admin',
-        recipientId: 'school_admin',
-        category: 'workstation_breach',
-        title: 'Workstation Geofence Breach on Activation',
-        message: `Blocked workstation activation for ${input.teacherId} outside approved campus boundary.`,
-        referenceId: exc.exceptionId,
-        createdAt: now,
-      });
-      record.movementTimeline.push({
-        timestamp: now,
-        source: 'school_workstation_tablet',
-        eventType: 'WORKSTATION_GEOFENCE_BREACH',
-        summary: 'Activation blocked outside approved school geofence perimeter',
-        referenceId: exc.exceptionId,
-      });
-      record.updatedAt = now;
-      return {
-        dailyRecord: record,
-        blockedReason: 'Workstation tablet is outside the approved school campus geofence. Activation blocked and administrator notified.',
-      };
-    }
+    const record = this.getOrCreateDailyRecord(bucket, input.teacherId, attendanceDate, matchedCampusId, now);
 
     // Create active workstation session
     const session: AsamWorkstationSession = {
@@ -1913,18 +2231,20 @@ export class AsamAttendanceService {
       teacherId: input.teacherId,
       workstationDeviceId: tablet.deviceId,
       pairingId: pairing.pairingId,
-      campusId: evaluation.matchedCampusId || bucket.staff.get(input.teacherId)?.assignedCampusId || 'campus',
+      campusId: matchedCampusId || bucket.staff.get(input.teacherId)?.assignedCampusId || 'campus',
       attendanceDate,
       status: 'active',
       activatedAt: now,
       lastPerimeterVerifiedAt: now,
       consecutiveOutsideReadings: 0,
+      presenceAssuranceMode: requestedMode,
     };
     bucket.workstationSessions.set(session.sessionId, session);
     tablet.lastVerifiedAt = now;
 
     record.campusId = session.campusId;
     record.activeWorkstationSessionId = session.sessionId;
+    record.workstationPresenceAssuranceMode = requestedMode;
     if (!record.workstationActivatedAt) {
       record.workstationActivatedAt = now;
     }
@@ -1943,7 +2263,7 @@ export class AsamAttendanceService {
       timestamp: now,
       source: 'school_workstation_tablet',
       eventType: 'WORKSTATION_ACTIVATED',
-      summary: `Authenticated workstation session started on ${tablet.displayName} (${evaluation.matchedCampusName || 'campus'})`,
+      summary: `Authenticated workstation session started on ${tablet.displayName} (${matchedCampusName || 'campus'}) [${requestedMode}]`,
       referenceId: session.sessionId,
     });
     record.updatedAt = now;
@@ -3005,5 +3325,108 @@ export class AsamAttendanceService {
     );
 
     return this.getCommissioningState(actor);
+  }
+
+  // ==========================================================================
+  // 10. INTERNAL STATE EXPORT / IMPORT FOR DURABLE POSTGRESQL PERSISTENCE
+  // ==========================================================================
+
+  hasSchoolState(tenantId: string, schoolInstanceId: string): boolean {
+    return this.schools.has(this.bucketKey(tenantId, schoolInstanceId));
+  }
+
+  getDeviceInternal(tenantId: string, schoolInstanceId: string, deviceId: string): AsamRegisteredDevice | undefined {
+    const bucket = this.schools.get(this.bucketKey(tenantId, schoolInstanceId));
+    const device = bucket?.devices.get(deviceId);
+    return device ? { ...device } : undefined;
+  }
+
+  getDeviceSecretInternal(tenantId: string, schoolInstanceId: string, deviceId: string): string | undefined {
+    const bucket = this.schools.get(this.bucketKey(tenantId, schoolInstanceId));
+    return bucket?.deviceSecrets.get(deviceId);
+  }
+
+  listCampusesInternal(tenantId: string, schoolInstanceId: string): AsamCampusGeofence[] {
+    const bucket = this.schools.get(this.bucketKey(tenantId, schoolInstanceId));
+    return bucket ? Array.from(bucket.campuses.values()) : [];
+  }
+
+  getPolicyInternal(tenantId: string, schoolInstanceId: string): AsamPolicyConfiguration {
+    const bucket = this.getOrCreateBucket(tenantId, schoolInstanceId, 'system');
+    return { ...bucket.policy };
+  }
+
+  appendAuditInternal(
+    actor: AsamActorContext,
+    action: string,
+    entityType: string,
+    entityId: string,
+    summary: string,
+    metadata: Record<string, unknown> = {},
+    timestampIso?: string,
+  ): AsamAuditLogEntry {
+    const bucket = this.getOrCreateBucket(actor.tenantId, actor.schoolInstanceId, actor.actorId);
+    return this.appendAudit(bucket, actor, action, entityType, entityId, summary, metadata, timestampIso);
+  }
+
+  exportSchoolState(tenantId: string, schoolInstanceId: string): AsamSerializedSchoolState {
+    const bucket = this.getOrCreateBucket(tenantId, schoolInstanceId, 'system');
+    return {
+      tenantId: bucket.tenantId,
+      schoolInstanceId: bucket.schoolInstanceId,
+      policy: structuredClone(bucket.policy),
+      campuses: Array.from(bucket.campuses.values()).map((v) => structuredClone(v)),
+      staff: Array.from(bucket.staff.values()).map((v) => structuredClone(v)),
+      approvedLeaves: Array.from(bucket.approvedLeaves.values()).map((v) => structuredClone(v)),
+      devices: Array.from(bucket.devices.values()).map((v) => structuredClone(v)),
+      deviceSecrets: Object.fromEntries(bucket.deviceSecrets.entries()),
+      pairings: Array.from(bucket.pairings.values()).map((v) => structuredClone(v)),
+      locationEvents: bucket.locationEvents.map((v) => structuredClone(v)),
+      lastDeviceFix: Object.fromEntries(bucket.lastDeviceFix.entries()),
+      workstationSessions: Array.from(bucket.workstationSessions.values()).map((v) => structuredClone(v)),
+      exeats: Array.from(bucket.exeats.values()).map((v) => structuredClone(v)),
+      biometricCorroborations: Array.from(bucket.biometricCorroborations.values()).map((v) => structuredClone(v)),
+      dailyRecords: Array.from(bucket.dailyRecords.values()).map((v) => structuredClone(v)),
+      exceptions: Array.from(bucket.exceptions.values()).map((v) => structuredClone(v)),
+      corrections: bucket.corrections.map((v) => structuredClone(v)),
+      fraudSignals: Array.from(bucket.fraudSignals.values()).map((v) => structuredClone(v)),
+      notifications: bucket.notifications.map((v) => structuredClone(v)),
+      auditLogs: bucket.auditLogs.map((v) => structuredClone(v)),
+      commissioning: structuredClone(bucket.commissioning),
+    };
+  }
+
+  importSchoolState(state: AsamSerializedSchoolState): void {
+    const bucket: SchoolBucket = {
+      tenantId: state.tenantId,
+      schoolInstanceId: state.schoolInstanceId,
+      policy: structuredClone(state.policy),
+      campuses: new Map((state.campuses || []).map((c) => [c.campusId, structuredClone(c)])),
+      staff: new Map((state.staff || []).map((s) => [s.teacherId, structuredClone(s)])),
+      approvedLeaves: new Map((state.approvedLeaves || []).map((l) => [l.leaveId, structuredClone(l)])),
+      devices: new Map((state.devices || []).map((d) => [d.deviceId, structuredClone(d)])),
+      deviceSecrets: new Map(Object.entries(state.deviceSecrets || {})),
+      pairings: new Map((state.pairings || []).map((p) => [p.pairingId, structuredClone(p)])),
+      locationEvents: (state.locationEvents || []).map((e) => structuredClone(e)),
+      eventIdempotencyKeys: new Map(
+        (state.locationEvents || []).map((e) => [`${e.deviceId}::${e.eventId}`, structuredClone(e)]),
+      ),
+      lastDeviceFix: new Map(Object.entries(state.lastDeviceFix || {})),
+      workstationSessions: new Map((state.workstationSessions || []).map((w) => [w.sessionId, structuredClone(w)])),
+      exeats: new Map((state.exeats || []).map((ex) => [ex.exeatId, structuredClone(ex)])),
+      biometricCorroborations: new Map((state.biometricCorroborations || []).map((b) => [b.corroborationId, structuredClone(b)])),
+      dailyRecords: new Map(
+        (state.dailyRecords || []).map((r) => [`${r.teacherId}::${r.attendanceDate}`, structuredClone(r)]),
+      ),
+      exceptions: new Map((state.exceptions || []).map((ex) => [ex.exceptionId, structuredClone(ex)])),
+      corrections: (state.corrections || []).map((c) => structuredClone(c)),
+      fraudSignals: new Map((state.fraudSignals || []).map((f) => [f.signalId, structuredClone(f)])),
+      notifications: (state.notifications || []).map((n) => structuredClone(n)),
+      auditLogs: (state.auditLogs || []).map((a) => structuredClone(a)),
+      commissioning: state.commissioning
+        ? structuredClone(state.commissioning)
+        : defaultCommissioningState(state.tenantId, state.schoolInstanceId),
+    };
+    this.schools.set(this.bucketKey(state.tenantId, state.schoolInstanceId), bucket);
   }
 }

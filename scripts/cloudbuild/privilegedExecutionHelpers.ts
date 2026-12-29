@@ -54,7 +54,8 @@ export const FORBIDDEN_PRIVILEGED_EXECUTION_SAS = Object.freeze([
   CANONICAL_VALIDATION_SA,
   `provisioning-agent-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
   `billing-payments-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
-  `payment-provider-provisioner-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+  `payment-prov-job-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+  `payment-provider-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
   `vertex-express@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
   `ais-gemini-key-896645ef4fc7445@${CANONICAL_PROJECT_NUMBER}.iam.gserviceaccount.com`,
   `${CANONICAL_PROJECT_NUMBER}@cloudbuild.gserviceaccount.com`,
@@ -114,6 +115,36 @@ export const EXISTING_INFRASTRUCTURE_IDENTITY_INVENTORY = Object.freeze({
     tier: 'reserved_bootstrap' as const,
     status: 'RESERVED_TEMP_BOOTSTRAP_ONLY' as const,
     scope: 'Time-bounded PIAM-approved Cloud SQL / VPC bootstrap windows (max 4h IAM condition) per iamSpecificationRegistry.ts'
+  },
+  'payment-prov-job-runtime': {
+    email: `payment-prov-job-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+    tier: 'runtime_protected' as const,
+    status: 'CREATED_PENDING_IMAGE_AND_JOB_DEPLOY' as const,
+    scope: 'Canonical runtime identity for curriculum-payment-provider-provisioner Cloud Run Job (replaces invalid over-length account ID)'
+  },
+  'domain-manager-deployer': {
+    email: `domain-manager-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+    tier: 'privileged_infrastructure' as const,
+    status: 'CREATED_ACTAS_ESTABLISHED_PENDING_IMAGE' as const,
+    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-job-domain-manager'
+  },
+  'infra-deployer-deployer': {
+    email: `infra-deployer-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+    tier: 'privileged_infrastructure' as const,
+    status: 'CREATED_ACTAS_ESTABLISHED_PENDING_IMAGE' as const,
+    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-job-infrastructure-deployer'
+  },
+  'project-factory-deployer': {
+    email: `project-factory-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+    tier: 'privileged_infrastructure' as const,
+    status: 'CREATED_ACTAS_ESTABLISHED_PENDING_IMAGE' as const,
+    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-job-project-factory'
+  },
+  'payment-prov-deployer': {
+    email: `payment-prov-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+    tier: 'privileged_infrastructure' as const,
+    status: 'CREATED_PENDING_RUNTIME_ACTAS_AND_IMAGE' as const,
+    scope: 'Dedicated Cloud Run Job deployer identity for curriculum-payment-provider-provisioner'
   }
 } as const);
 
@@ -146,7 +177,6 @@ export const MANDATORY_HUMAN_APPROVAL_OPERATIONS = Object.freeze([
   'dedicated_school_cloud_sql_instance',
   'dedicated_school_database_provisioning',
   'dedicated_school_storage_provisioning',
-  'shared_flow_material_capacity_expansion',
   'central_curriculum_server_expansion',
   'privileged_iam_or_wif_modification',
   'privileged_infrastructure_script_apply',
@@ -158,6 +188,17 @@ export const MANDATORY_HUMAN_APPROVAL_OPERATIONS = Object.freeze([
   'create_customer_project'
 ] as const);
 
+export const SHARED_AUTOMATED_OPERATIONS = Object.freeze([
+  'shared_flow_material_capacity_expansion',
+  'shared_database_migration',
+  'shared_storage_prefix_or_bucket',
+  'shared_tenant_configuration',
+  'shared_platform_deploy',
+  'shared_scme_infrastructure_update',
+  'routine_application_deploy'
+] as const);
+
+const SHARED_AUTOMATED_SET = new Set<string>(SHARED_AUTOMATED_OPERATIONS);
 const MANDATORY_APPROVAL_SET = new Set<string>(MANDATORY_HUMAN_APPROVAL_OPERATIONS);
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
@@ -189,10 +230,18 @@ export interface BoundaryCheckResult {
   readonly violations: string[];
 }
 
+/**
+ * Explicit operation classification WITHOUT broad keyword matching.
+ *  - Explicit shared-platform automated operations -> false (no routine human approval).
+ *  - Explicit mandatory-approval standalone/privileged/destructive operations -> true.
+ *  - Empty or unknown operations -> true (fail closed).
+ */
 export function requiresMandatoryHumanApproval(operationType: string): boolean {
-  const normalized = operationType.trim();
+  const normalized = (operationType || '').trim();
   if (!normalized) return true; // Fail closed for unknown/empty operations
-  return MANDATORY_APPROVAL_SET.has(normalized) || /destructive|decommission|project|billing|iam|sql|storage|migration/i.test(normalized);
+  if (MANDATORY_APPROVAL_SET.has(normalized)) return true;
+  if (SHARED_AUTOMATED_SET.has(normalized)) return false;
+  return true; // Unknown operations fail closed
 }
 
 /**
@@ -215,8 +264,13 @@ export function assertPrivilegedExecutionBoundary(input: PrivilegedBoundaryInput
   if (prNumber !== '' || triggerContext === 'pull_request' || triggerContext === 'pr') {
     violations.push('PR_PRIVILEGED_EXECUTION_FORBIDDEN: Pull-request code may never invoke privileged or destructive Cloud Build pipelines.');
   }
-  if (triggerContext !== 'manual_approved') {
-    violations.push(`UNAPPROVED_TRIGGER_CONTEXT: Privileged execution requires 'manual_approved' trigger context (got '${triggerContext || '<unset>'}').`);
+  const allowedTriggerContexts = needsHumanApproval
+    ? ['manual_approved']
+    : ['manual_approved', 'cloud_build_automated'];
+  if (!allowedTriggerContexts.includes(triggerContext)) {
+    violations.push(
+      `UNAPPROVED_TRIGGER_CONTEXT: Operation '${op || '<unset>'}' requires trigger context in [${allowedTriggerContexts.join(', ')}] (got '${triggerContext || '<unset>'}').`
+    );
   }
   if (branch !== CANONICAL_BRANCH) {
     violations.push(`UNTRUSTED_BRANCH: Privileged execution may only run from '${CANONICAL_BRANCH}' (got '${branch || '<unset>'}').`);

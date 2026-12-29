@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -12,6 +12,8 @@ import {
   Layers,
   LogOut,
   MessageSquare,
+  Mic,
+  MicOff,
   Plus,
   RefreshCw,
   Send,
@@ -20,6 +22,12 @@ import {
   UserCheck,
   XCircle
 } from 'lucide-react';
+import {
+  createEnglishVoiceInputController,
+  parseEnglishCurriculumInstruction,
+  type EnglishVoiceInputController,
+  type VoiceInputStatus
+} from '../utils/englishVoiceInput';
 import type {
   CmagEcdDeliveryFormat,
   CmagEcdDistributionRecord,
@@ -87,6 +95,7 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
     classGrade: 'Primary 5',
     topic: 'Fractions and Decimals',
     title: 'Primary 5 Fractions Lesson Note',
+    languageCode: 'en',
     objectives: 'Convert simple fractions to decimals\nCompare equivalent fractions accurately',
     contentMarkdown: 'Begin with concrete paper folding to demonstrate halves, quarters, and tenths.'
   });
@@ -96,9 +105,24 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
     classGrade: 'Primary 5',
     topic: 'Fractions and Decimals',
     subtopic: 'Equivalent Fractions',
+    term: 'Term 1',
+    outputLanguage: 'en',
     sourceLessonNoteId: '',
     teacherPreferences: 'Include step-by-step board examples suitable for mixed-ability learners.'
   });
+
+  // English-only microphone input for F16 generation (explicit user activation, zero TTS)
+  const [f16VoiceTranscript, setF16VoiceTranscript] = useState('');
+  const [f16VoiceStatus, setF16VoiceStatus] = useState<VoiceInputStatus>('idle');
+  const [f16VoiceError, setF16VoiceError] = useState<string | null>(null);
+  const f16VoiceControllerRef = useRef<EnglishVoiceInputController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      f16VoiceControllerRef.current?.dispose();
+      f16VoiceControllerRef.current = null;
+    };
+  }, []);
 
   const [f17Form, setF17Form] = useState({
     subject: 'Mathematics',
@@ -409,6 +433,7 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
         classGrade: lnForm.classGrade,
         topic: lnForm.topic,
         title: lnForm.title,
+        languageCode: lnForm.languageCode,
         learningObjectives: lnForm.objectives
           .split('\n')
           .map(s => s.trim())
@@ -424,6 +449,40 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
     }
   };
 
+  const handleToggleF16Voice = () => {
+    if (!f16VoiceControllerRef.current) {
+      f16VoiceControllerRef.current = createEnglishVoiceInputController({
+        locale: 'en-NG',
+        onTranscriptChange: text => setF16VoiceTranscript(text),
+        onStatusChange: (status, msg) => {
+          setF16VoiceStatus(status);
+          setF16VoiceError(msg || null);
+        }
+      });
+    }
+    const ctrl = f16VoiceControllerRef.current;
+    if (ctrl.getStatus() === 'listening') {
+      ctrl.stop();
+    } else {
+      ctrl.start();
+    }
+  };
+
+  const handleApplyF16VoiceInstruction = () => {
+    const parsed = parseEnglishCurriculumInstruction(f16VoiceTranscript);
+    setF16Form(prev => ({
+      ...prev,
+      subject: parsed.detectedSubject || prev.subject,
+      classGrade: parsed.detectedClassGrade || prev.classGrade,
+      term: parsed.detectedTerm || prev.term,
+      outputLanguage: parsed.detectedOutputLanguage || prev.outputLanguage,
+      topic: parsed.topicHint || prev.topic
+    }));
+    flashNotice(
+      `Applied English voice instruction (${parsed.detectedOutputLanguage || f16Form.outputLanguage} text output).`
+    );
+  };
+
   const handleGenerateF16 = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -434,7 +493,11 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
           subject: f16Form.subject,
           classGrade: f16Form.classGrade,
           topic: f16Form.topic,
-          subtopic: f16Form.subtopic || undefined
+          subtopic: f16Form.subtopic || undefined,
+          term: f16Form.term || undefined,
+          outputLanguage: f16Form.outputLanguage || 'en',
+          inputLanguage: 'en',
+          operation: 'native_generation'
         },
         sourceLessonNoteId: f16Form.sourceLessonNoteId || null,
         teacherPreferences: f16Form.teacherPreferences
@@ -476,16 +539,17 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
 
   const handleExportPdf = async (
     documentType: 'lesson_note' | 'f16_lecture_note' | 'f17_teaching_guide',
-    sourceEntityId: string
+    sourceEntityId: string,
+    format: 'pdf' | 'html' | 'markdown' = 'pdf'
   ) => {
     setBusy(true);
     setErrorMsg(null);
     try {
-      const doc = await teachersSuiteClient.exportDocumentPdf(documentType, sourceEntityId);
+      const doc = await teachersSuiteClient.exportDocumentPdf(documentType, sourceEntityId, format);
       await loadWorkspaceData();
-      flashNotice(`Exported formatted PDF "${doc.title}" (${Math.round(doc.byteLength / 1024)} KB).`);
+      flashNotice(`Exported ${format.toUpperCase()} "${doc.title}" (${Math.max(1, Math.round(doc.byteLength / 1024))} KB).`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'PDF export failed.');
+      setErrorMsg(err instanceof Error ? err.message : 'Document export failed.');
     } finally {
       setBusy(false);
     }
@@ -981,16 +1045,33 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                     className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
                   />
                 </label>
-                <label className="block text-xs">
-                  <span className="font-medium text-slate-700">Lesson Title</span>
-                  <input
-                    type="text"
-                    required
-                    value={lnForm.title}
-                    onChange={e => setLnForm(p => ({ ...p, title: e.target.value }))}
-                    className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
-                  />
-                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Lesson Title</span>
+                    <input
+                      type="text"
+                      required
+                      value={lnForm.title}
+                      onChange={e => setLnForm(p => ({ ...p, title: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Language</span>
+                    <select
+                      value={lnForm.languageCode}
+                      onChange={e => setLnForm(p => ({ ...p, languageCode: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="en">English (LTR)</option>
+                      <option value="yo">Yorùbá (LTR)</option>
+                      <option value="ig">Igbo (LTR)</option>
+                      <option value="ha">Hausa (LTR)</option>
+                      <option value="ar">العربية Arabic (RTL)</option>
+                      <option value="fr">Français (LTR)</option>
+                    </select>
+                  </label>
+                </div>
                 <label className="block text-xs">
                   <span className="font-medium text-slate-700">Learning Objectives (one per line)</span>
                   <textarea
@@ -1029,13 +1110,18 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                   </div>
                 ) : (
                   lessonNotes.map(note => (
-                    <article key={note.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+                    <article
+                      key={note.id}
+                      dir={note.writingDirection || 'ltr'}
+                      lang={note.languageCode || 'en'}
+                      className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5"
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <h3 className="text-sm font-semibold text-slate-900">{note.title}</h3>
                           <p className="text-xs text-slate-500">
                             {note.subject} &middot; {note.classGrade} &middot; {note.topic} &middot; v{note.currentVersion}{' '}
-                            &middot; {note.status}
+                            &middot; {note.status} &middot; {(note.languageCode || 'en').toUpperCase()}
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1109,6 +1195,78 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                     className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
                   />
                 </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Output Language</span>
+                    <select
+                      value={f16Form.outputLanguage}
+                      onChange={e => setF16Form(p => ({ ...p, outputLanguage: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="en">English (LTR)</option>
+                      <option value="yo">Yorùbá (LTR)</option>
+                      <option value="ig">Igbo (LTR)</option>
+                      <option value="ha">Hausa (LTR)</option>
+                      <option value="ar">العربية Arabic (RTL)</option>
+                      <option value="fr">Français (LTR)</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Term</span>
+                    <select
+                      value={f16Form.term}
+                      onChange={e => setF16Form(p => ({ ...p, term: e.target.value }))}
+                      className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="Term 1">Term 1</option>
+                      <option value="Term 2">Term 2</option>
+                      <option value="Term 3">Term 3</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="p-3 rounded-lg bg-stone-50 border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-700">
+                      English Voice Input (en-NG, text output)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleToggleF16Voice}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium border ${
+                        f16VoiceStatus === 'listening'
+                          ? 'bg-red-50 border-red-300 text-red-700'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f16VoiceStatus === 'listening' ? (
+                        <>
+                          <MicOff className="w-3.5 h-3.5" /> Stop Mic
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3.5 h-3.5" /> Speak English
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={f16VoiceTranscript}
+                    onChange={e => setF16VoiceTranscript(e.target.value)}
+                    placeholder="Dictate or edit your English instruction here before applying..."
+                    className="w-full p-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                  {f16VoiceError && <p className="text-xs text-amber-700">{f16VoiceError}</p>}
+                  {f16VoiceTranscript.trim() && (
+                    <button
+                      type="button"
+                      onClick={handleApplyF16VoiceInstruction}
+                      className="px-3 py-1 rounded bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+                    >
+                      Apply Spoken Instruction
+                    </button>
+                  )}
+                </div>
                 <label className="block text-xs">
                   <span className="font-medium text-slate-700">Optional Source Lesson Note</span>
                   <select
@@ -1159,13 +1317,19 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                   </div>
                 ) : (
                   f16Notes.map(note => (
-                    <article key={note.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                    <article
+                      key={note.id}
+                      dir={note.writingDirection || 'ltr'}
+                      lang={note.languageCode || 'en'}
+                      className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                    >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <h3 className="text-sm font-semibold text-slate-900">{note.title}</h3>
                           <p className="text-xs text-slate-500">
                             {note.educationAuthority} &middot; {note.subject} &middot; {note.classGrade} &middot; v
-                            {note.currentVersion} &middot; Status: {note.status}
+                            {note.currentVersion} &middot; Status: {note.status} &middot; {(note.languageCode || 'en').toUpperCase()}
+                            {note.writingDirection === 'rtl' ? ' (RTL)' : ''}
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -1185,10 +1349,17 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                           )}
                           <button
                             type="button"
-                            onClick={() => void handleExportPdf('f16_lecture_note', note.id)}
+                            onClick={() => void handleExportPdf('f16_lecture_note', note.id, 'pdf')}
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                           >
                             <FileText className="w-3.5 h-3.5" /> Export PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleExportPdf('f16_lecture_note', note.id, 'html')}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            HTML
                           </button>
                         </div>
                       </div>
@@ -1276,7 +1447,7 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                   </label>
                 </div>
                 <label className="block text-xs">
-                  <span className="font-medium text-slate-700">Link F16 Lecture Note</span>
+                  <span className="font-medium text-slate-700">Link F16 Lecture Note (F17 inherits language)</span>
                   <select
                     value={f17Form.sourceLectureNoteId}
                     onChange={e => setF17Form(p => ({ ...p, sourceLectureNoteId: e.target.value }))}
@@ -1285,7 +1456,7 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                     <option value="">None</option>
                     {f16Notes.map(n => (
                       <option key={n.id} value={n.id}>
-                        {n.title} (v{n.currentVersion})
+                        {n.title} (v{n.currentVersion}, {(n.languageCode || 'en').toUpperCase()})
                       </option>
                     ))}
                   </select>
@@ -1309,12 +1480,18 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
                   </div>
                 ) : (
                   f17Guides.map(guide => (
-                    <article key={guide.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                    <article
+                      key={guide.id}
+                      dir={guide.writingDirection || 'ltr'}
+                      lang={guide.languageCode || 'en'}
+                      className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                    >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <h3 className="text-sm font-semibold text-slate-900">{guide.title}</h3>
                           <p className="text-xs text-slate-500 tabular-nums">
-                            {guide.durationMinutes} min &middot; v{guide.currentVersion} &middot; {guide.status}
+                            {guide.durationMinutes} min &middot; v{guide.currentVersion} &middot; {guide.status} &middot;{' '}
+                            {(guide.languageCode || 'en').toUpperCase()}
                           </p>
                         </div>
                         <button

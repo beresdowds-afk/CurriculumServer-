@@ -8,6 +8,10 @@ import type {
   AiProvisioningRecommendationPayload,
   AiTaskType
 } from '../../packages/shared-types/src/aiGatewayContracts';
+import type {
+  LanguageCapabilityRecord,
+  LanguageMetadataContext
+} from '../../packages/shared-types/src/multilingualCurriculum';
 import { unifiedApiClient } from './unifiedApiClient';
 
 export class AiGatewayClientError extends Error {
@@ -121,6 +125,7 @@ export class AiGatewayClient {
     capability: Extract<AiCapabilityId, 'LESSON_GENERATION' | 'TEXTBOOK_GENERATION' | 'CURRICULUM_CONTENT_GENERATION'>;
     taskType?: AiTaskType;
     payload: Record<string, unknown>;
+    languageContext?: LanguageMetadataContext;
     applicationId?: AiApplicationId;
     tenantId?: string;
   }): Promise<AiGatewayResponseEnvelope<TData>> {
@@ -129,7 +134,92 @@ export class AiGatewayClient {
       capability: input.capability,
       taskType: input.taskType,
       tenantId: input.tenantId,
-      payload: input.payload
+      ...(input.languageContext ? { languageContext: input.languageContext } : {}),
+      payload: input.languageContext
+        ? { ...input.payload, languageContext: input.languageContext }
+        : input.payload
+    });
+  }
+
+  async translateEducationalText<TData = {
+    translatedText: string;
+    sourceLanguage: string;
+    targetLanguage: string;
+    preservedTerminology?: string[];
+    pedagogicalNotes?: string;
+  }>(input: {
+    sourceText: string;
+    sourceLanguage: string;
+    targetLanguage: string;
+    subjectName?: string;
+    classGrade?: string;
+    educationalContext?: string;
+    applicationId?: AiApplicationId;
+    tenantId?: string;
+  }): Promise<AiGatewayResponseEnvelope<TData>> {
+    const languageContext: LanguageMetadataContext = {
+      subjectLanguage: input.sourceLanguage,
+      sourceLanguage: input.sourceLanguage,
+      outputLanguage: input.targetLanguage,
+      inputLanguage: 'en',
+      operation: 'translation'
+    };
+    return this.postGateway<TData>('/api/ai/v1/curriculum/generate', {
+      applicationId: input.applicationId || 'CURRICULUM_SERVER',
+      capability: 'CURRICULUM_CONTENT_GENERATION',
+      taskType: 'educational_translation',
+      tenantId: input.tenantId,
+      languageContext,
+      payload: {
+        sourceText: input.sourceText,
+        sourceLanguage: input.sourceLanguage,
+        targetLanguage: input.targetLanguage,
+        subjectName: input.subjectName || '',
+        classGrade: input.classGrade || '',
+        educationalContext: input.educationalContext || '',
+        languageContext
+      }
+    });
+  }
+
+  async transliterateEducationalText<TData = {
+    transliteratedText: string;
+    sourceScript: string;
+    targetScript: string;
+    languageCode: string;
+    orthographyNotes?: string;
+  }>(input: {
+    sourceText: string;
+    sourceScript: string;
+    targetScript: string;
+    languageCode: string;
+    subjectName?: string;
+    applicationId?: AiApplicationId;
+    tenantId?: string;
+  }): Promise<AiGatewayResponseEnvelope<TData>> {
+    const languageContext: LanguageMetadataContext = {
+      subjectLanguage: input.languageCode,
+      sourceLanguage: input.languageCode,
+      outputLanguage: input.languageCode,
+      inputLanguage: 'en',
+      operation: 'transliteration',
+      sourceScript: input.sourceScript,
+      targetScript: input.targetScript
+    };
+    return this.postGateway<TData>('/api/ai/v1/curriculum/generate', {
+      applicationId: input.applicationId || 'CURRICULUM_SERVER',
+      capability: 'CURRICULUM_CONTENT_GENERATION',
+      taskType: 'educational_transliteration',
+      tenantId: input.tenantId,
+      languageContext,
+      payload: {
+        sourceText: input.sourceText,
+        sourceScript: input.sourceScript,
+        targetScript: input.targetScript,
+        languageCode: input.languageCode,
+        subjectName: input.subjectName || '',
+        languageContext
+      }
     });
   }
 
@@ -146,6 +236,7 @@ export class AiGatewayClient {
     >;
     taskType?: AiTaskType;
     payload: Record<string, unknown>;
+    languageContext?: LanguageMetadataContext;
     applicationId?: AiApplicationId;
     tenantId?: string;
     applicationInstanceId?: string;
@@ -157,7 +248,10 @@ export class AiGatewayClient {
       taskType: input.taskType,
       tenantId: activeTenant,
       applicationInstanceId: input.applicationInstanceId,
-      payload: input.payload
+      ...(input.languageContext ? { languageContext: input.languageContext } : {}),
+      payload: input.languageContext
+        ? { ...input.payload, languageContext: input.languageContext }
+        : input.payload
     });
   }
 
@@ -221,6 +315,17 @@ export class AiGatewayClient {
       throw new AiGatewayClientError(body?.error || 'Failed to load AI usage metrics', res.status, body?.code);
     }
     return body.usage || {};
+  }
+
+  async listLanguages(): Promise<LanguageCapabilityRecord[]> {
+    const res = await this.fetchFn(`${this.resolveBaseUrl()}/api/ai/v1/languages`, {
+      method: 'GET'
+    });
+    const body = await res.json();
+    if (!res.ok || !body?.success) {
+      throw new AiGatewayClientError(body?.error || 'Failed to load supported languages', res.status, body?.code);
+    }
+    return body.languages || [];
   }
 
   async getHealth(): Promise<AiGatewayHealthStatus> {

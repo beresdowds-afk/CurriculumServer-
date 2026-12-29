@@ -1,4 +1,6 @@
 # STATUS: PENDING HUMAN APPROVAL — Independent Cloud Run Job Manifest: Domain Manager
+# Deployer SA: domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Runtime SA:  job-domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:

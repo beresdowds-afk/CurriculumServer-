@@ -36,10 +36,11 @@ substitutions:
   _DOCKERFILE: apps/unified-backend/Dockerfile
   _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
   _RUNTIME_SA: backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
-  _TRIGGER_CONTEXT: main_branch
+  _TRIGGER_CONTEXT: manual
   _EXECUTE_DEPLOY: 'false'
+  _MANUAL_DEPLOY_APPROVED: 'false'
   _ALLOW_NON_MAIN_DRY_RUN: 'false'
-  _APPROVAL_REF: CLOUD_BUILD_NATIVE_APPROVAL
+  _APPROVAL_REF: UNSET
   _COMMIT_SHA_OVERRIDE: ''
 
 options:
@@ -63,7 +64,9 @@ steps:
       - 'CB_RUNTIME_SA=$_RUNTIME_SA'
       - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
       - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
+      - 'CB_MANUAL_DEPLOY_APPROVED=$_MANUAL_DEPLOY_APPROVED'
       - 'CB_ALLOW_NON_MAIN_DRY_RUN=$_ALLOW_NON_MAIN_DRY_RUN'
+      - 'CB_APPROVAL_REF=$_APPROVAL_REF'
       - 'CB_BUILD_ID=$BUILD_ID'
       - 'CB_BRANCH_NAME=$BRANCH_NAME'
       - 'CB_COMMIT_SHA=$COMMIT_SHA'
@@ -75,15 +78,72 @@ steps:
       OUT="/workspace/artifacts/cloudbuild-deploy/${CB_SERVICE_NAME}"
       mkdir -p "${OUT}"
 
-      RESOLVED_SHA="${CB_COMMIT_SHA:-${CB_COMMIT_SHA_OVERRIDE}}"
-      if [[ -z "${RESOLVED_SHA}" || "${RESOLVED_SHA}" == "latest" || ! "${RESOLVED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "ERROR: Full 40-character Git commit SHA is required (got '${RESOLVED_SHA}'). Mutable 'latest' tags are prohibited."
-        exit 1
-      fi
-
       if [[ "${CB_TRIGGER_CONTEXT}" == "pull_request" ]]; then
         echo "ERROR: Pull-request builds must NEVER invoke privileged deployment pipeline for ${CB_SERVICE_NAME}."
         exit 1
+      fi
+
+      if [[ "${CB_TRIGGER_CONTEXT}" == "main_branch" ]]; then
+        if [[ -z "${CB_COMMIT_SHA}" || ! "${CB_COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "ERROR: Trigger context 'main_branch' requires native 40-hex COMMIT_SHA from Cloud Build (got '${CB_COMMIT_SHA}'). Manual submissions MUST use _TRIGGER_CONTEXT=manual."
+          exit 1
+        fi
+        if [[ -n "${CB_COMMIT_SHA_OVERRIDE}" && "${CB_COMMIT_SHA_OVERRIDE}" != "${CB_COMMIT_SHA}" ]]; then
+          echo "ERROR: _COMMIT_SHA_OVERRIDE ('${CB_COMMIT_SHA_OVERRIDE}') disagrees with native COMMIT_SHA ('${CB_COMMIT_SHA}')."
+          exit 1
+        fi
+        if [[ "${CB_BRANCH_NAME}" != "main" ]]; then
+          echo "ERROR: Trigger context 'main_branch' requires native BRANCH_NAME='main' (got '${CB_BRANCH_NAME}')."
+          exit 1
+        fi
+        RESOLVED_SHA="${CB_COMMIT_SHA}"
+        BRANCH="${CB_BRANCH_NAME}"
+      elif [[ "${CB_TRIGGER_CONTEXT}" == "manual" ]]; then
+        if [[ -n "${CB_COMMIT_SHA}" && -n "${CB_COMMIT_SHA_OVERRIDE}" && "${CB_COMMIT_SHA}" != "${CB_COMMIT_SHA_OVERRIDE}" ]]; then
+          echo "ERROR: _COMMIT_SHA_OVERRIDE ('${CB_COMMIT_SHA_OVERRIDE}') disagrees with native COMMIT_SHA ('${CB_COMMIT_SHA}')."
+          exit 1
+        fi
+        RESOLVED_SHA="${CB_COMMIT_SHA:-${CB_COMMIT_SHA_OVERRIDE}}"
+        if [[ -z "${RESOLVED_SHA}" || "${RESOLVED_SHA}" == "latest" || ! "${RESOLVED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "ERROR: Full 40-character Git commit SHA is required (got '${RESOLVED_SHA}'). Mutable 'latest' tags are prohibited."
+          exit 1
+        fi
+        BRANCH="${CB_BRANCH_NAME:-}"
+        if [[ "${CB_EXECUTE_DEPLOY}" == "true" ]]; then
+          if [[ "${BRANCH}" != "main" ]]; then
+            echo "ERROR: Manual live deployment requires explicit approved branch 'main' (got '${BRANCH}')."
+            exit 1
+          fi
+          if [[ "${CB_MANUAL_DEPLOY_APPROVED}" != "true" ]]; then
+            echo "ERROR: Manual live deployment requires _MANUAL_DEPLOY_APPROVED=true."
+            exit 1
+          fi
+          if [[ -z "${CB_APPROVAL_REF}" || "${CB_APPROVAL_REF}" == "UNSET" || "${CB_APPROVAL_REF}" == "CLOUD_BUILD_NATIVE_APPROVAL" ]]; then
+            echo "ERROR: Manual live deployment requires an explicit non-default _APPROVAL_REF (got '${CB_APPROVAL_REF}')."
+            exit 1
+          fi
+        fi
+      else
+        echo "ERROR: Invalid _TRIGGER_CONTEXT '${CB_TRIGGER_CONTEXT}' (expected 'main_branch' or 'manual')."
+        exit 1
+      fi
+
+      if [[ -d ".git" ]] && command -v git >/dev/null 2>&1; then
+        GIT_HEAD="$(git rev-parse HEAD)"
+        if [[ "${GIT_HEAD}" != "${RESOLVED_SHA}" ]]; then
+          echo "ERROR: Checked-out git HEAD ('${GIT_HEAD}') does not match declared commit SHA ('${RESOLVED_SHA}')."
+          exit 1
+        fi
+        if [[ -n "$(git status --porcelain)" ]]; then
+          echo "ERROR: Dirty working tree detected; uncommitted changes are prohibited in deployment builds."
+          exit 1
+        fi
+        if [[ "${CB_EXECUTE_DEPLOY}" == "true" ]] && git show-ref --verify --quiet refs/remotes/origin/main; then
+          if ! git merge-base --is-ancestor "${RESOLVED_SHA}" refs/remotes/origin/main; then
+            echo "ERROR: Commit '${RESOLVED_SHA}' is not reachable from refs/remotes/origin/main."
+            exit 1
+          fi
+        fi
       fi
 
       ACTIVE_SA="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1 || true)"
@@ -97,7 +157,6 @@ steps:
         exit 1
       fi
 
-      BRANCH="${CB_BRANCH_NAME:-main}"
       if [[ "${CB_EXECUTE_DEPLOY}" == "true" && "${BRANCH}" != "main" ]]; then
         echo "ERROR: Production deployment requires approved branch 'main' (got '${BRANCH}')."
         exit 1

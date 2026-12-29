@@ -15,7 +15,12 @@
  *      a successful Cloud Build alone NEVER transitions execution to VERIFIED).
  */
 
-import type { CsIimeResourceType } from '../../packages/shared-types/src/csiime';
+import type {
+  CloudRunIsolation,
+  CsIimeResourceType,
+  DatabaseIsolation,
+  SchoolArchitectureClassification
+} from '../../packages/shared-types/src/csiime';
 import { FORBIDDEN_BROAD_IAM_ROLES } from './authorizationGovernance';
 import {
   CSIIME_CLOUD_BUILD_PROJECT_ID,
@@ -42,6 +47,8 @@ export interface GovernedResourceTarget {
   readonly resourceIdentifier: string;
   readonly tenantId?: string | null;
   readonly environment: 'ci' | 'staging' | 'production';
+  readonly cloudRunIsolation?: CloudRunIsolation;
+  readonly databaseIsolation?: DatabaseIsolation;
   readonly configuration: Readonly<Record<string, unknown>>;
 }
 
@@ -74,6 +81,10 @@ export interface PreparedExecutionPlan {
   readonly targetProjectId: string;
   readonly targetRegion: string;
   readonly targetResource: string;
+  readonly cloudRunIsolation?: CloudRunIsolation;
+  readonly databaseIsolation?: DatabaseIsolation;
+  readonly databaseProvider?: string;
+  readonly architectureClassification?: SchoolArchitectureClassification;
   readonly buildConfigPath: string;
   readonly triggerName: string;
   readonly requiredBuildServiceAccount: string;
@@ -102,6 +113,11 @@ export interface GeneratedExecutionContract {
   readonly targetRegion: string;
   readonly targetEnvironment: 'ci' | 'staging' | 'production';
   readonly targetResource: string;
+  readonly cloudRunIsolation?: CloudRunIsolation;
+  readonly databaseIsolation?: DatabaseIsolation;
+  readonly databaseProvider?: string;
+  readonly architectureClassification?: SchoolArchitectureClassification;
+  readonly requiresHumanApproval?: boolean;
   readonly repository: string;
   readonly commitSha: string;
   readonly buildConfigPath: string;
@@ -193,6 +209,11 @@ function buildContractPreimage(contract: Omit<GeneratedExecutionContract, 'contr
     targetRegion: contract.targetRegion,
     targetEnvironment: contract.targetEnvironment,
     targetResource: contract.targetResource,
+    ...(contract.cloudRunIsolation !== undefined ? { cloudRunIsolation: contract.cloudRunIsolation } : {}),
+    ...(contract.databaseIsolation !== undefined ? { databaseIsolation: contract.databaseIsolation } : {}),
+    ...(contract.databaseProvider !== undefined ? { databaseProvider: contract.databaseProvider } : {}),
+    ...(contract.architectureClassification !== undefined ? { architectureClassification: contract.architectureClassification } : {}),
+    ...(contract.requiresHumanApproval !== undefined ? { requiresHumanApproval: contract.requiresHumanApproval } : {}),
     repository: contract.repository,
     commitSha: contract.commitSha,
     buildConfigPath: contract.buildConfigPath,
@@ -281,6 +302,11 @@ function buildStandardContract(input: {
     targetRegion: input.plan.targetRegion,
     targetEnvironment: input.targetEnvironment,
     targetResource: input.plan.targetResource,
+    ...(input.plan.cloudRunIsolation ? { cloudRunIsolation: input.plan.cloudRunIsolation } : {}),
+    ...(input.plan.databaseIsolation ? { databaseIsolation: input.plan.databaseIsolation } : {}),
+    ...(input.plan.databaseProvider ? { databaseProvider: input.plan.databaseProvider } : {}),
+    ...(input.plan.architectureClassification ? { architectureClassification: input.plan.architectureClassification } : {}),
+    requiresHumanApproval: input.plan.requiresHumanApproval,
     repository: (input.repository || CSIIME_DEFAULT_GITHUB_REPO).trim(),
     commitSha: input.commitSha,
     buildConfigPath: input.plan.buildConfigPath,
@@ -596,9 +622,19 @@ export class GoogleCloudInfrastructureAdapter implements GovernedInfrastructureA
       resourceType: input.target.resourceType,
       resourceIdentifier: input.target.resourceIdentifier,
       operation: input.operation,
+      cloudRunIsolation: input.target.cloudRunIsolation ?? null,
+      databaseIsolation: input.target.databaseIsolation ?? null,
       configuration: input.target.configuration,
       scriptPath: input.scriptPath ?? null
     });
+    const isDedicatedStandalone =
+      input.target.cloudRunIsolation === 'dedicated' ||
+      input.target.databaseIsolation === 'dedicated_cloudsql';
+    const isPrivilegedControlPlane =
+      input.target.resourceType === 'iam_binding' ||
+      input.target.resourceType === 'service_account' ||
+      input.target.resourceType === 'gcp_project' ||
+      input.target.resourceType === 'cloud_billing_association';
     return {
       adapterKind: this.adapterKind,
       providerId: this.providerId,
@@ -607,12 +643,14 @@ export class GoogleCloudInfrastructureAdapter implements GovernedInfrastructureA
       targetProjectId: input.target.projectId,
       targetRegion: input.target.region,
       targetResource: `${input.target.resourceType}:${input.target.resourceIdentifier}`,
+      ...(input.target.cloudRunIsolation ? { cloudRunIsolation: input.target.cloudRunIsolation } : {}),
+      ...(input.target.databaseIsolation ? { databaseIsolation: input.target.databaseIsolation } : {}),
       buildConfigPath,
       triggerName,
       requiredBuildServiceAccount: isReadOnly
         ? `scme-build-validator@${CSIIME_CLOUD_BUILD_PROJECT_ID}.iam.gserviceaccount.com`
         : `curriculum-ci-deployer@${CSIIME_CLOUD_BUILD_PROJECT_ID}.iam.gserviceaccount.com`,
-      requiresHumanApproval: !isReadOnly,
+      requiresHumanApproval: destructive || isDedicatedStandalone || isPrivilegedControlPlane || !isReadOnly,
       destructive,
       adoptBeforeCreateRequired: !isReadOnly && !destructive,
       steps
@@ -1043,9 +1081,18 @@ export class ApplicationDeploymentAdapter implements GovernedInfrastructureAdapt
       trigger: 'curriculum-csiime-governed-execution',
       config: 'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml'
     };
+    const isCanonicalPlatformService = serviceName in triggerMap;
+    const isDedicatedStandalone =
+      input.target.cloudRunIsolation === 'dedicated' ||
+      input.target.databaseIsolation === 'dedicated_cloudsql';
+    const isDestructive = input.operation === 'decommission' || input.operation === 'delete';
     const planHash = sha256Hex({
       adapterKind: this.adapterKind,
       serviceName,
+      projectId: input.target.projectId || CSIIME_CLOUD_BUILD_PROJECT_ID,
+      region: input.target.region || CSIIME_CLOUD_BUILD_REGION,
+      cloudRunIsolation: input.target.cloudRunIsolation ?? null,
+      databaseIsolation: input.target.databaseIsolation ?? null,
       configuration: input.target.configuration,
       operation: input.operation
     });
@@ -1057,11 +1104,16 @@ export class ApplicationDeploymentAdapter implements GovernedInfrastructureAdapt
       targetProjectId: input.target.projectId || CSIIME_CLOUD_BUILD_PROJECT_ID,
       targetRegion: input.target.region || CSIIME_CLOUD_BUILD_REGION,
       targetResource: `cloud_run_service:${serviceName}`,
+      ...(input.target.cloudRunIsolation ? { cloudRunIsolation: input.target.cloudRunIsolation } : {}),
+      ...(input.target.databaseIsolation ? { databaseIsolation: input.target.databaseIsolation } : {}),
       buildConfigPath: mapped.config,
       triggerName: mapped.trigger,
       requiredBuildServiceAccount: `curriculum-ci-deployer@${CSIIME_CLOUD_BUILD_PROJECT_ID}.iam.gserviceaccount.com`,
-      requiresHumanApproval: serviceName === 'curriculum-scme' || !(serviceName in triggerMap),
-      destructive: false,
+      // Canonical shared-platform app deploys (including curriculum-scme after its Stage-5
+      // commissioning gate) are NOT forced through blanket human approval solely by name.
+      // Dedicated standalone services, unknown targets, and destructive ops still require approval.
+      requiresHumanApproval: !isCanonicalPlatformService || isDedicatedStandalone || isDestructive,
+      destructive: isDestructive,
       adoptBeforeCreateRequired: false,
       steps: [
         {

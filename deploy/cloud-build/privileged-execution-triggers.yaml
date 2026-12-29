@@ -16,8 +16,13 @@
 #         (`scme-build-validator`, zero mutation privileges).
 #       * Routine shared-platform app deployment: deploy/cloud-build/deployment-triggers.yaml
 #         (`curriculum-ci-deployer`, automatic post-validation on main, 4 app services only).
-#   - Tier B (Privileged Infrastructure Execution — THIS FILE):
-#       * CS-IIME governed provisioning: `curriculum-csiime-governed-execution`
+#   - Tier A+ (Shared-Platform Automated CS-IIME Execution — THIS FILE):
+#       * Allowlisted shared-platform operations ONLY (`cloudRunIsolation: shared`
+#         + `databaseIsolation: central_supabase`): `curriculum-csiime-shared-automated`
+#       * Main-branch ONLY; ZERO pullRequest triggers; `approvalConfig.approvalRequired: false`;
+#         requires independent automated PIAM authorization bound to contractHash.
+#   - Tier B (Privileged / Standalone Infrastructure Execution — THIS FILE):
+#       * CS-IIME governed standalone/privileged provisioning: `curriculum-csiime-governed-execution`
 #       * PostgreSQL database provisioning: `curriculum-provision-postgresql-databases`
 #       * Independent PIAM governance coordination (read-only): `curriculum-piam-governance-coordination`
 #       * Manual main-branch triggers ONLY; ZERO pullRequest triggers; mandatory
@@ -63,6 +68,15 @@ executionTierModel:
     deploymentTriggers: deploy/cloud-build/deployment-triggers.yaml
     validationIdentity: scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     deploymentIdentity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  sharedAutomatedExecution:
+    triggerNames:
+      - curriculum-csiime-shared-automated
+    executionIdentity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    pullRequestAccessAllowed: false
+    nativeHumanApprovalRequired: false
+    automatedPiamAuthorizationRequired: true
+    allowedOperations:
+      - shared_flow_material_capacity_expansion
   tierB_privilegedInfrastructure:
     triggerNames:
       - curriculum-csiime-governed-execution
@@ -108,6 +122,16 @@ serviceIdentityPolicy:
     - project-factory@curious-subject-477114-e4.iam.gserviceaccount.com
     - domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
     - infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  dedicatedCloudRunJobDeployerIdentities:
+    - domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    - infra-deployer-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    - project-factory-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    - payment-prov-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  canonicalJobRuntimeIdentities:
+    - job-domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+    - job-infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    - job-project-factory@curious-subject-477114-e4.iam.gserviceaccount.com
+    - payment-prov-job-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
   protectedApplicationRuntimeIdentities:
     - cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
@@ -119,10 +143,49 @@ serviceIdentityPolicy:
     - cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - payment-prov-job-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - 797788066041-compute@developer.gserviceaccount.com
     - 797788066041@cloudbuild.gserviceaccount.com
 
 triggers:
+  - name: curriculum-csiime-shared-automated
+    tier: shared_automated
+    description: >-
+      Governed shared-platform automated CS-IIME execution trigger on Google Cloud
+      Build. Strictly limited to allowlisted shared-platform operations
+      (shared Cloud Run + central Supabase PostgreSQL) verified by independent
+      automated PIAM authorization bound to SHA-256 contractHash. Zero pull-request
+      access; approvalRequired is false for allowlisted shared operations only.
+      Standalone school, dedicated Cloud SQL, IAM/WIF, and destructive contracts
+      are rejected fail-closed.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/csiime-shared-automated.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: false
+    invocation:
+      manualTrigger: true
+      approvedBranch: ^main$
+    sourceToBuild:
+      repoType: GITHUB
+      uri: https://github.com/beresdowds-afk/CurriculumServer-
+      ref: refs/heads/main
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _REPOSITORY: beresdowds-afk/CurriculumServer-
+      _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+      _DISPATCH_ID: UNSET
+      _EXECUTION_ID: UNSET
+      _CONTRACT_ID: UNSET
+      _TARGET_ENVIRONMENT: staging
+      _CSIIME_API_BASE_URL: UNSET
+      _TRIGGER_CONTEXT: cloud_build_automated
+      _EXECUTION_TIER: shared_automated
+      _HUMAN_APPROVAL_REQUIRED: "false"
+      _EXECUTE_LIVE: "false"
+      _PR_NUMBER: ""
+
   - name: curriculum-csiime-governed-execution
     tier: tier_b_privileged_infrastructure
     description: >-

@@ -1,4 +1,6 @@
 # STATUS: PENDING HUMAN APPROVAL — Independent Cloud Run Job Manifest: Project Factory
+# Deployer SA: project-factory-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Runtime SA:  job-project-factory@curious-subject-477114-e4.iam.gserviceaccount.com
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:

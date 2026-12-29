@@ -11,7 +11,6 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { jsPDF } from 'jspdf';
 import type {
   CurriculumAuthorityCitation,
   CurriculumGroundedContext,
@@ -26,8 +25,16 @@ import type {
   TeacherSuiteDocumentRecord,
   TeacherSuiteSecurityAuditEvent
 } from '../../packages/shared-types/src/teachersSuite';
+import type { WritingDirection } from '../../packages/shared-types/src/multilingualCurriculum';
 import { assertSafePromptPayload, buildOrchestratedPrompt } from '../ai/promptOrchestrator';
-import { validateAiResponse } from '../ai/responseValidator';
+import { validateAiResponse, validateMultilingualAiOutput } from '../ai/responseValidator';
+import { centralLanguageRegistry } from '../curriculum/languageCapabilityRegistry';
+import {
+  renderMultilingualHtml,
+  renderMultilingualMarkdown,
+  renderMultilingualPdf,
+  type MultilingualDocumentInput
+} from '../documents/multilingualDocumentRenderer';
 import {
   CurriculumIntelligenceResolver
 } from './curriculumIntelligenceResolver';
@@ -297,110 +304,13 @@ function renderEducationalPdf(input: {
   bannerLabel: string;
   title: string;
   subtitle: string;
+  languageCode?: string;
+  writingDirection?: WritingDirection;
   metadataRows: Array<[string, string]>;
   blocks: Array<{ heading: string; lines: string[] }>;
   citations: CurriculumAuthorityCitation[];
 }): Buffer {
-  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 44;
-  const maxWidth = pageWidth - margin * 2;
-  let y = 52;
-
-  const ensureSpace = (needed: number): void => {
-    if (y + needed > pageHeight - 48) {
-      doc.addPage();
-      y = 52;
-    }
-  };
-
-  // Header band
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(15, 118, 110);
-  doc.text(input.bannerLabel.toUpperCase(), margin, y);
-  y += 18;
-
-  doc.setFontSize(17);
-  doc.setTextColor(15, 23, 42);
-  const titleLines = doc.splitTextToSize(input.title, maxWidth) as string[];
-  doc.text(titleLines, margin, y);
-  y += titleLines.length * 20 + 4;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.setTextColor(71, 85, 105);
-  const subLines = doc.splitTextToSize(input.subtitle, maxWidth) as string[];
-  doc.text(subLines, margin, y);
-  y += subLines.length * 14 + 10;
-
-  // Divider
-  doc.setDrawColor(203, 213, 225);
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 14;
-
-  // Metadata rows
-  doc.setFontSize(9.5);
-  for (const [k, v] of input.metadataRows) {
-    ensureSpace(16);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 41, 59);
-    doc.text(`${k}:`, margin, y);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(51, 65, 85);
-    const valLines = doc.splitTextToSize(v, maxWidth - 110) as string[];
-    doc.text(valLines, margin + 110, y);
-    y += Math.max(15, valLines.length * 13);
-  }
-  y += 10;
-
-  // Content blocks
-  for (const block of input.blocks) {
-    ensureSpace(32);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12);
-    doc.setTextColor(15, 23, 42);
-    doc.text(block.heading, margin, y);
-    y += 16;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10);
-    doc.setTextColor(30, 41, 59);
-    for (const rawLine of block.lines) {
-      const wrapped = doc.splitTextToSize(rawLine, maxWidth) as string[];
-      ensureSpace(wrapped.length * 14 + 6);
-      doc.text(wrapped, margin, y);
-      y += wrapped.length * 14 + 4;
-    }
-    y += 8;
-  }
-
-  // Citations footer block
-  if (input.citations.length > 0) {
-    ensureSpace(40);
-    doc.setDrawColor(203, 213, 225);
-    doc.line(margin, y, pageWidth - margin, y);
-    y += 14;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('Curriculum Authority Citations (Hierarchy Precedence 1–6)', margin, y);
-    y += 15;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(71, 85, 105);
-    for (const cit of input.citations) {
-      const line = `[P${cit.precedenceRank}] ${cit.title} — ${cit.authority}${cit.referenceCode ? ` (${cit.referenceCode})` : ''}`;
-      const wrapped = doc.splitTextToSize(line, maxWidth) as string[];
-      ensureSpace(wrapped.length * 12 + 4);
-      doc.text(wrapped, margin, y);
-      y += wrapped.length * 12 + 3;
-    }
-  }
-
-  const arrayBuffer = doc.output('arraybuffer');
-  return Buffer.from(arrayBuffer);
+  return renderMultilingualPdf(input);
 }
 
 export class TeachersSuiteContentService {
@@ -467,6 +377,8 @@ export class TeachersSuiteContentService {
       schoolTenantId?: string | null;
       schoolId?: string | null;
       provenance?: 'independent_personal' | 'school_instance';
+      languageCode?: string;
+      writingDirection?: WritingDirection;
       targetWorkspaceId?: string | null;
       claimedCsuid?: string | null;
       nowMs?: number;
@@ -491,6 +403,14 @@ export class TeachersSuiteContentService {
       );
     }
 
+    const resolvedLang = centralLanguageRegistry.resolveLanguageContext({
+      subjectName: subject,
+      outputLanguage: input.languageCode
+    });
+    const languageCode = input.languageCode ? resolvedLang.outputLanguage : resolvedLang.subjectLanguage;
+    const writingDirection: WritingDirection =
+      input.writingDirection || centralLanguageRegistry.getWritingDirection(languageCode);
+
     const now = new Date(input.nowMs ?? Date.now()).toISOString();
     const record: TeacherPersonalLessonNoteRecord = {
       id: `pln_${randomUUID()}`,
@@ -505,7 +425,9 @@ export class TeachersSuiteContentService {
       subtopic: input.subtopic?.trim() || null,
       title,
       learningObjectives: (input.learningObjectives || []).map(o => o.trim()).filter(Boolean),
-      contentMarkdown: String(input.contentMarkdown || '').trim(),
+      contentMarkdown: String(input.contentMarkdown || '').normalize('NFC').trim(),
+      languageCode,
+      writingDirection,
       status: 'draft',
       currentVersion: 1,
       createdAt: now,
@@ -610,6 +532,17 @@ export class TeachersSuiteContentService {
       teacherPreferences: input.teacherPreferences
     });
 
+    const resolvedLang = centralLanguageRegistry.resolveLanguageContext({
+      subjectName: curriculumContext.subject,
+      subjectLanguage: input.filter.subjectLanguage || curriculumContext.subjectLanguage,
+      outputLanguage:
+        input.filter.outputLanguage ||
+        sourceLessonNote?.languageCode ||
+        curriculumContext.outputLanguage,
+      inputLanguage: input.filter.inputLanguage || 'en',
+      operation: input.filter.operation || 'native_generation'
+    });
+
     const promptPayload: Record<string, unknown> = {
       country: curriculumContext.country,
       educationAuthority: curriculumContext.educationAuthority,
@@ -623,12 +556,18 @@ export class TeachersSuiteContentService {
       textbookReferences: curriculumContext.textbookReferences,
       sourceLessonNoteTitle: sourceLessonNote?.title || '',
       sourceLessonNoteContent: sourceLessonNote?.contentMarkdown || '',
-      teacherPreferences: input.teacherPreferences || ''
+      teacherPreferences: input.teacherPreferences || '',
+      languageContext: resolvedLang
     };
     assertSafePromptPayload(promptPayload);
-    const orchestrated = buildOrchestratedPrompt('f16_lecture_notes', promptPayload, {
-      curriculumTopicsSummary: curriculumContext.learningObjectives.join('; ')
-    });
+    const orchestrated = buildOrchestratedPrompt(
+      'f16_lecture_notes',
+      promptPayload,
+      {
+        curriculumTopicsSummary: curriculumContext.learningObjectives.join('; ')
+      },
+      resolvedLang
+    );
 
     let rawJson: string;
     let tokensUsed = 1850;
@@ -653,9 +592,16 @@ export class TeachersSuiteContentService {
     }
 
     const validated = validateAiResponse('f16_lecture_notes', rawJson) as F16LectureNoteSections;
+    const multilingualReport = this.aiGeneratorPort
+      ? validateMultilingualAiOutput('f16_lecture_notes', validated, resolvedLang)
+      : null;
     this.f0Identity.recordAiUsageForOwner(owner.csuid, tokensUsed, nowMs);
 
-    const alignmentWarnings = [...curriculumContext.missingSources, ...curriculumContext.conflictsDetected];
+    const alignmentWarnings = [
+      ...curriculumContext.missingSources,
+      ...curriculumContext.conflictsDetected,
+      ...(multilingualReport?.warnings || [])
+    ];
     const alignmentScore = Math.max(60, 100 - alignmentWarnings.length * 10);
     const now = new Date(nowMs).toISOString();
     const title =
@@ -676,6 +622,10 @@ export class TeachersSuiteContentService {
       subject: curriculumContext.subject,
       topic: curriculumContext.topic,
       subtopic: curriculumContext.subtopic,
+      languageCode: resolvedLang.outputLanguage,
+      subjectLanguage: resolvedLang.subjectLanguage,
+      writingDirection: resolvedLang.writingDirection,
+      validationTier: multilingualReport?.validationTier || 'machine_generated',
       title,
       sections: validated,
       citations: curriculumContext.citations,
@@ -873,6 +823,23 @@ export class TeachersSuiteContentService {
       teacherPreferences: input.teacherPreferences
     });
 
+    // Inherit language from explicitly requested filter, or approved source F16 / Lesson Note without merging F17 into F16
+    const inheritedOutputLanguage =
+      input.filter.outputLanguage ||
+      sourceLectureNote?.languageCode ||
+      sourceLessonNote?.languageCode ||
+      curriculumContext.outputLanguage;
+    const resolvedLang = centralLanguageRegistry.resolveLanguageContext({
+      subjectName: curriculumContext.subject,
+      subjectLanguage:
+        input.filter.subjectLanguage ||
+        sourceLectureNote?.subjectLanguage ||
+        curriculumContext.subjectLanguage,
+      outputLanguage: inheritedOutputLanguage,
+      inputLanguage: input.filter.inputLanguage || 'en',
+      operation: input.filter.operation || 'native_generation'
+    });
+
     const durationMinutes = Math.max(20, Math.min(120, Math.round(input.durationMinutes ?? 40)));
     const promptPayload: Record<string, unknown> = {
       country: curriculumContext.country,
@@ -886,12 +853,18 @@ export class TeachersSuiteContentService {
       sourceLessonNoteTitle: sourceLessonNote?.title || '',
       sourceLectureNoteTitle: sourceLectureNote?.title || '',
       sourceLectureNoteOverview: sourceLectureNote?.sections.overview || '',
-      teacherPreferences: input.teacherPreferences || ''
+      teacherPreferences: input.teacherPreferences || '',
+      languageContext: resolvedLang
     };
     assertSafePromptPayload(promptPayload);
-    const orchestrated = buildOrchestratedPrompt('f17_teaching_guide', promptPayload, {
-      curriculumTopicsSummary: curriculumContext.learningObjectives.join('; ')
-    });
+    const orchestrated = buildOrchestratedPrompt(
+      'f17_teaching_guide',
+      promptPayload,
+      {
+        curriculumTopicsSummary: curriculumContext.learningObjectives.join('; ')
+      },
+      resolvedLang
+    );
 
     let rawJson: string;
     let tokensUsed = 1650;
@@ -916,9 +889,16 @@ export class TeachersSuiteContentService {
     }
 
     const validated = validateAiResponse('f17_teaching_guide', rawJson) as F17TeachingGuideSections;
+    const multilingualReport = this.aiGeneratorPort
+      ? validateMultilingualAiOutput('f17_teaching_guide', validated, resolvedLang)
+      : null;
     this.f0Identity.recordAiUsageForOwner(owner.csuid, tokensUsed, nowMs);
 
-    const consistencyWarnings = [...curriculumContext.missingSources, ...curriculumContext.conflictsDetected];
+    const consistencyWarnings = [
+      ...curriculumContext.missingSources,
+      ...curriculumContext.conflictsDetected,
+      ...(multilingualReport?.warnings || [])
+    ];
     if (!sourceLessonNote && !sourceLectureNote) {
       consistencyWarnings.push(
         'Generated without an attached Lesson Note or F16 Lecture Note; attach approved sources for tighter classroom alignment.'
@@ -941,6 +921,9 @@ export class TeachersSuiteContentService {
       subject: curriculumContext.subject,
       topic: curriculumContext.topic,
       subtopic: curriculumContext.subtopic,
+      languageCode: resolvedLang.outputLanguage,
+      writingDirection: resolvedLang.writingDirection,
+      validationTier: multilingualReport?.validationTier || 'machine_generated',
       title,
       durationMinutes,
       sections: validated,
@@ -1058,124 +1041,143 @@ export class TeachersSuiteContentService {
   // STAGE 5C: GENUINE PDF EXPORT & OWNER-EXCLUSIVE DOCUMENT STORAGE
   // ---------------------------------------------------------------------------
 
-  exportDocumentPdf(
-    sessionToken: string,
+  private buildDocumentRenderInput(
+    owner: VerifiedF0OwnerContext,
     input: {
       documentType: 'lesson_note' | 'f16_lecture_note' | 'f17_teaching_guide';
       sourceEntityId: string;
-      nowMs?: number;
     }
-  ): { document: TeacherSuiteDocumentRecord; pdfBuffer: Buffer } {
-    const nowMs = input.nowMs ?? Date.now();
-    // Allow exporting already-owned documents even in read-only expired preservation mode
-    const owner = this.verifyOwner(sessionToken, {
-      requireActiveEntitlement: false,
-      allowExpiredReadOnly: true,
-      nowMs
-    });
-
-    let pdfBuffer: Buffer;
-    let title: string;
-    let subject: string;
-    let classGrade: string;
-    let topic: string;
-    let sourceVersion: number;
-    let provenance: 'independent_personal' | 'school_instance' = 'independent_personal';
-
+  ): {
+    renderInput: MultilingualDocumentInput;
+    title: string;
+    subject: string;
+    classGrade: string;
+    topic: string;
+    sourceVersion: number;
+    provenance: 'independent_personal' | 'school_instance';
+    languageCode: string;
+    writingDirection: WritingDirection;
+  } {
     if (input.documentType === 'lesson_note') {
       const note = this.personalLessonNotes.get(input.sourceEntityId);
       if (!note || note.ownerCsuid !== owner.csuid) {
         throw new F0TeacherAccessError('F0_OWNER_MISMATCH_DENIED', 'Access denied.', 403);
       }
-      title = note.title;
-      subject = note.subject;
-      classGrade = note.classGrade;
-      topic = note.topic;
-      sourceVersion = note.currentVersion;
-      provenance = note.provenance;
-      pdfBuffer = renderEducationalPdf({
-        bannerLabel: "Curriculum Server Teacher's Suite — Personal Lesson Note",
+      const languageCode = note.languageCode || centralLanguageRegistry.inferSubjectLanguage(note.subject);
+      const writingDirection = note.writingDirection || centralLanguageRegistry.getWritingDirection(languageCode);
+      return {
         title: note.title,
-        subtitle: `${note.subject} | ${note.classGrade} | Topic: ${note.topic}`,
-        metadataRows: [
-          ['Author CSUID', owner.csuid],
-          ['Provenance', note.provenance],
-          ['Status / Version', `${note.status.toUpperCase()} (v${note.currentVersion})`]
-        ],
-        blocks: [
-          { heading: 'Learning Objectives', lines: note.learningObjectives.map((o, i) => `${i + 1}. ${o}`) },
-          { heading: 'Lesson Content', lines: note.contentMarkdown.split(/\r?\n/).filter(Boolean) }
-        ],
-        citations: []
-      });
-    } else if (input.documentType === 'f16_lecture_note') {
+        subject: note.subject,
+        classGrade: note.classGrade,
+        topic: note.topic,
+        sourceVersion: note.currentVersion,
+        provenance: note.provenance,
+        languageCode,
+        writingDirection,
+        renderInput: {
+          bannerLabel: "Curriculum Server Teacher's Suite — Personal Lesson Note",
+          title: note.title,
+          subtitle: `${note.subject} | ${note.classGrade} | Topic: ${note.topic}`,
+          languageCode,
+          writingDirection,
+          metadataRows: [
+            ['Author CSUID', owner.csuid],
+            ['Provenance', note.provenance],
+            ['Status / Version', `${note.status.toUpperCase()} (v${note.currentVersion})`]
+          ],
+          blocks: [
+            { heading: 'Learning Objectives', lines: note.learningObjectives.map((o, i) => `${i + 1}. ${o}`) },
+            { heading: 'Lesson Content', lines: note.contentMarkdown.split(/\r?\n/).filter(Boolean) }
+          ],
+          citations: []
+        }
+      };
+    }
+
+    if (input.documentType === 'f16_lecture_note') {
       const note = this.f16LectureNotes.get(input.sourceEntityId);
       if (!note || note.ownerCsuid !== owner.csuid) {
         throw new F0TeacherAccessError('F0_OWNER_MISMATCH_DENIED', 'Access denied.', 403);
       }
-      title = note.title;
-      subject = note.subject;
-      classGrade = note.classGrade;
-      topic = note.topic;
-      sourceVersion = note.currentVersion;
-      provenance = note.provenance;
-      pdfBuffer = renderEducationalPdf({
-        bannerLabel: "Curriculum Server Teacher's Suite — F16 Lecture Notes",
+      const languageCode = note.languageCode || centralLanguageRegistry.inferSubjectLanguage(note.subject);
+      const writingDirection = note.writingDirection || centralLanguageRegistry.getWritingDirection(languageCode);
+      return {
         title: note.title,
-        subtitle: `${note.educationAuthority} | ${note.subject} | ${note.classGrade} | ${note.topic}`,
-        metadataRows: [
-          ['Owner', `${owner.fullName} (${owner.csuid})`],
-          ['Curriculum', `${note.curriculum} (${note.academicLevel})`],
-          ['Status / Version', `${note.status.toUpperCase()} (v${note.currentVersion})`]
-        ],
-        blocks: [
-          { heading: 'Overview', lines: [note.sections.overview] },
-          {
-            heading: 'Learning Objectives',
-            lines: note.sections.learningObjectives.map((o, i) => `${i + 1}. ${o}`)
-          },
-          {
-            heading: 'Key Concepts & Worked Examples',
-            lines: note.sections.keyConceptsAndExplanations.flatMap(c => [
-              `• ${c.heading}: ${c.explanation}`,
-              ...c.workedExamples.map(ex => `   - ${ex}`)
-            ])
-          },
-          {
-            heading: 'Classroom Activities & Guided Exercises',
-            lines: [
-              ...note.sections.classroomActivities.map(a => `• Activity: ${a}`),
-              ...note.sections.guidedExercises.map((e, i) => `• Exercise ${i + 1}: ${e.prompt} (Hint: ${e.solutionHint})`)
-            ]
-          },
-          {
-            heading: 'Assessment Questions',
-            lines: note.sections.assessmentQuestions.map(
-              (q, i) => `${i + 1}. [${q.bloomLevel}] ${q.question} — Expected: ${q.expectedAnswer}`
-            )
-          },
-          {
-            heading: 'Summary Takeaways',
-            lines: note.sections.summaryTakeaways.map(t => `• ${t}`)
-          }
-        ],
-        citations: note.citations
-      });
-    } else {
-      const guide = this.f17TeachingGuides.get(input.sourceEntityId);
-      if (!guide || guide.ownerCsuid !== owner.csuid) {
-        throw new F0TeacherAccessError('F0_OWNER_MISMATCH_DENIED', 'Access denied.', 403);
-      }
-      title = guide.title;
-      subject = guide.subject;
-      classGrade = guide.classGrade;
-      topic = guide.topic;
-      sourceVersion = guide.currentVersion;
-      provenance = guide.provenance;
-      pdfBuffer = renderEducationalPdf({
+        subject: note.subject,
+        classGrade: note.classGrade,
+        topic: note.topic,
+        sourceVersion: note.currentVersion,
+        provenance: note.provenance,
+        languageCode,
+        writingDirection,
+        renderInput: {
+          bannerLabel: "Curriculum Server Teacher's Suite — F16 Lecture Notes",
+          title: note.title,
+          subtitle: `${note.educationAuthority} | ${note.subject} | ${note.classGrade} | ${note.topic}`,
+          languageCode,
+          writingDirection,
+          metadataRows: [
+            ['Owner', `${owner.fullName} (${owner.csuid})`],
+            ['Curriculum', `${note.curriculum} (${note.academicLevel})`],
+            ['Status / Version', `${note.status.toUpperCase()} (v${note.currentVersion})`]
+          ],
+          blocks: [
+            { heading: 'Overview', lines: [note.sections.overview] },
+            {
+              heading: 'Learning Objectives',
+              lines: note.sections.learningObjectives.map((o, i) => `${i + 1}. ${o}`)
+            },
+            {
+              heading: 'Key Concepts & Worked Examples',
+              lines: note.sections.keyConceptsAndExplanations.flatMap(c => [
+                `• ${c.heading}: ${c.explanation}`,
+                ...c.workedExamples.map(ex => `   - ${ex}`)
+              ])
+            },
+            {
+              heading: 'Classroom Activities & Guided Exercises',
+              lines: [
+                ...note.sections.classroomActivities.map(a => `• Activity: ${a}`),
+                ...note.sections.guidedExercises.map((e, i) => `• Exercise ${i + 1}: ${e.prompt} (Hint: ${e.solutionHint})`)
+              ]
+            },
+            {
+              heading: 'Assessment Questions',
+              lines: note.sections.assessmentQuestions.map(
+                (q, i) => `${i + 1}. [${q.bloomLevel}] ${q.question} — Expected: ${q.expectedAnswer}`
+              )
+            },
+            {
+              heading: 'Summary Takeaways',
+              lines: note.sections.summaryTakeaways.map(t => `• ${t}`)
+            }
+          ],
+          citations: note.citations
+        }
+      };
+    }
+
+    const guide = this.f17TeachingGuides.get(input.sourceEntityId);
+    if (!guide || guide.ownerCsuid !== owner.csuid) {
+      throw new F0TeacherAccessError('F0_OWNER_MISMATCH_DENIED', 'Access denied.', 403);
+    }
+    const languageCode = guide.languageCode || centralLanguageRegistry.inferSubjectLanguage(guide.subject);
+    const writingDirection = guide.writingDirection || centralLanguageRegistry.getWritingDirection(languageCode);
+    return {
+      title: guide.title,
+      subject: guide.subject,
+      classGrade: guide.classGrade,
+      topic: guide.topic,
+      sourceVersion: guide.currentVersion,
+      provenance: guide.provenance,
+      languageCode,
+      writingDirection,
+      renderInput: {
         bannerLabel: "Curriculum Server Teacher's Suite — F17 Classroom Teaching Guide",
         title: guide.title,
         subtitle: `${guide.subject} | ${guide.classGrade} | ${guide.topic} | ${guide.durationMinutes} Minutes`,
+        languageCode,
+        writingDirection,
         metadataRows: [
           ['Owner', `${owner.fullName} (${owner.csuid})`],
           ['Duration', `${guide.durationMinutes} minutes`],
@@ -1217,41 +1219,88 @@ export class TeachersSuiteContentService {
           }
         ],
         citations: guide.citations
-      });
-    }
+      }
+    };
+  }
 
-    const checksumSha256 = createHash('sha256').update(pdfBuffer).digest('hex');
+  exportDocumentFormatted(
+    sessionToken: string,
+    input: {
+      documentType: 'lesson_note' | 'f16_lecture_note' | 'f17_teaching_guide';
+      sourceEntityId: string;
+      format?: 'pdf' | 'html' | 'markdown';
+      nowMs?: number;
+    }
+  ): { document: TeacherSuiteDocumentRecord; buffer: Buffer } {
+    const nowMs = input.nowMs ?? Date.now();
+    const owner = this.verifyOwner(sessionToken, {
+      requireActiveEntitlement: false,
+      allowExpiredReadOnly: true,
+      nowMs
+    });
+
+    const format = input.format || 'pdf';
+    const built = this.buildDocumentRenderInput(owner, input);
+    const buffer =
+      format === 'html'
+        ? Buffer.from(renderMultilingualHtml(built.renderInput), 'utf8')
+        : format === 'markdown'
+          ? Buffer.from(renderMultilingualMarkdown(built.renderInput), 'utf8')
+          : renderEducationalPdf(built.renderInput);
+
+    const mimeType: TeacherSuiteDocumentRecord['mimeType'] =
+      format === 'html' ? 'text/html' : format === 'markdown' ? 'text/markdown' : 'application/pdf';
+    const ext = format === 'html' ? 'html' : format === 'markdown' ? 'md' : 'pdf';
+
+    const checksumSha256 = createHash('sha256').update(buffer).digest('hex');
     const documentId = `doc_${randomUUID()}`;
     const record: TeacherSuiteDocumentRecord = {
       documentId,
       ownerCsuid: owner.csuid,
       workspaceId: owner.workspace.workspaceId,
-      provenance,
+      provenance: built.provenance,
       documentType: input.documentType,
       sourceEntityId: input.sourceEntityId,
-      sourceVersion,
-      title,
-      subject,
-      classGrade,
-      topic,
-      mimeType: 'application/pdf',
-      storageObjectKey: `teachers-suite/${owner.workspace.workspaceId}/${input.documentType}/${documentId}.pdf`,
+      sourceVersion: built.sourceVersion,
+      title: built.title,
+      subject: built.subject,
+      classGrade: built.classGrade,
+      topic: built.topic,
+      languageCode: built.languageCode,
+      writingDirection: built.writingDirection,
+      mimeType,
+      storageObjectKey: `teachers-suite/${owner.workspace.workspaceId}/${input.documentType}/${documentId}.${ext}`,
       checksumSha256,
-      byteLength: pdfBuffer.byteLength,
+      byteLength: buffer.byteLength,
       createdAt: new Date(nowMs).toISOString()
     };
 
-    this.documents.set(documentId, { record, buffer: pdfBuffer });
+    this.documents.set(documentId, { record, buffer });
     this.recordContentAudit({
       eventType: 'document_exported',
       actorCsuid: owner.csuid,
       targetWorkspaceId: owner.workspace.workspaceId,
       targetTenantId: null,
       outcome: 'allowed',
-      reasonCode: 'PDF_EXPORTED',
-      details: `Exported ${input.documentType} PDF '${documentId}' (${pdfBuffer.byteLength} bytes, sha256:${checksumSha256.slice(0, 12)}).`
+      reasonCode: `DOCUMENT_EXPORTED_${format.toUpperCase()}`,
+      details: `Exported ${input.documentType} '${input.sourceEntityId}' as ${format.toUpperCase()} (${built.languageCode}/${built.writingDirection}).`
     });
-    return { document: { ...record }, pdfBuffer };
+    return { document: { ...record }, buffer };
+  }
+
+  exportDocumentPdf(
+    sessionToken: string,
+    input: {
+      documentType: 'lesson_note' | 'f16_lecture_note' | 'f17_teaching_guide';
+      sourceEntityId: string;
+      nowMs?: number;
+    }
+  ): { document: TeacherSuiteDocumentRecord; pdfBuffer: Buffer } {
+    const { document, buffer } = this.exportDocumentFormatted(sessionToken, {
+      ...input,
+      format: 'pdf'
+    });
+    return { document, pdfBuffer: buffer };
   }
 
   listMyDocuments(

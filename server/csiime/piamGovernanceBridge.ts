@@ -18,9 +18,14 @@
  *  - Approval expiry & single-use consumption via `PiamVerificationAdapter`.
  */
 
+import { randomBytes } from 'node:crypto';
+import type { CloudRunIsolation, DatabaseIsolation } from '../../packages/shared-types/src/csiime';
 import {
+  assertAutomatedPiamAuthorizationValid,
   assertPiamApprovalMatchesContract,
   evaluatePiamApprovalRequirement,
+  type PiamAutomatedAuthorizationRequest,
+  type PiamAutomatedAuthorizationResult,
   type PiamGovernanceAction,
   type PiamOperationRiskDecision,
   type PiamVerificationAdapter,
@@ -73,6 +78,8 @@ export interface PiamAuthorizationEvaluationInput {
   readonly planHash: string;
   readonly policyVersion: string;
   readonly destructive?: boolean;
+  readonly cloudRunIsolation?: CloudRunIsolation | null;
+  readonly databaseIsolation?: DatabaseIsolation | null;
   readonly standaloneSchoolProvisioning?: boolean;
   readonly privilegedIamModification?: boolean;
   readonly requestedRoles?: readonly string[];
@@ -80,6 +87,7 @@ export interface PiamAuthorizationEvaluationInput {
   readonly approvalBoundPlanHash?: string | null;
   readonly approvalExpiresAt?: string | null;
   readonly authorizationId?: string | null;
+  readonly automatedAuthNonce?: string | null;
   readonly nowMs?: number;
 }
 
@@ -93,6 +101,8 @@ export interface PiamAuthorizationEvaluationResult {
     | 'PIAM_UNAVAILABLE'
     | 'EXPIRED'
     | 'PLAN_MODIFIED';
+  readonly authorizationMode: 'automated_piam' | 'human_approval_piam' | 'denied';
+  readonly automatedAuthorizationVerified: boolean;
   readonly policyVersionVerified: boolean;
   readonly principalVerified: boolean;
   readonly serviceIdentityVerified: boolean;
@@ -135,6 +145,7 @@ export class CsIimePiamGovernanceAdapter {
   private readonly piamAdapter: PiamVerificationAdapter;
   private readonly governance: CsIimeAuthorizationGovernance | null;
   private readonly expectedPolicyVersion: string;
+  private readonly usedAutomatedNonces = new Set<string>();
 
   constructor(options?: {
     piamAdapter?: PiamVerificationAdapter;
@@ -305,6 +316,8 @@ export class CsIimePiamGovernanceAdapter {
         authorized: false,
         decisionId,
         status: 'DENIED',
+        authorizationMode: 'denied',
+        automatedAuthorizationVerified: false,
         policyVersionVerified,
         principalVerified,
         serviceIdentityVerified,
@@ -323,12 +336,151 @@ export class CsIimePiamGovernanceAdapter {
       };
     }
 
-    // 9. Approval binding & expiry checks when human approval is required
+    // 9. Automated PIAM authorization path (DISTINCT from human approval!)
+    //    NEVER treat absence of humanApprovalRequired as verified authorization or approval.
+    //    Always require an authenticated, verifiable PIAM assertion with evidence & replay protection.
     if (!humanApprovalRequired) {
+      if (!this.piamAdapter.verifyAutomatedAuthorization) {
+        return {
+          authorized: false,
+          decisionId,
+          status: 'PIAM_UNAVAILABLE',
+          authorizationMode: 'denied',
+          automatedAuthorizationVerified: false,
+          policyVersionVerified,
+          principalVerified,
+          serviceIdentityVerified,
+          permissionsVerified,
+          resourceAuthorized,
+          environmentAuthorized,
+          riskDecision,
+          humanApprovalRequired: false,
+          approvalVerified: false,
+          approvalId: null,
+          approverIdentity: null,
+          piamEvidenceReference: null,
+          piamEvidenceHash: null,
+          reasons: ['PIAM_AUTOMATED_AUTH_UNAVAILABLE: Configured PIAM adapter does not support authenticated automated authorization verification.'],
+          evaluatedAt
+        };
+      }
+
+      const nonce = (input.automatedAuthNonce ?? '').trim() || randomBytes(16).toString('hex');
+      if (this.usedAutomatedNonces.has(nonce)) {
+        return {
+          authorized: false,
+          decisionId,
+          status: 'DENIED',
+          authorizationMode: 'denied',
+          automatedAuthorizationVerified: false,
+          policyVersionVerified,
+          principalVerified,
+          serviceIdentityVerified,
+          permissionsVerified,
+          resourceAuthorized,
+          environmentAuthorized,
+          riskDecision,
+          humanApprovalRequired: false,
+          approvalVerified: false,
+          approvalId: null,
+          approverIdentity: null,
+          piamEvidenceReference: null,
+          piamEvidenceHash: null,
+          reasons: ['PIAM_AUTOMATED_AUTH_REPLAYED: Authorization nonce has already been consumed.'],
+          evaluatedAt
+        };
+      }
+
+      const autoReq: PiamAutomatedAuthorizationRequest = {
+        executionId: input.executionId,
+        contractHash: input.planHash,
+        operation: String(input.action),
+        principal: input.principal.userId,
+        serviceIdentity: input.serviceIdentity,
+        requiredPermissions: input.requiredPermissions,
+        targetProjectId: input.targetProjectId,
+        targetResource: input.targetResource,
+        tenantId: input.tenantId,
+        schoolId: input.schoolId ?? null,
+        environment: input.targetEnvironment,
+        cloudRunIsolation: input.cloudRunIsolation ?? null,
+        databaseIsolation: input.databaseIsolation ?? null,
+        policyVersion: input.policyVersion,
+        expiresAt: new Date(nowMs + 300_000).toISOString(),
+        nonce
+      };
+
+      let autoRes: PiamAutomatedAuthorizationResult;
+      try {
+        autoRes = await this.piamAdapter.verifyAutomatedAuthorization(autoReq);
+      } catch (err: unknown) {
+        return {
+          authorized: false,
+          decisionId,
+          status: 'PIAM_UNAVAILABLE',
+          authorizationMode: 'denied',
+          automatedAuthorizationVerified: false,
+          policyVersionVerified,
+          principalVerified,
+          serviceIdentityVerified,
+          permissionsVerified,
+          resourceAuthorized,
+          environmentAuthorized,
+          riskDecision,
+          humanApprovalRequired: false,
+          approvalVerified: false,
+          approvalId: null,
+          approverIdentity: null,
+          piamEvidenceReference: null,
+          piamEvidenceHash: null,
+          reasons: [err instanceof Error ? err.message : 'PIAM_UNAVAILABLE'],
+          evaluatedAt
+        };
+      }
+
+      try {
+        assertAutomatedPiamAuthorizationValid(autoReq, autoRes, nowMs);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'PIAM_AUTOMATED_AUTH_DENIED';
+        const status =
+          msg === 'PIAM_UNAVAILABLE'
+            ? 'PIAM_UNAVAILABLE'
+            : msg === 'PIAM_AUTOMATED_AUTH_EXPIRED'
+              ? 'EXPIRED'
+              : 'DENIED';
+        return {
+          authorized: false,
+          decisionId,
+          status,
+          authorizationMode: 'denied',
+          automatedAuthorizationVerified: false,
+          policyVersionVerified,
+          principalVerified,
+          serviceIdentityVerified,
+          permissionsVerified,
+          resourceAuthorized,
+          environmentAuthorized,
+          riskDecision,
+          humanApprovalRequired: false,
+          approvalVerified: false,
+          approvalId: null,
+          approverIdentity: null,
+          piamEvidenceReference: autoRes.evidenceReference ?? null,
+          piamEvidenceHash: autoRes.evidenceHash ?? null,
+          reasons: [msg],
+          evaluatedAt
+        };
+      }
+
+      // Record nonce to prevent replay within this adapter lifetime
+      this.usedAutomatedNonces.add(nonce);
+
       return {
         authorized: true,
         decisionId,
         status: 'AUTHORIZED',
+        authorizationMode: 'automated_piam',
+        automatedAuthorizationVerified: true,
         policyVersionVerified,
         principalVerified,
         serviceIdentityVerified,
@@ -337,11 +489,12 @@ export class CsIimePiamGovernanceAdapter {
         environmentAuthorized,
         riskDecision,
         humanApprovalRequired: false,
-        approvalVerified: true,
-        approvalId: input.piamApprovalId ?? null,
+        // NEVER mark human approvalVerified=true on an automated path!
+        approvalVerified: false,
+        approvalId: null,
         approverIdentity: null,
-        piamEvidenceReference: null,
-        piamEvidenceHash: null,
+        piamEvidenceReference: autoRes.evidenceReference ?? null,
+        piamEvidenceHash: autoRes.evidenceHash ?? null,
         reasons: [],
         evaluatedAt
       };
@@ -354,6 +507,8 @@ export class CsIimePiamGovernanceAdapter {
         authorized: false,
         decisionId,
         status: 'APPROVAL_REQUIRED',
+        authorizationMode: 'denied',
+        automatedAuthorizationVerified: false,
         policyVersionVerified,
         principalVerified,
         serviceIdentityVerified,
@@ -378,6 +533,8 @@ export class CsIimePiamGovernanceAdapter {
         authorized: false,
         decisionId,
         status: 'PLAN_MODIFIED',
+        authorizationMode: 'denied',
+        automatedAuthorizationVerified: false,
         policyVersionVerified,
         principalVerified,
         serviceIdentityVerified,
@@ -406,6 +563,8 @@ export class CsIimePiamGovernanceAdapter {
           authorized: false,
           decisionId,
           status: 'EXPIRED',
+          authorizationMode: 'denied',
+          automatedAuthorizationVerified: false,
           policyVersionVerified,
           principalVerified,
           serviceIdentityVerified,
@@ -463,6 +622,8 @@ export class CsIimePiamGovernanceAdapter {
         authorized: false,
         decisionId,
         status: 'PIAM_UNAVAILABLE',
+        authorizationMode: 'denied',
+        automatedAuthorizationVerified: false,
         policyVersionVerified,
         principalVerified,
         serviceIdentityVerified,
@@ -486,6 +647,8 @@ export class CsIimePiamGovernanceAdapter {
         authorized: false,
         decisionId,
         status: 'PIAM_UNAVAILABLE',
+        authorizationMode: 'denied',
+        automatedAuthorizationVerified: false,
         policyVersionVerified,
         principalVerified,
         serviceIdentityVerified,
@@ -518,6 +681,8 @@ export class CsIimePiamGovernanceAdapter {
         authorized: false,
         decisionId,
         status,
+        authorizationMode: 'denied',
+        automatedAuthorizationVerified: false,
         policyVersionVerified,
         principalVerified,
         serviceIdentityVerified,
@@ -540,6 +705,8 @@ export class CsIimePiamGovernanceAdapter {
       authorized: true,
       decisionId,
       status: 'AUTHORIZED',
+      authorizationMode: 'human_approval_piam',
+      automatedAuthorizationVerified: false,
       policyVersionVerified,
       principalVerified,
       serviceIdentityVerified,

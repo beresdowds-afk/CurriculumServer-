@@ -78,7 +78,8 @@ serviceIdentityPolicy:
     - scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - billing-payments-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
-    - payment-provider-provisioner-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - payment-prov-job-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - payment-provider-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - 797788066041-compute@developer.gserviceaccount.com
     - 797788066041@cloudbuild.gserviceaccount.com
 

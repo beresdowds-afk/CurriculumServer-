@@ -16,6 +16,8 @@ export type CsIimeExecutionState =
   | 'PLANNED'
   | 'VALIDATED'
   | 'AUTHORIZATION_PENDING'
+  | 'CLOUD_BUILD_APPROVAL_PENDING'
+  /** Legacy Migration 059 DB CHECK constraint alias for awaiting Cloud Build human approval. */
   | 'GITHUB_APPROVAL_PENDING'
   | 'APPROVED'
   | 'READY_TO_EXECUTE'
@@ -33,6 +35,32 @@ export type CsIimeExecutionState =
   | 'ROLLBACK_PENDING'
   | 'ROLLED_BACK'
   | 'CANCELLED';
+
+/**
+ * Authoritative two-dimensional school infrastructure isolation model.
+ * Valid matrix:
+ *   - shared    + central_supabase   -> shared_platform (no routine human approval after gates)
+ *   - dedicated + shared_cloudsql    -> standalone_level_1 (mandatory human approval)
+ *   - dedicated + dedicated_cloudsql -> standalone_level_2 (mandatory human approval)
+ *   - shared    + dedicated_cloudsql -> REJECTED (invalid architecture)
+ */
+export type CloudRunIsolation = 'shared' | 'dedicated';
+
+export type DatabaseIsolation = 'central_supabase' | 'shared_cloudsql' | 'dedicated_cloudsql';
+
+export type SchoolArchitectureClassification =
+  | 'shared_platform'
+  | 'standalone_level_1'
+  | 'standalone_level_2';
+
+export interface ValidatedArchitectureScope {
+  readonly cloudRunIsolation: CloudRunIsolation;
+  readonly databaseIsolation: DatabaseIsolation;
+  readonly databaseProvider: 'central_supabase_postgres' | 'shared_cloud_sql_allocation' | 'dedicated_cloud_sql_instance';
+  readonly architectureClassification: SchoolArchitectureClassification;
+  readonly isStandalone: boolean;
+  readonly requiresHumanApproval: boolean;
+}
 
 export type CsIimeExecutionClassification =
   | 'DIRECT_SHARED_EXECUTION'
@@ -96,10 +124,15 @@ export interface CsIimePolicyDecision {
   readonly operationType: CsIimeGovernedOperationType;
   readonly targetApplication: CsIimeTargetApplication;
   readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
+  readonly cloudRunIsolation?: CloudRunIsolation;
+  readonly databaseIsolation?: DatabaseIsolation;
+  readonly architectureClassification?: SchoolArchitectureClassification;
   readonly classification: CsIimeExecutionClassification;
   readonly allowed: boolean;
   readonly requiresGitHubWorkflow: boolean;
   readonly requiresCloudBuildTrigger?: boolean;
+  readonly requiresHumanApproval?: boolean;
+  readonly executionTier?: 'shared_automated' | 'standalone_human_approved' | 'privileged_human_approved' | 'destructive_tier_c' | 'blocked';
   readonly approvalPolicy: CsIimeApprovalPolicy;
   readonly curriculumServerProtected: boolean;
   readonly rationale: string;
@@ -120,6 +153,10 @@ export interface CsIimeExecutionContract {
     | 'GITHUB_GOVERNED_EXECUTION';
   readonly targetApplication: CsIimeTargetApplication;
   readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
+  readonly cloudRunIsolation?: CloudRunIsolation;
+  readonly databaseIsolation?: DatabaseIsolation;
+  readonly databaseProvider?: string;
+  readonly architectureClassification?: SchoolArchitectureClassification;
   readonly targetProjectId: string;
   readonly targetProjectOwnership: CsIimeProjectOwnershipScope;
   readonly region: string;
@@ -157,6 +194,9 @@ export interface CsIimeCloudBuildExecutionContractEnvelope {
     readonly region: string;
     readonly targetApplication: CsIimeTargetApplication;
     readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
+    readonly cloudRunIsolation?: CloudRunIsolation;
+    readonly databaseIsolation?: DatabaseIsolation;
+    readonly architectureClassification?: SchoolArchitectureClassification;
   };
   readonly tenantBinding: {
     readonly tenantId: string | null;
@@ -174,8 +214,10 @@ export interface CsIimeCloudBuildExecutionContractEnvelope {
   };
   readonly authorizationDecision: {
     readonly decision: 'APPROVED' | 'DENIED' | 'PENDING_HUMAN_APPROVAL';
+    readonly authorizationMode?: 'automated_piam' | 'human_approval_piam' | 'denied';
     readonly piamApprovalId: string;
     readonly piamVerified: boolean;
+    readonly automatedAuthorizationVerified?: boolean;
     readonly shellGovernanceVerified: boolean;
     readonly projectAuthorizationId: string | null;
   };
@@ -206,7 +248,20 @@ export interface CsIimeGitHubWorkflowRunRecord {
   readonly approvedByEnvironmentReviewer: string | null;
   readonly status:
     | 'DISPATCH_PENDING'
+    | 'CLOUD_BUILD_APPROVAL_PENDING'
+    /** Legacy Migration 059 DB CHECK constraint alias. */
     | 'GITHUB_APPROVAL_PENDING'
+    | 'READY_TO_EXECUTE'
+    | 'EXECUTING'
+    | 'VERIFYING'
+    | 'COMPLETED'
+    | 'FAILED'
+    | 'EXPIRED'
+    | 'REJECTED'
+    | 'MANUAL_RECOVERY_REQUIRED';
+  readonly cloudBuildStatus?:
+    | 'DISPATCH_PENDING'
+    | 'CLOUD_BUILD_APPROVAL_PENDING'
     | 'READY_TO_EXECUTE'
     | 'EXECUTING'
     | 'VERIFYING'

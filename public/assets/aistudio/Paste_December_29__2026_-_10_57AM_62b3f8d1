@@ -1,0 +1,1015 @@
+AI STUDIO MASTER REMEDIATION PROMPT
+
+Curriculum Server — Production Deployment Readiness, Canonical Database Migration Governance (097–107), Cloud Build Provenance, and SCME Commissioning Controls
+
+PROJECT: Curriculum Server
+GITHUB REPOSITORY: "beresdowds-afk/CurriculumServer-"
+AUTHORITATIVE BRANCH: "main"
+GCP PROJECT: "curious-subject-477114-e4"
+GCP REGION: "europe-west1"
+ARTIFACT REGISTRY: "curriculum-registry"
+EXECUTION MODE: Repository inspection, corrective implementation, automated validation and readiness reporting. Production deployment is separately gated and requires explicit human authorization.
+
+---
+
+1. YOUR MANDATE
+
+Act as the principal cloud infrastructure architect, PostgreSQL migration engineer, DevSecOps engineer, application security engineer and production-readiness auditor responsible for bringing the Curriculum Server repository to a verifiable production deployment state.
+
+Your assignment is to inspect the CURRENT GitHub repository, identify the actual implementation gaps, remediate them, execute all available safe validation procedures, and produce evidence demonstrating whether the repository is ready for production deployment.
+
+Do not assume that the previous inspection is still accurate.
+
+The repository may have changed since the last inspection. Start by retrieving the latest authoritative "main" branch and inspecting its actual contents.
+
+Repository:
+
+"https://github.com/beresdowds-afk/CurriculumServer-"
+
+The previous inspection identified the following concerns:
+
+1. Canonical migration registry appears to remain at "2026.12.25-m096", although migrations 097–107 now exist.
+2. Migrations 105 and 106 are requested for direct execution through "psql", potentially bypassing the canonical migration governance mechanism.
+3. Migration 107 is present but omitted from the proposed AI Studio deployment instructions.
+4. Manual Cloud Build submission may not establish trustworthy source-to-commit provenance.
+5. Deployment commands do not explicitly identify the intended deployment service account or manual execution context.
+6. The SCME commissioning process requires independently verifiable PIAM approval, not merely caller-supplied approval values.
+7. SCME database architecture must be reconciled with the approved dedicated-instance architecture.
+8. Production database, IAM, Cloud Build and Cloud Run conditions have not yet been independently verified.
+
+Treat these as investigation leads, not immutable facts. Verify each against the current repository.
+
+Your objective is to eliminate genuine implementation gaps without weakening existing security boundaries or inventing evidence of completed infrastructure work.
+
+2. NON-NEGOTIABLE GOVERNANCE RULES
+
+These rules apply throughout the assignment.
+
+2.1 Read before modifying
+
+Before changing any file:
+
+- Inspect the current implementation.
+- Identify the authoritative source of truth.
+- Trace relevant call paths and dependencies.
+- Identify existing tests.
+- Determine whether the requested functionality already exists.
+- Produce a concise proposed change list.
+
+Do not overwrite existing working implementations with simplified replacements.
+
+Do not introduce duplicate migration registries, duplicate deployment systems, or parallel authorization mechanisms.
+
+2.2 Production infrastructure protection
+
+You are authorized to inspect the repository and implement approved repository-level corrective changes.
+
+You are NOT authorized by this prompt to:
+
+- Apply migrations to the production Supabase database.
+- Modify production PostgreSQL schemas.
+- Deploy or update Cloud Run services.
+- Modify production IAM policies.
+- Change service-account permissions.
+- Create or replace production Cloud Build triggers.
+- Modify Secret Manager secrets or secret versions.
+- Create or modify Cloud SQL instances.
+- Provision new GCP infrastructure.
+- Commission SCME.
+- Change production traffic routing.
+
+These actions require separate, explicit human approval.
+
+Do not confuse a successful local test, a staging test, a CI build or a generated deployment command with production authorization.
+
+2.3 Preserve existing architecture
+
+Preserve the established architecture:
+
+- Cloud Build remains the exclusive production deployment authority.
+- GitHub remains the source repository, not an independent production deployment authority.
+- GitHub Actions must not become an alternative production deployment mechanism.
+- Supabase PostgreSQL remains the authoritative existing central Curriculum Server database allocation.
+- Supavisor transaction pooling remains the application runtime pooling arrangement.
+- Database migrations must use an appropriate direct or session-capable database connection.
+- The existing Cloud Run service identities must be preserved.
+- The unified backend must continue using "backend-runtime".
+- SCME must continue using "scme-runtime".
+- Curriculum Server and Curriculum Flow must retain their designated runtime identities.
+- SCME must remain internal-only.
+- Backend-to-SCME communication must use Google OIDC.
+- No frontend or school instance may receive direct access to SCME secrets or cryptographic keys.
+
+Do not introduce Cloud SQL as a replacement for the central Supabase database.
+
+SCME's dedicated Cloud SQL database architecture is a separate requirement and must not be confused with the central Curriculum Server database.
+
+2.4 No fabricated completion claims
+
+A requirement is not implemented merely because:
+
+- Documentation describes it.
+- A migration file exists.
+- A deployment YAML exists.
+- A test is present.
+- A service-account name appears in a configuration.
+- An approval reference is supplied.
+
+Every completion claim must be supported by actual repository evidence or an independently retrieved infrastructure result.
+
+---
+
+3. PHASE 1 — ESTABLISH THE AUTHORITATIVE REPOSITORY BASELINE
+
+Inspect the latest "main" branch.
+
+Record:
+
+- Repository name.
+- Branch.
+- Current HEAD commit SHA.
+- Commit timestamp.
+- Working-tree cleanliness, where applicable.
+- Latest migration filename and version.
+- Canonical migration registry version.
+- Cloud Build deployment configuration inventory.
+- Deployment trigger inventory.
+- Relevant package scripts.
+- Relevant automated tests.
+- Current unresolved repository changes.
+
+Inspect at least:
+
+"packages/shared-types/src/canonicalMigrationRegistry.ts"
+
+"src/db/migrations/"
+
+"scripts/verify-migrations-static.ts"
+
+"server/db/"
+
+"deploy/cloud-build/"
+
+"deploy/cloud-run/"
+
+"deploy/cloud-build/deployment-triggers.yaml"
+
+"scripts/cloudbuild/"
+
+"server/scme/"
+
+"apps/scme/"
+
+"package.json"
+
+"package-lock.json"
+
+Inspect any additional files needed to establish the actual execution path.
+
+Create:
+
+"docs/infrastructure/PRODUCTION_DEPLOYMENT_READINESS_BASELINE.md"
+
+This document must identify the actual repository state, not simply repeat this prompt.
+
+4. PHASE 2 — CANONICAL DATABASE MIGRATION GOVERNANCE
+
+This is a critical remediation.
+
+4.1 Inspect the complete migration chain
+
+Inspect all migrations from the established migration baseline through the latest migration.
+
+At minimum, investigate migrations:
+
+- 097 — Examination production readiness hardening.
+- 098 — Central AI Vertex production readiness.
+- 099 — F0/SIRAT/SCME security boundary.
+- 100 — CSUID and Teacher's Suite bridge.
+- 101 — F19 assignment/homework management.
+- 102 — ASAM/TDAA staff attendance.
+- 103 — CMAG educational content distribution.
+- 104 — ASAM outbox, TRCN and teacher-school association remediation.
+- 105 — Durable website and homepage management.
+- 106 — CS-IAM durable governance and policy store.
+- 107 — School administration and HR production readiness.
+
+Verify the exact filenames and actual contents.
+
+Do not assume that these migration descriptions accurately represent the final implementation.
+
+4.2 Repair the canonical migration registry
+
+The canonical registry must accurately represent the migrations actually supported by the repository.
+
+If the current registry terminates at migration 096, investigate why.
+
+Determine whether migrations 097–107 have been omitted from the registry, are intentionally managed through another authoritative mechanism, or have a separate registration process.
+
+Implement the correct reconciliation.
+
+Requirements:
+
+1. Preserve all existing historical migration definitions.
+2. Do not rewrite frozen migrations.
+3. Do not change historical checksums to make a discrepancy disappear.
+4. Register each valid new migration in the authoritative registry.
+5. Establish deterministic migration ordering.
+6. Ensure every migration has an unambiguous identity.
+7. Ensure migration checksums are calculated from the authoritative SQL representation.
+8. Detect duplicate migration versions.
+9. Detect missing migration files.
+10. Detect registry entries without corresponding files.
+11. Detect checksum mismatches.
+12. Reject migration downgrades or unexpected history rewrites.
+13. Ensure the migration runner recognizes migrations through the latest registered version.
+14. Update schema-version documentation and associated validation fixtures.
+
+If migrations 097–107 already have another authoritative registration mechanism, consolidate the governance model rather than creating a competing registry.
+
+4.3 Migration 105 verification
+
+Inspect:
+
+"src/db/migrations/105_durable_website_and_homepage_management.sql"
+
+Verify:
+
+- Website configuration schema.
+- Website version history.
+- Approval records.
+- Audit log.
+- Media asset metadata.
+- Tenant isolation.
+- Forced RLS.
+- Authorization helper dependencies.
+- Foreign-key integrity.
+- Appropriate indexes.
+- Append-only requirements where applicable.
+- Idempotency.
+- Compatibility with existing production schema.
+
+In particular, verify the existence and actual semantics of:
+
+"production.is_verified_control_plane_context()"
+
+"production.verified_authorization_context_kind()"
+
+"production.current_tenant_id()"
+
+Do not assume that a function exists because its name appears in the SQL.
+
+Verify its signature, security properties, grants and behavior.
+
+4.4 Migration 106 verification
+
+Inspect:
+
+"src/db/migrations/106_cs_iam_durable_governance_and_policy_store.sql"
+
+Verify:
+
+- Universal identity records.
+- Identity-to-domain links.
+- Durable identity policies.
+- Institutional custody records.
+- Revocation registry.
+- Identity audit events.
+- Security alerts.
+- Referential integrity.
+- Unique constraints.
+- Tenant and institutional boundaries.
+- Control-plane-only operations.
+- Forced RLS.
+- Least-privilege permissions.
+- Append-only audit behavior where required.
+
+Verify that CS-IAM cannot accidentally become an alternate authorization authority that bypasses the established verified authorization context.
+
+All policy decisions must preserve the existing trusted identity and authorization architecture.
+
+4.5 Migration 107 verification
+
+Inspect:
+
+"src/db/migrations/107_school_admin_and_hr_production_readiness.sql"
+
+Verify:
+
+- School-local role definitions.
+- Least-privilege role permissions.
+- No accidental Central IAM or platform-level privileges.
+- HR document quarantine states.
+- Retry scheduling metadata.
+- Staff lifecycle history.
+- Append-only audit requirements.
+- Forced RLS.
+- Tenant and school isolation.
+- Compatibility with the existing HR tables and role model.
+
+Verify that the new school administration roles cannot inherit unauthorized platform, SCME or central IAM capabilities.
+
+4.6 Migration execution mechanism
+
+The proposed AI Studio commands use:
+
+"psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ..."
+
+Do not accept this as the authoritative production migration process without investigation.
+
+Inspect the existing migration runner and determine whether it provides:
+
+- Transactional execution.
+- Advisory locking.
+- Migration-history reconciliation.
+- Checksum verification.
+- Duplicate execution protection.
+- Concurrency protection.
+- Failure handling.
+- Database compatibility checks.
+- Clear execution reporting.
+
+If these controls already exist, use and strengthen that mechanism.
+
+If they do not exist, implement them without creating a parallel migration system.
+
+Do not introduce nested transactions if the runner already manages migration transactions.
+
+Do not automatically mark a migration as applied merely because its tables exist.
+
+A production migration must not be considered successful without verifying the actual schema and migration-history state.
+
+4.7 Database compatibility testing
+
+The existing database architecture uses Supabase PostgreSQL.
+
+Preserve:
+
+- Runtime application pooling through Supavisor transaction pooling.
+- Existing application connection settings.
+- Direct/session-capable migration connectivity.
+- The established PostgreSQL compatibility requirements.
+
+Do not use the application's transaction-pooling connection for migration operations requiring session-level state or advisory-lock guarantees.
+
+Create a repeatable migration validation process against a disposable PostgreSQL environment matching the production PostgreSQL major version.
+
+Test:
+
+1. Fresh database migration.
+2. Existing-schema migration.
+3. Repeated migration execution.
+4. Failure midway through a migration.
+5. Recovery and retry.
+6. Checksum mismatch.
+7. Concurrent migration attempts.
+8. RLS enforcement.
+9. Tenant isolation.
+10. Authorization-helper enforcement.
+11. Migration-history consistency.
+
+Do not access production credentials to perform these tests.
+
+5. PHASE 3 — DEPLOYMENT SOURCE PROVENANCE
+
+The current deployment commands supply:
+
+"_COMMIT_SHA_OVERRIDE=${COMMIT_SHA}"
+
+This must not become an opportunity to deploy arbitrary local source while claiming it represents an approved GitHub commit.
+
+Inspect:
+
+"scripts/cloudbuild/deploymentHelpers.ts"
+
+All four deployment YAML files.
+
+The relevant Cloud Build triggers.
+
+The source acquisition and Docker build steps.
+
+5.1 Required provenance guarantees
+
+Implement a trustworthy process ensuring:
+
+1. The deployment source originates from the approved repository.
+2. The source commit is a full 40-character Git SHA.
+3. The source checkout corresponds exactly to the declared SHA.
+4. The checkout is clean.
+5. The declared SHA exists on the authoritative main branch.
+6. The submitted source cannot silently differ from the approved commit.
+7. The image is tagged with the verified full SHA.
+8. The deployment uses an immutable Artifact Registry digest.
+9. The deployed revision can be traced back to the verified commit.
+10. The build produces verifiable provenance evidence.
+
+Reject:
+
+- Short SHAs.
+- Arbitrary caller-supplied SHA values.
+- Dirty deployment workspaces.
+- Unverified local source archives.
+- Unverified branch identity.
+- Mutable "latest" image deployment.
+- Unverifiable source substitutions.
+
+A manual Cloud Build submission must not be able to impersonate a GitHub push trigger simply by supplying a branch-name substitution.
+
+5.2 Manual versus triggered builds
+
+Implement an explicit distinction between:
+
+- Authoritative main-branch trigger execution.
+- Approved manual deployment execution.
+- Non-production validation.
+- Dry-run execution.
+
+Manual execution must identify itself as manual.
+
+Do not default an unverified manual build to a trusted main-branch trigger context.
+
+The manual deployment process must still prove:
+
+- Correct source commit.
+- Correct deployment identity.
+- Required deployment approval.
+- Correct target service.
+- Correct artifact provenance.
+
+Do not weaken production branch restrictions to make manual builds easier.
+
+6. PHASE 4 — CLOUD BUILD DEPLOYMENT IDENTITY
+
+The intended deployment service account is:
+
+"curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+The intended runtime identities include:
+
+"backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+"scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+The established Curriculum Server and Curriculum Flow runtime identities must also be preserved.
+
+6.1 Verify deployment identity
+
+Inspect all deployment configurations and their actual identity-verification logic.
+
+Verify that the Cloud Build execution identity is independently established and cannot be overridden by an untrusted substitution.
+
+If the Cloud Build submit command needs an explicit "--service-account" argument, update the documented deployment instructions accordingly.
+
+Do not assume the service account exists or has adequate permissions.
+
+6.2 Least-privilege verification
+
+Inspect the expected IAM permissions for:
+
+- Artifact Registry.
+- Cloud Run deployment.
+- Service-account impersonation.
+- Secret Manager access.
+- Cloud Build execution.
+- Cloud SQL operations where applicable.
+- OIDC invocation.
+- Logging and build artifact access.
+
+Produce a permission matrix:
+
+Principal| Resource| Permission| Purpose
+curriculum-ci-deployer| Artifact Registry| Minimum required| Publish immutable images
+curriculum-ci-deployer| Cloud Run| Minimum required| Deploy approved services
+curriculum-ci-deployer| Runtime service accounts| Minimum required impersonation| Attach designated runtime identities
+backend-runtime| SCME| Authenticated invocation| Internal OIDC calls
+scme-runtime| SCME secrets and keys| Minimum required| SCME runtime operations
+
+Determine the actual minimum permissions from the implementation.
+
+Do not grant project-wide Editor, Owner or broad service-agent permissions.
+
+Do not create new identities merely to bypass a missing permission.
+
+Do not modify live IAM policies.
+
+7. PHASE 5 — FOUR DEPLOYMENT PIPELINE VALIDATION
+
+Inspect and validate:
+
+1. "deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml"
+2. "deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml"
+3. "deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml"
+4. "deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml"
+
+For each pipeline verify:
+
+- Correct project.
+- Correct region.
+- Correct Artifact Registry repository.
+- Correct service name.
+- Correct Dockerfile.
+- Correct build identity.
+- Correct runtime service account.
+- Correct ingress.
+- Correct authentication configuration.
+- Required secrets.
+- Source SHA verification.
+- Immutable image digest.
+- Build-time validation.
+- Health checks.
+- Deployment verification.
+- Failure handling.
+- Prevention of unintended changes to unrelated services.
+
+7.1 Unified Backend
+
+Preserve:
+
+- Internal ingress.
+- "backend-runtime" service account.
+- Existing secret bindings.
+- Existing environment configuration.
+- Required backend service functionality.
+
+Verify that the deployment cannot accidentally make the backend publicly accessible.
+
+7.2 Curriculum Server Control Plane
+
+Preserve its established frontend runtime identity and deployment configuration.
+
+Verify its compatibility with the newly introduced website management and CS-IAM governance functionality.
+
+Do not expose internal SCME credentials or privileged operations through frontend configuration.
+
+7.3 Curriculum Flow
+
+Preserve the established Curriculum Flow runtime identity and deployment configuration.
+
+Verify compatibility with the latest school administration, HR, attendance and curriculum functionality.
+
+Do not change existing service ingress or access settings without an independently established requirement and approval.
+
+7.4 Cross-service safety
+
+Verify that deploying one service cannot unintentionally:
+
+- Replace another service's runtime identity.
+- Change another service's ingress.
+- Remove existing secrets.
+- Change authentication settings.
+- Redirect traffic to an unverified revision.
+- Modify an unrelated Cloud Run service.
+
+8. PHASE 6 — SCME COMMISSIONING AND DATABASE ARCHITECTURE
+
+SCME must be treated as a separately commissioned security authority.
+
+Do not deploy SCME merely because its Dockerfile and deployment YAML exist.
+
+8.1 Database architecture
+
+The approved architecture requires:
+
+- A dedicated, independently secured Google Cloud SQL PostgreSQL instance exclusively for SCME.
+- No sharing with Curriculum Flow school databases.
+- No sharing with other EastForte products.
+- No substitution of the central Supabase allocation.
+- Restricted database roles.
+- Dedicated credentials.
+- Encrypted connections.
+- Appropriate backup and recovery arrangements.
+
+Inspect the current SCME implementation and commissioning gate.
+
+Determine whether the existing references to "curriculum-scme-postgres" represent the correct dedicated instance or an incompatible shared-core database arrangement.
+
+If the implementation conflicts with the approved architecture, correct the repository design and documentation.
+
+Do not provision the instance.
+
+Do not change live database resources.
+
+8.2 SCME security requirements
+
+Verify:
+
+- Internal-only Cloud Run ingress.
+- No unauthenticated invocation.
+- "scme-runtime" identity.
+- Backend-to-SCME Google OIDC.
+- Verified caller identity.
+- Restricted Secret Manager access.
+- KMS access restrictions.
+- No direct frontend access.
+- No school-instance access.
+- No fallback to Supabase.
+- Secure audit logging.
+- Database authorization.
+- Service-to-service failure handling.
+
+8.3 SCME commissioning approval
+
+Inspect:
+
+"server/scme/scmeCommissioningGate.ts"
+
+"deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml"
+
+The commissioning gate must not trust:
+
+- "_SCME_COMMISSIONING_APPROVED=true" by itself.
+- A caller-supplied approval reference.
+- An unverified database row.
+- An ordinary environment variable claiming approval.
+
+It must independently retrieve and verify the authoritative PIAM approval record using the established trusted authorization architecture.
+
+Verify:
+
+1. Approval authenticity.
+2. Approval issuer.
+3. Approver identity and authority.
+4. Approval scope.
+5. Approved environment and service.
+6. Approval validity.
+7. Revocation status.
+8. Approval evidence integrity.
+9. Replay protection.
+10. Deployment authorization as a separate control.
+
+Do not weaken the existing approval gate.
+
+If the PIAM integration is incomplete, implement the missing repository-side interfaces, fail-closed validation and tests.
+
+Do not fabricate an approval record.
+
+8.4 Commissioning checklist
+
+Establish an auditable checklist covering all 15 existing commissioning controls.
+
+Preserve the original controls if they already exist.
+
+Add any missing requirements without silently reducing the security standard.
+
+The commissioning report must identify:
+
+- PASS.
+- FAIL.
+- BLOCKED.
+- NOT VERIFIED.
+
+SCME deployment must remain blocked if any mandatory control is not satisfied.
+
+9. PHASE 7 — AUTOMATED TESTING AND VALIDATION
+
+Inspect the existing package scripts and CI configuration.
+
+Run all relevant existing tests.
+
+At minimum, establish validation for:
+
+Database
+
+- Canonical migration registry.
+- Migration checksum integrity.
+- Migration ordering.
+- PostgreSQL 17 compatibility.
+- Migrations 097–107.
+- RLS.
+- Tenant isolation.
+- Authorization helpers.
+- Migration failure recovery.
+
+Deployment
+
+- Cloud Build YAML syntax.
+- Substitution validation.
+- Source SHA verification.
+- Manual versus trigger context.
+- Deployment service-account verification.
+- Runtime identity preservation.
+- Immutable artifact digest.
+- Ingress preservation.
+- Secret preservation.
+- Cross-service deployment isolation.
+
+SCME
+
+- Commissioning gate.
+- PIAM approval verification.
+- Approval revocation.
+- Expired approval.
+- Invalid approval signature.
+- Wrong service or environment scope.
+- Missing approval.
+- OIDC identity validation.
+- Internal ingress.
+- No Supabase fallback.
+- Dedicated database enforcement.
+
+Application integration
+
+Verify the application code that consumes the newly introduced migrations.
+
+Do not settle for SQL syntax tests alone.
+
+Check the corresponding backend routes, services, data access layers, frontend integrations and authorization enforcement.
+
+If a test cannot run because infrastructure or credentials are unavailable, classify it as BLOCKED rather than PASS.
+
+Do not fabricate successful results.
+
+10. PHASE 8 — IMPLEMENTATION REQUIREMENTS
+
+After completing the inspection, prepare a minimal-diff corrective implementation.
+
+Do not make unrelated product changes.
+
+Do not rewrite entire subsystems unnecessarily.
+
+For every modification, record:
+
+- File path.
+- Original condition.
+- Identified defect.
+- Proposed correction.
+- Security implications.
+- Tests required.
+- Test results.
+
+Preserve backward compatibility unless a verified defect requires a controlled change.
+
+Do not remove historical migration files.
+
+Do not alter unrelated application functionality.
+
+Do not change production infrastructure.
+
+Where the repository contains existing implementation that already meets a requirement, retain it and report the supporting evidence.
+
+11. PHASE 9 — REQUIRED DOCUMENTATION
+
+Produce the following repository documents:
+
+A. Production deployment baseline
+
+"docs/infrastructure/PRODUCTION_DEPLOYMENT_READINESS_BASELINE.md"
+
+B. Migration reconciliation report
+
+"docs/infrastructure/CANONICAL_MIGRATION_GOVERNANCE_097_107.md"
+
+C. Deployment provenance and identity specification
+
+"docs/infrastructure/CLOUD_BUILD_SOURCE_PROVENANCE_AND_IDENTITY.md"
+
+D. SCME commissioning reconciliation
+
+"docs/infrastructure/SCME_COMMISSIONING_READINESS_RECONCILIATION.md"
+
+E. Production deployment runbook
+
+"docs/infrastructure/PRODUCTION_DEPLOYMENT_RUNBOOK.md"
+
+F. Final machine-readable readiness report
+
+"docs/infrastructure/production-deployment-readiness.json"
+
+The JSON report must contain:
+
+- Repository.
+- Branch.
+- Commit SHA.
+- Inspection timestamp.
+- Migration registry version.
+- Latest migration version.
+- Migration validation result.
+- Deployment pipeline validation results.
+- Source provenance result.
+- Deployment identity result.
+- Database compatibility result.
+- SCME commissioning result.
+- Outstanding blockers.
+- Explicit production authorization status.
+
+The report must distinguish repository validation from live infrastructure verification.
+
+12. PHASE 10 — CORRECT THE AI STUDIO DEPLOYMENT PROCEDURE
+
+The original proposed commands are reproduced below for reference.
+
+They are NOT pre-approved production commands.
+
+Original instructions:
+
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f src/db/migrations/105_durable_website_and_homepage_management.sql
+
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f src/db/migrations/106_cs_iam_durable_governance_and_policy_store.sql
+
+gcloud builds submit \
+  --project=curious-subject-477114-e4 \
+  --region=europe-west1 \
+  --config=deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml \
+  --substitutions="_EXECUTE_DEPLOY=true,_COMMIT_SHA_OVERRIDE=${COMMIT_SHA}"
+
+gcloud builds submit \
+  --project=curious-subject-477114-e4 \
+  --region=europe-west1 \
+  --config=deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml \
+  --substitutions="_EXECUTE_DEPLOY=true,_COMMIT_SHA_OVERRIDE=${COMMIT_SHA}"
+
+gcloud builds submit \
+  --project=curious-subject-477114-e4 \
+  --region=europe-west1 \
+  --config=deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml \
+  --substitutions="_EXECUTE_DEPLOY=true,_COMMIT_SHA_OVERRIDE=${COMMIT_SHA}"
+
+gcloud builds submit \
+  --project=curious-subject-477114-e4 \
+  --region=europe-west1 \
+  --config=deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml \
+  --substitutions="_EXECUTE_DEPLOY=true,_SCME_COMMISSIONING_APPROVED=true,_SCME_COMMISSIONING_APPROVAL_REF=<PIAM_APPROVAL_REF>,_COMMIT_SHA_OVERRIDE=${COMMIT_SHA}"
+
+After remediation, produce a corrected deployment runbook.
+
+The runbook must:
+
+1. Identify the approved commit SHA.
+2. Verify the clean source checkout.
+3. Verify the canonical migration registry.
+4. Include every migration required by the target application version, including 105, 106 and 107 where applicable.
+5. Use the authoritative migration runner.
+6. Verify the production database migration history before execution.
+7. Establish the correct migration connection.
+8. Specify the intended Cloud Build deployment service account.
+9. Identify manual execution context explicitly.
+10. Validate deployment approvals.
+11. Preserve all runtime identities.
+12. Preserve service ingress and existing secrets.
+13. Use immutable image digests.
+14. Include post-deployment health checks.
+15. Include failure and recovery procedures.
+
+Separate the runbook into:
+
+Stage A — Repository and CI validation
+
+Stage B — Database migration preparation
+
+Stage C — Database migration execution, requiring separate human approval
+
+Stage D — Unified Backend deployment, requiring separate human approval
+
+Stage E — Curriculum Server deployment, requiring separate human approval
+
+Stage F — Curriculum Flow deployment, requiring separate human approval
+
+Stage G — SCME commissioning and deployment, requiring independent PIAM approval and separate human authorization
+
+Do not place all deployment commands in a single executable script that bypasses the individual approval gates.
+
+Do not generate a dummy PIAM approval reference.
+
+13. PHASE 11 — FINAL READINESS CLASSIFICATION
+
+Use the following classifications.
+
+PASS
+
+The requirement has been implemented and its required validation has succeeded.
+
+FAIL
+
+A confirmed defect remains or a validation has failed.
+
+BLOCKED
+
+The requirement cannot be verified or completed because an external dependency, credential, infrastructure resource or approval is unavailable.
+
+NOT VERIFIED
+
+There is insufficient evidence to determine the actual state.
+
+Produce a table covering:
+
+Control| Required result
+Repository baseline| PASS
+Canonical migration registry through latest version| PASS
+Migrations 097–107 integrity| PASS
+Migration runner integrity| PASS
+PostgreSQL compatibility| PASS
+RLS and tenant isolation| PASS
+Backend deployment pipeline| PASS
+Curriculum Server deployment pipeline| PASS
+Curriculum Flow deployment pipeline| PASS
+Source provenance| PASS
+Cloud Build execution identity| PASS
+Runtime identity preservation| PASS
+Secret and ingress preservation| PASS
+SCME database architecture| PASS
+SCME OIDC| PASS
+SCME PIAM commissioning verification| PASS
+Production database readiness| PASS
+Production deployment authorization| Separately approved
+
+Do not declare production readiness while a mandatory control is FAIL, BLOCKED or NOT VERIFIED.
+
+Repository readiness and production authorization are different decisions.
+
+14. FINAL RESPONSE FORMAT
+
+When the work is complete, report:
+
+A. Repository state
+
+- Latest commit SHA.
+- Branch.
+- Whether the repository was clean.
+- Files inspected.
+- Files modified.
+
+B. Defects discovered
+
+List actual confirmed defects. Separate confirmed defects from risks that could not be verified.
+
+C. Corrective changes
+
+For every changed file, explain the exact correction.
+
+D. Test evidence
+
+List:
+
+- Commands executed.
+- Test suites executed.
+- Number of tests passed.
+- Number failed.
+- Number blocked.
+- Relevant build outputs.
+
+E. Database migration status
+
+Explicitly report:
+
+- Latest registered migration.
+- Whether 097–107 are fully registered.
+- Whether 105–107 passed validation.
+- Whether the migration runner is authoritative.
+- Whether production database execution has occurred.
+
+F. Deployment status
+
+Report each of the four deployment pipelines independently.
+
+Do not claim a deployment succeeded merely because a build configuration passed validation.
+
+G. SCME status
+
+Report the dedicated database architecture, OIDC, PIAM verification, commissioning and deployment authorization independently.
+
+H. Outstanding blockers
+
+List every unresolved dependency, including external GCP or database verification.
+
+I. Production readiness verdict
+
+Choose one:
+
+- READY FOR HUMAN-APPROVED PRODUCTION EXECUTION.
+- NOT READY — REPOSITORY REMEDIATION REQUIRED.
+- NOT READY — EXTERNAL INFRASTRUCTURE VERIFICATION REQUIRED.
+- NOT READY — SCME COMMISSIONING REQUIRED.
+
+J. Recommended next action
+
+Provide the exact next action required, identifying whether it is repository work, staging validation, infrastructure verification or a separately authorized production operation.
+
+---
+
+15. COMPLETION STANDARD
+
+This assignment is not complete merely because files have been edited.
+
+It is complete only when:
+
+1. The actual repository has been inspected.
+2. Confirmed defects have been corrected.
+3. Migration governance is internally consistent.
+4. Migrations 097–107 have been reconciled and validated.
+5. Deployment provenance is trustworthy.
+6. Cloud Build execution identity is enforced.
+7. The three application deployment pipelines are independently validated.
+8. SCME retains its independent security and commissioning gates.
+9. Automated tests provide reproducible evidence.
+10. Documentation reflects the actual implementation.
+11. The final readiness report accurately identifies all outstanding blockers.
+
+Most importantly: do not deploy to production as part of this assignment.
+
+Prepare the repository and its deployment process for a separately authorized production execution.
+
+Do not represent proposed changes, untested code or unverified infrastructure as completed implementation.
+
+Proceed with the inspection first, then implement the smallest safe set of corrections, validate them and report the evidence.

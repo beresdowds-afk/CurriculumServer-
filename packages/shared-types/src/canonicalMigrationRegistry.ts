@@ -1,8 +1,8 @@
 /**
- * Authoritative Canonical Migration Dependency Registry (001–090)
+ * Authoritative Canonical Migration Dependency Registry (001–108)
  *
  * Single source of truth for:
- *  - Every historical SQL migration in src/db/migrations/ (001 through 090)
+ *  - Every historical SQL migration in src/db/migrations/ (001 through 108)
  *  - Exact ownership across Platform Foundation, F0–F15 canonical features,
  *    F15 Campus Logistics child capabilities, Central Shared Services, and Control Plane engines
  *  - Baseline vs feature-specific classification
@@ -12,7 +12,7 @@
  * INVARIANT:
  *  Both src/data/canonicalSchoolFeatureCatalog.ts and server/cfipre/canonical15FeatureManifest.ts
  *  MUST derive their feature/child-capability migration arrays from this registry so zero divergence
- *  is structurally possible. Historical migration files 001–090 are NEVER edited.
+ *  is structurally possible. Historical migration files 001–096 are NEVER edited.
  */
 
 import type {
@@ -49,7 +49,7 @@ export interface CanonicalMigrationEntry {
   readonly postgresql17Compatible: boolean;
 }
 
-export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.25-m096';
+export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.29-m108';
 
 export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = [
   {
@@ -1495,6 +1495,186 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     childCapabilities: [],
     centralServices: ['central_textbooks'],
     dependsOnVersions: [15, 16, 55, 90],
+    postgresql17Compatible: true
+  },
+  {
+    version: 97,
+    filename: '097_examination_production_readiness_hardening.sql',
+    purpose: 'School-instance test & examination management production readiness hardening: unified question formats and lifecycle constraints on instance question bank items',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'question_bank_assessment',
+    features: ['question_bank_assessment', 'secure_cbt'],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 98,
+    filename: '098_central_ai_vertex_production_readiness.sql',
+    purpose: 'Central Gemini / Vertex AI production readiness hardening: platform emergency shutdown, school AI activation caps, concurrency-safe quota reservation/settlement ledger, billing separation, and Forced RLS hardening',
+    scope: 'central_shared_service',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'central_ai_gateway',
+    features: [],
+    childCapabilities: [],
+    centralServices: ['central_ai_gateway'],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 99,
+    filename: '099_f0_sirat_scme_security_boundary.sql',
+    purpose: 'F0/SIRAT and SCME security boundary integration: durable control-plane workload identity bindings and per-school commissioning state ledger prohibiting references to SCME dedicated database',
+    scope: 'control_plane_governance',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'f0_scme_security_boundary',
+    features: ['school_instance_iam'],
+    childCapabilities: [],
+    centralServices: ['central_iam'],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 100,
+    filename: '100_csuid_and_teachers_suite_bridge.sql',
+    purpose: 'Portable CSUID universal identity, school membership links, TRCN verification registry, 1:1 Teacher Suite ownership bridge & transfers, and F18 student lecture note publication tables with Forced RLS',
+    scope: 'central_shared_service',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'csuid_teachers_suite_bridge',
+    features: ['school_instance_iam', 'lesson_planning_delivery'],
+    childCapabilities: [],
+    centralServices: ['central_iam'],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 101,
+    filename: '101_f19_assignment_homework_management.sql',
+    purpose: 'F19 curriculum-aware assignment & homework management tables with Forced RLS, isolated marking schemes, CMag WhatsApp delivery outbox, and immutable submission hashing',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'assignment_homework_management',
+    features: ['question_bank_assessment', 'lesson_planning_delivery'],
+    childCapabilities: [],
+    centralServices: ['central_messaging'],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 102,
+    filename: '102_asam_tdaa_staff_attendance.sql',
+    purpose: 'Automated Staff Attendance Management (ASAM) & Twin-Device Attendance Assurance (TDAA): policy configs, multi-campus geofences, twin-device registry & pairings, signed event ledger, workstation sessions, exeats, and fraud signals',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'asam_tdaa_staff_attendance',
+    features: ['attendance_punctuality', 'cf_hr'],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [5, 31, 39, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 103,
+    filename: '103_cmag_educational_content_distribution.sql',
+    purpose: 'CMAG Educational Content Distribution (ECD): student/guardian destination registry, NDPA consent records, distribution batches, recipient jobs, hashed secure links, and revocation audit ledger with Forced RLS',
+    scope: 'central_shared_service',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'central_messaging',
+    features: ['school_communications', 'parent_guardian_engagement'],
+    childCapabilities: [],
+    centralServices: ['central_messaging'],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 104,
+    filename: '104_remediation_asam_outbox_trcn_and_teacher_school_association.sql',
+    purpose: 'ASAM durable state snapshots, device nonces, attendance outbox events with Forced RLS, plus control-plane teacher-school employment associations and TRCN verification evidence',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'asam_tdaa_staff_attendance',
+    features: ['attendance_punctuality', 'cf_hr'],
+    childCapabilities: [],
+    centralServices: ['central_iam'],
+    dependsOnVersions: [5, 79, 92, 100, 102],
+    postgresql17Compatible: true
+  },
+  {
+    version: 105,
+    filename: '105_durable_website_and_homepage_management.sql',
+    purpose: 'Durable landing page & website management engine: website configurations, version records, approvals, audit logs, and media assets with Forced RLS and REVOKE ALL FROM PUBLIC',
+    scope: 'central_shared_service',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'website_management',
+    features: ['school_instance_iam'],
+    childCapabilities: [],
+    centralServices: ['central_custom_domain_whitelabel'],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 106,
+    filename: '106_cs_iam_durable_governance_and_policy_store.sql',
+    purpose: 'Universal CS-IAM durable governance & policy store: universal identities, domain links, identity policies, institutional custodies, revocation registry, and audit events restricted to verified control-plane context',
+    scope: 'control_plane_governance',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'central_iam_governance',
+    features: ['school_instance_iam'],
+    childCapabilities: [],
+    centralServices: ['central_iam'],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 107,
+    filename: '107_school_admin_and_hr_production_readiness.sql',
+    purpose: 'School Administration & HR production readiness: additive columns for school identity/branding/approvals and append-only production.staff_lifecycle_history with Forced RLS, prevent_tenant_column_change, and immutability trigger',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'school_administration_hr',
+    features: ['school_administration', 'cf_hr'],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [5, 79, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 108,
+    filename: '108_asam_tdaa_device_onboarding_qr_commissioning_and_reconciliation.sql',
+    purpose: 'ASAM/TDAA automatic device onboarding, OTP references, explicit location consents, QR workstation commissioning transactions, and device reassignment ledger with Forced RLS and REVOKE ALL FROM PUBLIC',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'asam_tdaa_staff_attendance',
+    features: ['attendance_punctuality', 'cf_hr'],
+    childCapabilities: [],
+    centralServices: ['central_iam'],
+    dependsOnVersions: [5, 79, 92, 102, 104],
     postgresql17Compatible: true
   }
 ];

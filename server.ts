@@ -10246,7 +10246,10 @@ app.use('/api/v1', cmagEcdRouters.secureLinkRouter);
 const f19Runtime = createF19Runtime({ seedDemoSchool: true });
 app.use('/api/v1', createF19Router(f19Runtime));
 
-const asamRuntime = createAsamRuntime({ seedDemoSchool: true });
+const asamRuntime = createAsamRuntime({
+  pool: postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+  seedDemoSchool: !postgresRuntime.configured || process.env.SEED_DEMO_ASAM !== 'false',
+});
 app.use('/api/v1', createAsamRouter(asamRuntime));
 
 // -------------------------------------------------------------

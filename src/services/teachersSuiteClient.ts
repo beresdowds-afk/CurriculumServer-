@@ -27,6 +27,7 @@ import type {
   TeacherSuiteWorkspaceRecord,
   TeacherTrcnVerificationRecord
 } from '../../packages/shared-types/src/teachersSuite';
+import type { LanguageCapabilityRecord } from '../../packages/shared-types/src/multilingualCurriculum';
 
 const SESSION_STORAGE_KEY = 'cs_teachers_suite_f0_session_v1';
 
@@ -140,6 +141,13 @@ export const teachersSuiteClient = {
       token: ''
     });
     return res.plans;
+  },
+
+  async listLanguages(): Promise<LanguageCapabilityRecord[]> {
+    const res = await apiRequest<{ languages: LanguageCapabilityRecord[] }>('/api/v1/teachers-suite/languages', {
+      token: ''
+    });
+    return res.languages;
   },
 
   async register(input: {
@@ -288,6 +296,7 @@ export const teachersSuiteClient = {
     title: string;
     learningObjectives: string[];
     contentMarkdown: string;
+    languageCode?: string;
   }): Promise<TeacherPersonalLessonNoteRecord> {
     const res = await apiRequest<{ lessonNote: TeacherPersonalLessonNoteRecord }>(
       '/api/v1/teachers-suite/lesson-notes',
@@ -378,11 +387,12 @@ export const teachersSuiteClient = {
 
   async exportDocumentPdf(
     documentType: 'lesson_note' | 'f16_lecture_note' | 'f17_teaching_guide',
-    sourceEntityId: string
+    sourceEntityId: string,
+    format: 'pdf' | 'html' | 'markdown' = 'pdf'
   ): Promise<TeacherSuiteDocumentRecord> {
     const res = await apiRequest<{ document: TeacherSuiteDocumentRecord }>('/api/v1/teachers-suite/documents/export', {
       method: 'POST',
-      body: { documentType, sourceEntityId }
+      body: { documentType, sourceEntityId, format }
     });
     return res.document;
   },

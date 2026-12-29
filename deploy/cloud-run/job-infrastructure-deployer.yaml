@@ -1,4 +1,6 @@
 # STATUS: PENDING HUMAN APPROVAL — Independent Cloud Run Job Manifest: Infrastructure Deployer
+# Deployer SA: infra-deployer-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Runtime SA:  job-infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:

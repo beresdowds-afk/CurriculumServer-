@@ -95,6 +95,29 @@ function createApprovingPiamAdapter(options?: {
         evidenceReference: `piam-ev-${req.approvalId}`,
         evidenceHash: 'e'.repeat(64)
       };
+    },
+    async verifyAutomatedAuthorization(req) {
+      return {
+        status: 'authorized',
+        verifier: 'test-piam-automated-verifier',
+        executionId: req.executionId,
+        contractHash: req.contractHash,
+        operation: req.operation,
+        principal: req.principal,
+        serviceIdentity: req.serviceIdentity,
+        targetProjectId: req.targetProjectId,
+        targetResource: req.targetResource,
+        environment: req.environment,
+        cloudRunIsolation: req.cloudRunIsolation ?? null,
+        databaseIsolation: req.databaseIsolation ?? null,
+        policyVersion: req.policyVersion,
+        expiresAt: req.expiresAt,
+        nonce: req.nonce,
+        replayed: false,
+        signatureVerified: true,
+        evidenceReference: `piam-auto-ev-${req.executionId}`,
+        evidenceHash: 'f'.repeat(64)
+      };
     }
   };
 }

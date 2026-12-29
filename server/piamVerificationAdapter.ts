@@ -564,14 +564,75 @@ export class PostgresPiamApprovalConsumptionStore implements PiamApprovalConsump
   }
 }
 
+export type PiamAutomatedAuthorizationStatus =
+  | 'authorized'
+  | 'denied'
+  | 'unavailable'
+  | 'expired'
+  | 'replayed'
+  | 'invalid';
+
+export interface PiamAutomatedAuthorizationRequest {
+  readonly executionId: string;
+  readonly contractHash: string;
+  readonly operation: string;
+  readonly principal: string;
+  readonly serviceIdentity: string;
+  readonly requiredPermissions: readonly string[];
+  readonly targetProjectId: string;
+  readonly targetResource: string;
+  readonly tenantId: string | null;
+  readonly schoolId: string | null;
+  readonly environment: 'ci' | 'staging' | 'production';
+  readonly cloudRunIsolation: 'shared' | 'dedicated' | null;
+  readonly databaseIsolation: 'central_supabase' | 'shared_cloudsql' | 'dedicated_cloudsql' | null;
+  readonly policyVersion: string;
+  readonly expiresAt: string;
+  readonly nonce: string;
+}
+
+export interface PiamAutomatedAuthorizationResult {
+  readonly status: PiamAutomatedAuthorizationStatus;
+  readonly verifier?: string;
+  readonly executionId?: string;
+  readonly contractHash?: string;
+  readonly operation?: string;
+  readonly principal?: string;
+  readonly serviceIdentity?: string;
+  readonly targetProjectId?: string;
+  readonly targetResource?: string;
+  readonly environment?: string;
+  readonly cloudRunIsolation?: 'shared' | 'dedicated' | null;
+  readonly databaseIsolation?: 'central_supabase' | 'shared_cloudsql' | 'dedicated_cloudsql' | null;
+  readonly policyVersion?: string;
+  readonly expiresAt?: string;
+  readonly nonce?: string;
+  readonly replayed?: boolean;
+  readonly signatureVerified?: boolean;
+  readonly evidenceReference?: string;
+  readonly evidenceHash?: string;
+  readonly reason?: string;
+}
+
 export interface PiamVerificationAdapter {
   verifyAndConsume(request: PiamVerificationRequest): Promise<PiamVerificationResult>;
+  verifyAutomatedAuthorization?(request: PiamAutomatedAuthorizationRequest): Promise<PiamAutomatedAuthorizationResult>;
   checkHealth?(): Promise<PiamHealthCheckResult>;
 }
 
 export class UnavailablePiamVerificationAdapter implements PiamVerificationAdapter {
   async verifyAndConsume(_request: PiamVerificationRequest): Promise<PiamVerificationResult> {
     return { status: 'unavailable', verifier: 'unconfigured', reason: 'PIAM_UNAVAILABLE' };
+  }
+
+  async verifyAutomatedAuthorization(
+    _request: PiamAutomatedAuthorizationRequest
+  ): Promise<PiamAutomatedAuthorizationResult> {
+    return {
+      status: 'unavailable',
+      verifier: 'unconfigured',
+      reason: 'PIAM_AUTOMATED_AUTH_UNAVAILABLE'
+    };
   }
 
   async checkHealth(): Promise<PiamHealthCheckResult> {
@@ -927,6 +988,91 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
   }
 
   /**
+   * Authenticated automated PIAM authorization verification (distinct from human approval).
+   * Binds executionId, contractHash, operation, principal, serviceIdentity, permissions,
+   * targetProject/resource, tenant/school, environment, isolation pair, policyVersion,
+   * expiry, and replay-protection nonce.
+   */
+  async verifyAutomatedAuthorization(
+    request: PiamAutomatedAuthorizationRequest
+  ): Promise<PiamAutomatedAuthorizationResult> {
+    const authUrl = new URL(this.endpointUrl.toString());
+    authUrl.pathname = authUrl.pathname.replace(/\/verify(?:-and-consume)?\/?$/, '/authorize-automated');
+    const bodyJson = JSON.stringify(request);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetchImpl(authUrl.toString(), {
+        method: 'POST',
+        headers: this.buildHeaders(bodyJson, request.nonce),
+        body: bodyJson,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (res.status === 401 || res.status === 403 || res.status >= 500) {
+        return {
+          status: 'unavailable',
+          verifier: `http-piam:${this.endpointUrl.host}`,
+          reason: `PIAM_AUTOMATED_AUTH_HTTP_${res.status}`
+        };
+      }
+      const rawBody = await res.text();
+      const integrity = this.verifyResponseIntegrity(res, rawBody);
+      if (integrity.ok === false) {
+        return {
+          status: 'invalid',
+          verifier: `http-piam:${this.endpointUrl.host}`,
+          signatureVerified: false,
+          reason: integrity.reason
+        };
+      }
+      const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+      const status = String(parsed.status || 'invalid').trim() as PiamAutomatedAuthorizationStatus;
+      return {
+        status,
+        verifier: typeof parsed.verifier === 'string' ? parsed.verifier : `http-piam:${this.endpointUrl.host}`,
+        executionId: typeof parsed.executionId === 'string' ? parsed.executionId : undefined,
+        contractHash: typeof parsed.contractHash === 'string' ? parsed.contractHash : undefined,
+        operation: typeof parsed.operation === 'string' ? parsed.operation : undefined,
+        principal: typeof parsed.principal === 'string' ? parsed.principal : undefined,
+        serviceIdentity: typeof parsed.serviceIdentity === 'string' ? parsed.serviceIdentity : undefined,
+        targetProjectId: typeof parsed.targetProjectId === 'string' ? parsed.targetProjectId : undefined,
+        targetResource: typeof parsed.targetResource === 'string' ? parsed.targetResource : undefined,
+        environment: typeof parsed.environment === 'string' ? parsed.environment : undefined,
+        cloudRunIsolation:
+          parsed.cloudRunIsolation === 'shared' || parsed.cloudRunIsolation === 'dedicated'
+            ? parsed.cloudRunIsolation
+            : parsed.cloudRunIsolation === null
+              ? null
+              : undefined,
+        databaseIsolation:
+          parsed.databaseIsolation === 'central_supabase' ||
+          parsed.databaseIsolation === 'shared_cloudsql' ||
+          parsed.databaseIsolation === 'dedicated_cloudsql'
+            ? parsed.databaseIsolation
+            : parsed.databaseIsolation === null
+              ? null
+              : undefined,
+        policyVersion: typeof parsed.policyVersion === 'string' ? parsed.policyVersion : undefined,
+        expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : undefined,
+        nonce: typeof parsed.nonce === 'string' ? parsed.nonce : undefined,
+        replayed: parsed.replayed === true,
+        signatureVerified: parsed.signatureVerified === true || Boolean(this.responseSigningSecret),
+        evidenceReference: typeof parsed.evidenceReference === 'string' ? parsed.evidenceReference : undefined,
+        evidenceHash: typeof parsed.evidenceHash === 'string' ? parsed.evidenceHash : undefined,
+        reason: typeof parsed.reason === 'string' ? parsed.reason : undefined
+      };
+    } catch (err: unknown) {
+      clearTimeout(timer);
+      return {
+        status: 'unavailable',
+        verifier: `http-piam:${this.endpointUrl.host}`,
+        reason: err instanceof Error && err.name === 'AbortError' ? 'PIAM_TIMEOUT' : 'PIAM_NETWORK_ERROR'
+      };
+    }
+  }
+
+  /**
    * Non-consuming health probe suitable for readiness gates.
    */
   async checkHealth(): Promise<PiamHealthCheckResult> {
@@ -1086,5 +1232,92 @@ export function assertPiamApprovalMatchesContract(
     throw new Error(result.status === 'unavailable'
       ? 'PIAM_UNAVAILABLE'
       : `PIAM_APPROVAL_${(result.status || 'invalid').toUpperCase()}`);
+  }
+}
+
+/**
+ * Validates an automated PIAM authorization assertion strictly bound to execution,
+ * contract hash, operation, principal, service identity, target, environment,
+ * isolation pair, policy version, expiry, replay nonce, and auditable evidence.
+ */
+export function assertAutomatedPiamAuthorizationValid(
+  request: PiamAutomatedAuthorizationRequest,
+  result: PiamAutomatedAuthorizationResult | null | undefined,
+  nowMs: number = Date.now()
+): void {
+  if (!result || typeof result !== 'object') {
+    throw new Error('PIAM_AUTOMATED_AUTH_INVALID');
+  }
+  if (result.status === 'unavailable') {
+    throw new Error('PIAM_UNAVAILABLE');
+  }
+  if (result.status === 'replayed' || result.replayed === true) {
+    throw new Error('PIAM_AUTOMATED_AUTH_REPLAYED');
+  }
+  if (result.status === 'expired') {
+    throw new Error('PIAM_AUTOMATED_AUTH_EXPIRED');
+  }
+  if (result.expiresAt) {
+    const expMs = Date.parse(result.expiresAt);
+    if (!Number.isFinite(expMs) || expMs <= nowMs) {
+      throw new Error('PIAM_AUTOMATED_AUTH_EXPIRED');
+    }
+  } else {
+    throw new Error('PIAM_AUTOMATED_AUTH_EXPIRY_REQUIRED');
+  }
+  if (result.status !== 'authorized') {
+    throw new Error(`PIAM_AUTOMATED_AUTH_${(result.status || 'denied').toUpperCase()}`);
+  }
+  if (result.signatureVerified === false) {
+    throw new Error('PIAM_AUTOMATED_AUTH_SIGNATURE_INVALID');
+  }
+  if (result.executionId !== request.executionId) {
+    throw new Error('PIAM_AUTOMATED_AUTH_EXECUTION_MISMATCH');
+  }
+  if (result.contractHash !== request.contractHash) {
+    throw new Error('PIAM_AUTOMATED_AUTH_CONTRACT_HASH_MISMATCH');
+  }
+  if (result.nonce !== request.nonce) {
+    throw new Error('PIAM_AUTOMATED_AUTH_NONCE_MISMATCH');
+  }
+  if (result.policyVersion !== request.policyVersion) {
+    throw new Error('PIAM_AUTOMATED_AUTH_POLICY_VERSION_MISMATCH');
+  }
+  if (result.operation !== undefined && result.operation !== request.operation) {
+    throw new Error('PIAM_AUTOMATED_AUTH_OPERATION_MISMATCH');
+  }
+  if (result.principal !== undefined && result.principal !== request.principal) {
+    throw new Error('PIAM_AUTOMATED_AUTH_PRINCIPAL_MISMATCH');
+  }
+  if (result.serviceIdentity !== undefined && result.serviceIdentity.toLowerCase() !== request.serviceIdentity.toLowerCase()) {
+    throw new Error('PIAM_AUTOMATED_AUTH_SERVICE_IDENTITY_MISMATCH');
+  }
+  if (result.targetProjectId !== undefined && result.targetProjectId !== request.targetProjectId) {
+    throw new Error('PIAM_AUTOMATED_AUTH_PROJECT_MISMATCH');
+  }
+  if (result.targetResource !== undefined && result.targetResource !== request.targetResource) {
+    throw new Error('PIAM_AUTOMATED_AUTH_RESOURCE_MISMATCH');
+  }
+  if (
+    request.cloudRunIsolation !== null &&
+    result.cloudRunIsolation !== undefined &&
+    result.cloudRunIsolation !== request.cloudRunIsolation
+  ) {
+    throw new Error('PIAM_AUTOMATED_AUTH_ISOLATION_MISMATCH');
+  }
+  if (
+    request.databaseIsolation !== null &&
+    result.databaseIsolation !== undefined &&
+    result.databaseIsolation !== request.databaseIsolation
+  ) {
+    throw new Error('PIAM_AUTOMATED_AUTH_ISOLATION_MISMATCH');
+  }
+  if (
+    !result.evidenceReference?.trim() ||
+    result.evidenceReference.length > 256 ||
+    !/^[A-Za-z0-9._:/-]+$/.test(result.evidenceReference) ||
+    !/^[0-9a-f]{64}$/.test(result.evidenceHash || '')
+  ) {
+    throw new Error('PIAM_AUTOMATED_AUTH_EVIDENCE_REQUIRED');
   }
 }

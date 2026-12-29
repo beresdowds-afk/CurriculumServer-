@@ -35,6 +35,7 @@ export const APPROVED_CLOUD_BUILD_CONFIGS: ReadonlySet<string> = new Set([
   'deploy/cloud-build/shell-script-governance-audit.cloudbuild.yaml',
   'deploy/cloud-build/validation.cloudbuild.yaml',
   'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml',
+  'deploy/cloud-build/csiime-shared-automated.cloudbuild.yaml',
   'deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml',
   'deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml',
   'deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml',

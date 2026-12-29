@@ -137,19 +137,27 @@ export function verifyCloudBuildPreflight(input) {
   const triggerContext = String(input.triggerContext ?? '').trim();
   const branch = String(input.branch ?? '').trim();
   const prNumber = String(input.prNumber ?? '').trim();
+  const requiresHumanApproval = input.requiresHumanApproval !== false;
   const approvalRequired = String(input.approvalRequired ?? '').trim() === 'true' || input.approvalRequired === true;
   const serviceAccount = String(input.serviceAccount ?? '').trim().toLowerCase();
 
   if (prNumber) {
     failures.push('Pull-request builds are prohibited from PIAM privileged governance coordination.');
   }
-  if (triggerContext !== 'manual_approved') {
-    failures.push('Only manual approval-gated Cloud Build triggers (manual_approved) are permitted.');
+  const allowedContexts = requiresHumanApproval
+    ? ['manual_approved']
+    : ['manual_approved', 'cloud_build_automated'];
+  if (!allowedContexts.includes(triggerContext)) {
+    failures.push(
+      requiresHumanApproval
+        ? 'Only manual approval-gated Cloud Build triggers (manual_approved) are permitted.'
+        : 'Only authorized Cloud Build trigger contexts (manual_approved or cloud_build_automated) are permitted.'
+    );
   }
   if (branch !== 'main' && branch !== 'refs/heads/main') {
     failures.push('The Cloud Build governance pipeline must run from protected main branch.');
   }
-  if (!approvalRequired) {
+  if (requiresHumanApproval && !approvalRequired) {
     failures.push('Native Cloud Build human approval (approvalRequired=true) is mandatory.');
   }
   if (serviceAccount && (serviceAccount.includes('vertex-express') || serviceAccount.includes('-runtime@'))) {
@@ -163,10 +171,17 @@ export function verifyCloudBuildPreflight(input) {
     error.code = 'PREFLIGHT_FAILED';
     throw error;
   }
-  return { status: 'passed', platform: 'cloud_build', branch: 'main', referenceVerified: 'format_only' };
+  return {
+    status: 'passed',
+    platform: 'cloud_build',
+    branch: 'main',
+    requiresHumanApproval,
+    referenceVerified: 'format_only'
+  };
 }
 
-export function verifyCloudBuildTriggerProtection(triggerConfig, expectedName) {
+export function verifyCloudBuildTriggerProtection(triggerConfig, expectedName, options = {}) {
+  const expectedApprovalRequired = options.expectedApprovalRequired !== false;
   const name = String(triggerConfig?.name ?? '').trim();
   const approvalRequired = triggerConfig?.approvalConfig?.approvalRequired === true;
   const hasPullRequest = Boolean(triggerConfig?.github?.pullRequest);
@@ -174,17 +189,17 @@ export function verifyCloudBuildTriggerProtection(triggerConfig, expectedName) {
 
   if (
     name !== expectedName ||
-    !approvalRequired ||
+    approvalRequired !== expectedApprovalRequired ||
     hasPullRequest ||
     !serviceAccount ||
     serviceAccount.includes('vertex-express') ||
     serviceAccount.includes('-runtime@')
   ) {
     throw new Error(
-      `Cloud Build trigger ${expectedName} is missing approvalConfig.approvalRequired=true, PR exclusion, or valid non-runtime serviceAccount.`
+      `Cloud Build trigger ${expectedName} is missing approvalConfig.approvalRequired=${String(expectedApprovalRequired)}, PR exclusion, or valid non-runtime serviceAccount.`
     );
   }
-  return { name: expectedName, approvalRequired: true, pullRequestBlocked: true };
+  return { name: expectedName, approvalRequired, pullRequestBlocked: true };
 }
 
 export function transitionState(from, to) {

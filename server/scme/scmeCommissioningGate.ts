@@ -80,6 +80,21 @@ export interface ScmeControlMappingEntry {
   readonly acceptanceCondition: string;
 }
 
+export const SCME_CANONICAL_DATABASE_TOPOLOGY = Object.freeze({
+  provider: 'GOOGLE_CLOUD_SQL',
+  engine: 'POSTGRES_17',
+  dedicatedInstanceName: 'curriculum-scme-postgres',
+  databaseName: 'curriculum_scme',
+  networkMode: 'private_ip_only',
+  sharedWithCentralSupabaseDb: false,
+  sharedWithSchoolInstances: false,
+  sharedWithEastForte: false,
+  legacyControlIdsRetainedForCompatibility: Object.freeze([
+    'GATE_01_DEDICATED_CLOUD_SQL_DB_ON_EXISTING_SHARED_CORE',
+    'GATE_12_SHARED_CORE_CONNECTION_POOL_BUDGET'
+  ])
+});
+
 export const SCME_GROUPED_DOCUMENTATION_CRITERIA: readonly {
   readonly groupId: ScmeGroupCriterionId;
   readonly title: string;
@@ -89,7 +104,7 @@ export const SCME_GROUPED_DOCUMENTATION_CRITERIA: readonly {
     groupId: 'GROUP_01',
     title: 'Dedicated Database Topology, Isolation Guard & Pool Budget',
     summary:
-      'Dedicated curriculum_scme database on shared Cloud SQL core, standalone school-instance separation guard, and bounded connection pool.'
+      'Dedicated curriculum_scme database on dedicated Cloud SQL PostgreSQL 17 instance curriculum-scme-postgres (private_ip_only, isolated from Supabase/school instances), standalone school-instance separation guard, and bounded connection pool.'
   },
   {
     groupId: 'GROUP_02',
@@ -113,7 +128,7 @@ export const SCME_GROUPED_DOCUMENTATION_CRITERIA: readonly {
     groupId: 'GROUP_05',
     title: 'SCME Schema Migrations Applied & Verified',
     summary:
-      'Dedicated SCME schema migrations applied against curriculum_scme without modifying canonical platform migrations 001–090.'
+      'Dedicated SCME schema migrations applied against curriculum_scme on curriculum-scme-postgres without modifying canonical platform migrations 001–108.'
   },
   {
     groupId: 'GROUP_06',
@@ -148,10 +163,10 @@ export const SCME_CONTROL_TO_GROUP_MAPPING: readonly ScmeControlMappingEntry[] =
     groupTitle: SCME_GROUPED_DOCUMENTATION_CRITERIA[0].title,
     category: 'DATABASE',
     verificationKind: 'LIVE_AUTHENTICATED_EVIDENCE',
-    requiredEvidence: 'Signed Cloud SQL database inspection evidence for curriculum_scme on existing shared core',
+    requiredEvidence: 'Signed Cloud SQL database inspection evidence for curriculum_scme on dedicated instance curriculum-scme-postgres (private_ip_only; control ID retained for backward compatibility)',
     trustedVerificationSource: 'GCP Cloud SQL Admin API via Cloud Build / CS-IIME verifier',
     piamApprovalRequired: false,
-    acceptanceCondition: 'Authenticated live evidence confirms dedicated curriculum_scme database exists with ADR topology'
+    acceptanceCondition: 'Authenticated live evidence confirms dedicated curriculum_scme database exists on dedicated PG17 instance curriculum-scme-postgres (never shared with Supabase or school instances)'
   },
   {
     controlId: 'GATE_02_DEDICATED_NON_OWNER_SCME_ROLE',
@@ -274,7 +289,7 @@ export const SCME_CONTROL_TO_GROUP_MAPPING: readonly ScmeControlMappingEntry[] =
     requiredEvidence: 'Static repository inspection of curriculum-scme-service.yaml pool & scaling limits',
     trustedVerificationSource: 'Repository static validator (STRUCTURALLY_VALIDATED)',
     piamApprovalRequired: false,
-    acceptanceCondition: 'PG_POOL_MAX <= 3 and maxScale <= 6 (total <= 18 shared-core connections) declared in Cloud Run manifest'
+    acceptanceCondition: 'PG_POOL_MAX <= 3 and maxScale <= 6 (total <= 18 bounded connections to curriculum-scme-postgres) declared in Cloud Run manifest'
   },
   {
     controlId: 'GATE_13_TENANT_CREDENTIAL_ISOLATION_TESTS_PASSED',
@@ -790,9 +805,9 @@ const LIVE_SCME_GATE_BINDINGS: Readonly<
     passedStage: 'EVIDENCE_AUTHENTICATED',
     unverifiedStage: 'DECLARED',
     defaultDetail:
-      'Dedicated database curriculum_scme on existing shared Cloud SQL core has no authenticated live inspection evidence.',
+      'Dedicated database curriculum_scme on dedicated Cloud SQL PG17 instance curriculum-scme-postgres has no authenticated live inspection evidence.',
     remediation:
-      'Provision curriculum_scme on the existing shared Cloud SQL instance and attach signed live inspection evidence.'
+      'Provision dedicated private-IP Cloud SQL PG17 instance curriculum-scme-postgres and database curriculum_scme via provision-scme-cloud-sql.cloudbuild.yaml (human-approved) and attach signed live inspection evidence.'
   },
   GATE_02_DEDICATED_NON_OWNER_SCME_ROLE: {
     expectedResourceTypes: ['cloud_sql_role', 'postgresql_role'],
@@ -1148,7 +1163,7 @@ export function evaluateScmeCommissioningGate(
     evidenceClassification: poolBudgetValid ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     commissioningStage: poolBudgetValid ? 'CONFIG_PRESENT' : 'DECLARED',
     detail: poolBudgetValid
-      ? `Shared-core DB pool budget structurally validated (PG_POOL_MAX=${poolMax}, maxScale=${maxScale}, total=${poolMax * maxScale}<=18).`
+      ? `Dedicated SCME DB pool budget structurally validated (PG_POOL_MAX=${poolMax}, maxScale=${maxScale}, total=${poolMax * maxScale}<=18).`
       : 'SCME Cloud Run manifest missing bounded PG_POOL_MAX (<=3) or maxScale (<=6).',
     remediation: poolBudgetValid ? undefined : 'Set PG_POOL_MAX <= 3 and maxScale <= 6 in curriculum-scme-service.yaml.'
   });

@@ -12,16 +12,49 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   query,
   serverTimestamp,
   setDoc,
   where,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
+const hasValidFirebaseConfig = Boolean(
+  firebaseConfig?.projectId &&
+    firebaseConfig?.apiKey &&
+    firebaseConfig?.firestoreDatabaseId &&
+    firebaseConfig.projectId !== 'remixed-project-id',
+);
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestoreClient(): Firestore {
+  const databaseId = firebaseConfig.firestoreDatabaseId;
+  if (typeof window === 'undefined') {
+    return getFirestore(app, databaseId);
+  }
+  try {
+    // Use long-polling in browser/iframe environments to prevent WebChannel
+    // streaming responses from stalling behind buffering proxies (10s timeout).
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: {
+          timeoutSeconds: 15,
+        },
+      },
+      databaseId,
+    );
+  } catch {
+    return getFirestore(app, databaseId);
+  }
+}
+
+export const db = createFirestoreClient();
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
@@ -84,11 +117,21 @@ let connectionChecked = false;
 export async function testConnection(): Promise<void> {
   if (connectionChecked) return;
   connectionChecked = true;
+  if (!hasValidFirebaseConfig) {
+    console.error('Please check your Firebase configuration.');
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const code = (error as { code?: string })?.code;
+    const message = error instanceof Error ? error.message : String(error);
+    // Reaching the backend with permission-denied confirms live connectivity & active rules.
+    if (code === 'permission-denied') return;
+    if (code === 'unavailable' || message.includes('the client is offline')) {
+      console.warn(
+        'Cloud Firestore is temporarily unreachable; operating in offline mode until connectivity resumes.',
+      );
     }
   }
 }

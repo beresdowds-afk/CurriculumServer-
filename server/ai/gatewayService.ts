@@ -30,9 +30,15 @@ import {
   resolveGeminiRuntimeConfig,
   type GeminiModelDescriptor
 } from './modelConfig';
-import { buildOrchestratedPrompt } from './promptOrchestrator';
+import {
+  buildOrchestratedPrompt,
+  extractLanguageContextFromPayload
+} from './promptOrchestrator';
 import { AiGatewayTrafficController } from './rateLimiter';
-import { validateAiResponse } from './responseValidator';
+import {
+  validateAiResponse,
+  validateMultilingualAiOutput
+} from './responseValidator';
 import {
   defaultAiRequestRouter,
   type IntelligentAiRequestRouter,
@@ -714,8 +720,18 @@ export class CentralAiGatewayService {
       }
     };
 
+    const resolvedLanguageContext = extractLanguageContextFromPayload(
+      envelope.payload || {},
+      envelope.languageContext
+    );
+
     try {
-      orchestrated = buildOrchestratedPrompt(taskType, envelope.payload || {}, schoolContext);
+      orchestrated = buildOrchestratedPrompt(
+        taskType,
+        envelope.payload || {},
+        schoolContext,
+        resolvedLanguageContext
+      );
     } catch (err) {
       await releaseReservationSafely('validation_failed');
       if (store) {
@@ -831,6 +847,7 @@ export class CentralAiGatewayService {
             softCapWarning: authResult.softCapWarning,
             bindingTokenCapSource: authResult.effectiveBudget?.bindingTokenCapSource ?? null,
             reservationId,
+            languageContext: resolvedLanguageContext,
             estimatedPromptTokens: estimatePromptReserveTokens(
               orchestrated.systemInstruction,
               orchestrated.contents
@@ -855,6 +872,23 @@ export class CentralAiGatewayService {
 
       const effectiveModelId = providerResult.effectiveModelId || routing.modelId;
       const rawValidated = validateAiResponse(routing.taskType, providerResult.rawText);
+      const isMultilingualRequest =
+        Boolean(envelope.languageContext) ||
+        resolvedLanguageContext.outputLanguage !== 'en' ||
+        routing.taskType === 'educational_translation' ||
+        routing.taskType === 'educational_transliteration';
+      const multilingualValidation =
+        routing.taskType === 'provisioning_recommend'
+          ? undefined
+          : validateMultilingualAiOutput(routing.taskType, rawValidated, resolvedLanguageContext, {
+              allowedTopicIds: Array.isArray((envelope.payload || {}).topicIds)
+                ? ((envelope.payload || {}).topicIds as unknown[]).map(String)
+                : undefined,
+              allowedObjectiveIds: Array.isArray((envelope.payload || {}).learningObjectiveIds)
+                ? ((envelope.payload || {}).learningObjectiveIds as unknown[]).map(String)
+                : undefined,
+              strictLanguageMismatch: isMultilingualRequest && resolvedLanguageContext.outputLanguage !== 'en'
+            });
       let validatedData = rawValidated as TData;
       if (rawValidated && typeof rawValidated === 'object' && !Array.isArray(rawValidated)) {
         const obj = rawValidated as Record<string, unknown>;
@@ -885,6 +919,14 @@ export class CentralAiGatewayService {
                 : q
             )
           } as TData;
+        } else if (
+          (routing.taskType === 'educational_translation' || routing.taskType === 'educational_transliteration') &&
+          multilingualValidation
+        ) {
+          validatedData = {
+            ...obj,
+            validationTier: multilingualValidation.validationTier
+          } as TData;
         }
       }
 
@@ -896,7 +938,7 @@ export class CentralAiGatewayService {
         capability: policy.capability,
         taskType: routing.taskType,
         tenantId: effectiveTenantId,
-        reviewRequired: routing.requiresTeacherReview,
+        reviewRequired: routing.requiresTeacherReview || Boolean(multilingualValidation?.requiresHumanLinguisticReview),
         readOnlyAdvisory: routing.readOnlyAdvisory,
         routing: {
           providerId: routing.providerId,
@@ -908,6 +950,8 @@ export class CentralAiGatewayService {
           latencyMs: providerResult.latencyMs
         },
         usage: providerResult.usage,
+        ...(isMultilingualRequest ? { languageContext: resolvedLanguageContext } : {}),
+        ...(multilingualValidation && isMultilingualRequest ? { multilingualValidation } : {}),
         data: validatedData,
         timestamp: new Date().toISOString()
       };

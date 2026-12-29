@@ -17,6 +17,11 @@ import type {
   F16LectureNoteRecord,
   TeacherPersonalLessonNoteRecord
 } from '../../packages/shared-types/src/teachersSuite';
+import type {
+  CurriculumLanguageAvailabilityStatus,
+  LanguageCode
+} from '../../packages/shared-types/src/multilingualCurriculum';
+import { centralLanguageRegistry } from '../curriculum/languageCapabilityRegistry';
 import { NERDC_SUBJECTS_DATABASE } from '../../src/data/nerdcDatabase';
 
 export interface ApprovedTextbookExtract {
@@ -101,6 +106,37 @@ function inferAcademicLevel(classGrade: string): string {
   return 'General Basic / Secondary Education';
 }
 
+function inferEducationLevelBucket(classGrade: string): 'primary' | 'jss' | 'sss' | 'unknown' {
+  const normalized = classGrade.trim().toLowerCase();
+  if (/primary|pry|basic\s*[1-6]/.test(normalized)) return 'primary';
+  if (/jss|junior\s+secondary|basic\s*[7-9]/.test(normalized)) return 'jss';
+  if (/sss|ss\s*[1-3]|senior\s+secondary/.test(normalized)) return 'sss';
+  return 'unknown';
+}
+
+function normalizeTermLabel(term?: string | null): string | null {
+  if (!term || !term.trim()) return null;
+  const lower = term.trim().toLowerCase();
+  if (/first|1st|term\s*1\b/.test(lower)) return 'Term 1';
+  if (/second|2nd|term\s*2\b/.test(lower)) return 'Term 2';
+  if (/third|3rd|term\s*3\b/.test(lower)) return 'Term 3';
+  return term.trim();
+}
+
+function isIndependentArabicLanguageQuery(subject: string, subjectLanguage?: LanguageCode): boolean {
+  const lower = subject.trim().toLowerCase();
+  if (/islamic\s+religious|irs\b/.test(lower)) return false;
+  return /\barabic\b|العربية/.test(lower) || subjectLanguage === 'ar';
+}
+
+function isNigerianIndigenousLanguageQuery(subject: string, subjectLanguage?: LanguageCode): 'yo' | 'ig' | 'ha' | null {
+  const lower = subject.trim().toLowerCase();
+  if (/\byoruba\b|èdè\s*yorùbá|ede\s*yoruba/.test(lower) || subjectLanguage === 'yo') return 'yo';
+  if (/\bigbo\b|asụsụ\s*igbo|asusu\s*igbo/.test(lower) || subjectLanguage === 'ig') return 'ig';
+  if (/\bhausa\b|harshen\s*hausa/.test(lower) || subjectLanguage === 'ha') return 'ha';
+  return null;
+}
+
 export interface ResolveCurriculumGroundingInput {
   filter: CurriculumRetrievalFilter;
   teacherLessonNote?: TeacherPersonalLessonNoteRecord | null;
@@ -115,13 +151,15 @@ export class CurriculumIntelligenceResolver {
     level: string;
     classes: string[];
     topicsCount: number;
+    subjectLanguage: LanguageCode;
   }> {
     return NERDC_SUBJECTS_DATABASE.map(subj => ({
       id: subj.id,
       name: subj.name,
       level: subj.level,
       classes: [...(subj.targetGrades || [])],
-      topicsCount: (subj.themes || []).reduce((sum, th) => sum + (th.topics?.length || 0), 0)
+      topicsCount: (subj.themes || []).reduce((sum, th) => sum + (th.topics?.length || 0), 0),
+      subjectLanguage: centralLanguageRegistry.inferSubjectLanguage(subj.name)
     }));
   }
 
@@ -133,7 +171,20 @@ export class CurriculumIntelligenceResolver {
     const subject = input.filter.subject.trim();
     const topic = input.filter.topic.trim();
     const subtopic = input.filter.subtopic?.trim() || null;
+    const term = normalizeTermLabel(input.filter.term);
     const academicLevel = input.filter.academicLevel?.trim() || inferAcademicLevel(classGrade);
+    const levelBucket = inferEducationLevelBucket(classGrade);
+
+    const langCtx = centralLanguageRegistry.resolveLanguageContext({
+      subjectLanguage: input.filter.subjectLanguage,
+      outputLanguage: input.filter.outputLanguage,
+      inputLanguage: input.filter.inputLanguage,
+      operation: input.filter.operation,
+      subjectName: subject
+    });
+    const subjectLanguage = langCtx.subjectLanguage || 'en';
+    const outputLanguage = langCtx.outputLanguage;
+    const writingDirection = langCtx.writingDirection || 'ltr';
 
     const missingSources: string[] = [];
     const conflictsDetected: string[] = [];
@@ -141,23 +192,111 @@ export class CurriculumIntelligenceResolver {
     const learningObjectives: string[] = [];
     const competencies: string[] = [];
 
-    // Precedence 1 & 2: Official NERDC Curriculum Requirements & Learning Objectives
-    const matchedSubject = NERDC_SUBJECTS_DATABASE.find(
-      s => s.name.toLowerCase() === subject.toLowerCase() || s.name.toLowerCase().includes(subject.toLowerCase())
-    );
+    const arabicQuery = isIndependentArabicLanguageQuery(subject, input.filter.subjectLanguage);
+    const indigenousLang = isNigerianIndigenousLanguageQuery(subject, input.filter.subjectLanguage);
+
+    let matchedSubject: (typeof NERDC_SUBJECTS_DATABASE)[number] | undefined;
+    let curriculumAvailabilityStatus: CurriculumLanguageAvailabilityStatus = 'missing_curriculum';
+    let isCombinedLanguageRecord = false;
+
+    if (arabicQuery) {
+      // Governance rule: NEVER treat Arabic Quranic/Hadith passages inside Islamic Religious Studies
+      // as proof of an independent official Arabic Language curriculum!
+      matchedSubject = NERDC_SUBJECTS_DATABASE.find(
+        s =>
+          /\barabic\b/i.test(s.name) &&
+          !/islamic\s+religious/i.test(s.name) &&
+          (levelBucket === 'unknown' || s.level === levelBucket)
+      );
+      if (!matchedSubject) {
+        curriculumAvailabilityStatus = 'missing_curriculum';
+        missingSources.push(
+          `No independent official ${educationAuthority} Arabic Language curriculum is indexed for ${classGrade}${term ? ` (${term})` : ''}. Arabic verses inside Islamic Religious Studies are excluded and NOT treated as a complete Arabic Language curriculum. No official syllabus codes or objectives were fabricated.`
+        );
+      } else {
+        curriculumAvailabilityStatus = 'official_independent';
+      }
+    } else if (indigenousLang) {
+      // Check for an independent language-specific subject first for the requested level;
+      // fall back honestly to combined `jss-nigerian-languages` ONLY for JSS 1-3!
+      const langDisplayName = indigenousLang === 'yo' ? 'Yoruba' : indigenousLang === 'ig' ? 'Igbo' : 'Hausa';
+      const independentMatch = NERDC_SUBJECTS_DATABASE.find(
+        s =>
+          s.id !== 'jss-nigerian-languages' &&
+          s.name.toLowerCase().includes(langDisplayName.toLowerCase()) &&
+          (levelBucket === 'unknown' || s.level === levelBucket)
+      );
+      if (independentMatch) {
+        matchedSubject = independentMatch;
+        curriculumAvailabilityStatus = 'official_independent';
+      } else if (levelBucket === 'jss' || levelBucket === 'unknown') {
+        matchedSubject = NERDC_SUBJECTS_DATABASE.find(s => s.id === 'jss-nigerian-languages');
+        if (matchedSubject) {
+          curriculumAvailabilityStatus = 'combined_multilingual_record';
+          isCombinedLanguageRecord = true;
+          missingSources.push(
+            `Independent official ${educationAuthority} ${langDisplayName} Language syllabus document for ${classGrade}${term ? ` (${term})` : ''} is not separately indexed; referencing combined record 'jss-nigerian-languages' (NIG-LANG-JSS) without fabricating an independent ${langDisplayName}-only official curriculum.`
+          );
+        }
+      } else {
+        curriculumAvailabilityStatus = 'missing_curriculum';
+        missingSources.push(
+          `No official ${educationAuthority} ${langDisplayName} Language curriculum is indexed for ${classGrade}${term ? ` (${term})` : ''} (${academicLevel}). Official syllabus acquisition is required; no official curriculum codes or learning objectives were fabricated.`
+        );
+      }
+    } else {
+      // Standard subject matching (English, French, Mathematics, Sciences, Humanities, etc.)
+      const levelFiltered = NERDC_SUBJECTS_DATABASE.filter(s =>
+        levelBucket === 'unknown' ? true : s.level === levelBucket
+      );
+      const findIn = (pool: typeof NERDC_SUBJECTS_DATABASE) =>
+        pool.find(s => s.name.toLowerCase() === subject.toLowerCase()) ||
+        pool.find(
+          s =>
+            s.name.toLowerCase().includes(subject.toLowerCase()) ||
+            subject.toLowerCase().includes(s.name.toLowerCase())
+        );
+
+      matchedSubject = findIn(levelFiltered);
+      // For language subjects like French, do NOT silently pull JSS French when Primary/SSS French is requested!
+      if (!matchedSubject && !/\bfrench\b/i.test(subject)) {
+        matchedSubject = findIn(NERDC_SUBJECTS_DATABASE);
+      }
+
+      if (matchedSubject) {
+        curriculumAvailabilityStatus =
+          matchedSubject.id === 'jss-nigerian-languages'
+            ? 'combined_multilingual_record'
+            : 'official_independent';
+        isCombinedLanguageRecord = matchedSubject.id === 'jss-nigerian-languages';
+      } else {
+        curriculumAvailabilityStatus = 'missing_curriculum';
+      }
+    }
+
     const allSubjectTopics = (matchedSubject?.themes || []).flatMap(th => th.topics || []);
-    const matchedTopic = allSubjectTopics.find(
-      t =>
-        t.title.toLowerCase().includes(topic.toLowerCase()) ||
-        topic.toLowerCase().includes(t.title.toLowerCase())
-    );
+    const termFilteredTopics = term
+      ? allSubjectTopics.filter(t => normalizeTermLabel(t.term) === term)
+      : allSubjectTopics;
+
+    const findMatchingTopic = (topics: typeof allSubjectTopics) =>
+      topics.find(
+        t =>
+          t.title.toLowerCase().includes(topic.toLowerCase()) ||
+          topic.toLowerCase().includes(t.title.toLowerCase()) ||
+          (t.subTopics || []).some(st => st.toLowerCase().includes(topic.toLowerCase()))
+      );
+
+    const matchedTopic = findMatchingTopic(termFilteredTopics) || findMatchingTopic(allSubjectTopics);
 
     if (matchedSubject) {
       citations.push({
         precedenceRank: 1,
         sourceType: 'official_curriculum_requirement',
         sourceId: matchedSubject.id,
-        title: `${matchedSubject.name} (${matchedSubject.level.toUpperCase()})`,
+        title: `${matchedSubject.name} (${matchedSubject.level.toUpperCase()})${
+          isCombinedLanguageRecord ? ' [Combined Multilingual Record]' : ''
+        }`,
         authority: educationAuthority,
         referenceCode: matchedSubject.code
       });
@@ -177,26 +316,24 @@ export class CurriculumIntelligenceResolver {
           authority: educationAuthority,
           referenceCode: `${matchedSubject.code}/${matchedTopic.id}`
         });
+        if (term && normalizeTermLabel(matchedTopic.term) !== term) {
+          missingSources.push(
+            `Requested ${term} topic entry for '${topic}' under '${matchedSubject.name}' (${classGrade}) was not found for ${term}; matched official topic '${matchedTopic.title}' is indexed under ${matchedTopic.term}.`
+          );
+        }
       } else {
         missingSources.push(
-          `Exact official NERDC topic record for '${topic}' under '${subject}' (${classGrade}) was not found in the local corpus; official subject-level curriculum standards applied without fabricating sub-codes.`
-        );
-        learningObjectives.push(
-          `Explain the core principles of ${topic} accurately for ${classGrade} learners in ${subject}.`,
-          `Apply ${topic} concepts to solve structured classroom and real-life problems.`
+          `Exact official ${educationAuthority} topic record for '${topic}' under '${subject}' (${classGrade}${term ? `, ${term}` : ''}) was not found in the local corpus; official subject-level standards applied without fabricating topic codes or official objectives.`
         );
       }
-    } else {
+    } else if (missingSources.length === 0) {
       missingSources.push(
-        `No official ${educationAuthority} syllabus entry found in local corpus for subject '${subject}' (${classGrade}); teacher review is mandatory and no official syllabus code was fabricated.`
-      );
-      learningObjectives.push(
-        `Understand and explain foundational concepts of ${topic} appropriate for ${classGrade}.`
+        `No official ${educationAuthority} syllabus entry found in local corpus for subject '${subject}' (${classGrade}${term ? `, ${term}` : ''}); teacher-created supplemental content may be drafted with explicit non-official labeling and zero fabricated syllabus codes.`
       );
     }
 
     // Precedence 3: Approved Textbooks
-    const isPrimary = /primary|pry|basic\s*[1-6]/i.test(classGrade);
+    const isPrimary = levelBucket === 'primary';
     const matchedTextbooks = APPROVED_NERDC_TEXTBOOK_CATALOG.filter(tb => {
       const subjectMatch =
         tb.subject.toLowerCase() === subject.toLowerCase() ||
@@ -279,6 +416,13 @@ export class CurriculumIntelligenceResolver {
       });
     }
 
+    const isOfficialResolved = Boolean(matchedSubject && matchedTopic);
+    const supplementalLabel = !matchedSubject
+      ? 'Teacher-Created Supplemental Material (Not Officially Approved Curriculum)'
+      : isCombinedLanguageRecord
+      ? 'Grounded in Combined NERDC Nigerian Languages Record — Pending Independent Language-Specific Official Syllabus'
+      : null;
+
     return {
       resolved: Boolean(matchedSubject),
       missingSources,
@@ -286,11 +430,33 @@ export class CurriculumIntelligenceResolver {
       country,
       educationAuthority,
       curriculum,
+      curriculumVersion: matchedSubject ? 'NERDC-2026-BASELINE' : 'UNAVAILABLE',
       academicLevel,
       classGrade,
+      term,
       subject,
       topic,
       subtopic,
+      subjectLanguage,
+      outputLanguage,
+      writingDirection,
+      curriculumAvailabilityStatus,
+      sourceApprovalStatus: isOfficialResolved
+        ? 'approved_published'
+        : matchedSubject
+        ? 'unverified_local_corpus'
+        : 'missing',
+      originalCurriculumDocument: matchedSubject
+        ? {
+            sourceId: matchedSubject.id,
+            code: matchedSubject.code,
+            title: matchedSubject.name,
+            officialSourceUrl: matchedSubject.officialSourceUrl,
+            isCombinedLanguageRecord
+          }
+        : null,
+      supplementalContentAllowed: true,
+      supplementalContentLabel: supplementalLabel,
       learningObjectives: Array.from(new Set(learningObjectives)),
       competencies: Array.from(new Set(competencies)),
       textbookReferences,
@@ -298,3 +464,4 @@ export class CurriculumIntelligenceResolver {
     };
   }
 }
+

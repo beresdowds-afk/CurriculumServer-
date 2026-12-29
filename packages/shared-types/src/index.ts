@@ -34,4 +34,5 @@ export * from './institutionalVerification';
 export * from './shellScriptGovernance';
 export * from './unifiedSchoolLifecycle';
 export * from './universalIdentity';
+export * from './multilingualCurriculum';
 

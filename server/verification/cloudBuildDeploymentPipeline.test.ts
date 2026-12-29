@@ -21,7 +21,8 @@ import {
   buildDeploymentAuditRecord,
   verifyCrossServiceIsolation,
   verifyPreservedRuntimeConfig,
-  verifyScmeAccessRestrictions
+  verifyScmeAccessRestrictions,
+  verifySourceProvenance
 } from '../../scripts/cloudbuild/deploymentHelpers.js';
 
 const REPO_ROOT = process.cwd();
@@ -553,4 +554,121 @@ test('Assignment 2 confirms all four retired GitHub deployment workflows are del
   assert.match(rootCloudBuild, /--no-allow-unauthenticated/);
   assert.match(rootCloudBuild, /get-iam-policy/);
   assert.match(rootCloudBuild, /allUsers\|allAuthenticatedUsers/);
+  const unapproved = assertDeploymentExecutionBoundary({
+    serviceName: 'unified-backend',
+    executionIdentity: CANONICAL_DEPLOYER_SA,
+    targetRuntimeServiceAccount: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].runtimeServiceAccount,
+    triggerContext: 'manual',
+    branchName: 'main',
+    commitSha: VALID_COMMIT_SHA,
+    executeDeploy: true,
+    manualDeployApproved: false,
+    approvalRef: 'UNSET'
+  });
+  assert.equal(unapproved.allowed, false);
+  assert.match(unapproved.violations.join(' '), /MANUAL_LIVE_DEPLOY_UNAPPROVED/);
+  assert.match(unapproved.violations.join(' '), /MANUAL_APPROVAL_REF_REQUIRED/);
+});
+
+test('All four deploy Cloud Build YAMLs prevent manual main_branch impersonation and verifySourceProvenance fails closed', () => {
+  for (const serviceName of ALL_MANAGED_APPLICATION_SERVICES) {
+    const yaml = readRepoFile(APPLICATION_DEPLOY_CONTRACTS[serviceName].cloudBuildConfigPath);
+    assert.match(yaml, /_TRIGGER_CONTEXT:\s*manual/, `${serviceName} must default _TRIGGER_CONTEXT to manual`);
+    assert.match(yaml, /_MANUAL_DEPLOY_APPROVED:\s*'false'/, `${serviceName} must default _MANUAL_DEPLOY_APPROVED to 'false'`);
+    assert.match(yaml, /_APPROVAL_REF:\s*UNSET/, `${serviceName} must default _APPROVAL_REF to UNSET`);
+    assert.doesNotMatch(yaml, /BRANCH="\$\{CB_BRANCH_NAME:-main\}"/, `${serviceName} must not default missing BRANCH_NAME to main`);
+    assert.match(yaml, /git status --porcelain/, `${serviceName} must verify clean git working tree when .git exists`);
+    assert.match(yaml, /git rev-parse HEAD/, `${serviceName} must verify git HEAD matches declared commit SHA`);
+  }
+
+  // Valid push-to-main trigger
+  assert.equal(
+    verifySourceProvenance({
+      triggerContext: 'main_branch',
+      branchName: 'main',
+      nativeCommitSha: VALID_COMMIT_SHA,
+      gitHeadCommitSha: VALID_COMMIT_SHA,
+      workspaceClean: true,
+      commitOnMainBranch: true,
+      executeDeploy: true
+    }).allowed,
+    true
+  );
+
+  // Reject manual impersonating main_branch without native COMMIT_SHA
+  const impersonation = verifySourceProvenance({
+    triggerContext: 'main_branch',
+    branchName: 'main',
+    nativeCommitSha: '',
+    commitShaOverride: VALID_COMMIT_SHA,
+    executeDeploy: true
+  });
+  assert.equal(impersonation.allowed, false);
+  assert.match(impersonation.violations.join(' '), /MAIN_TRIGGER_MISSING_NATIVE_SHA/);
+
+  // Reject short SHA
+  const shortSha = verifySourceProvenance({
+    triggerContext: 'manual',
+    branchName: 'main',
+    commitShaOverride: VALID_COMMIT_SHA.slice(0, 12),
+    executeDeploy: false
+  });
+  assert.equal(shortSha.allowed, false);
+  assert.match(shortSha.violations.join(' '), /MANUAL_INVALID_COMMIT_SHA/);
+
+  // Reject dirty workspace and HEAD mismatch and commit not on main
+  const dirtyMismatch = verifySourceProvenance({
+    triggerContext: 'manual',
+    branchName: 'main',
+    commitShaOverride: VALID_COMMIT_SHA,
+    gitHeadCommitSha: 'b'.repeat(40),
+    workspaceClean: false,
+    commitOnMainBranch: false,
+    executeDeploy: true,
+    manualDeployApproved: true,
+    approvalRef: 'CAB-2026-1229-01'
+  });
+  assert.equal(dirtyMismatch.allowed, false);
+  assert.match(dirtyMismatch.violations.join(' '), /GIT_HEAD_MISMATCH/);
+  assert.match(dirtyMismatch.violations.join(' '), /DIRTY_WORKSPACE_FORBIDDEN/);
+  assert.match(dirtyMismatch.violations.join(' '), /COMMIT_NOT_ON_MAIN/);
+
+  // Reject override mismatch against native SHA
+  const overrideMismatch = verifySourceProvenance({
+    triggerContext: 'main_branch',
+    branchName: 'main',
+    nativeCommitSha: VALID_COMMIT_SHA,
+    commitShaOverride: 'c'.repeat(40),
+    executeDeploy: true
+  });
+  assert.equal(overrideMismatch.allowed, false);
+  assert.match(overrideMismatch.violations.join(' '), /COMMIT_SHA_OVERRIDE_MISMATCH/);
+
+  // Reject manual live deploy with default placeholder approval ref
+  const badApprovalRef = verifySourceProvenance({
+    triggerContext: 'manual',
+    branchName: 'main',
+    commitShaOverride: VALID_COMMIT_SHA,
+    executeDeploy: true,
+    manualDeployApproved: true,
+    approvalRef: 'CLOUD_BUILD_NATIVE_APPROVAL'
+  });
+  assert.equal(badApprovalRef.allowed, false);
+  assert.match(badApprovalRef.violations.join(' '), /MANUAL_APPROVAL_REF_REQUIRED/);
+
+  // Allow explicitly approved clean manual live deploy on main
+  assert.equal(
+    verifySourceProvenance({
+      triggerContext: 'manual',
+      branchName: 'main',
+      commitShaOverride: VALID_COMMIT_SHA,
+      gitHeadCommitSha: VALID_COMMIT_SHA,
+      workspaceClean: true,
+      commitOnMainBranch: true,
+      executeDeploy: true,
+      manualDeployApproved: true,
+      approvalRef: 'CAB-2026-1229-01'
+    }).allowed,
+    true
+  );
 });

@@ -65,7 +65,8 @@ export type CsIamErrorCode =
   | 'CSIAM_CUSTODY_UNAUTHORIZED'
   | 'CSIAM_CUSTODY_CONFLICT'
   | 'CSIAM_DELEGATION_INVALID'
-  | 'CSIAM_ASSURANCE_INSUFFICIENT';
+  | 'CSIAM_ASSURANCE_INSUFFICIENT'
+  | 'CSIAM_SIGNING_SECRET_UNCONFIGURED';
 
 export class CsIamError extends Error {
   constructor(
@@ -169,10 +170,12 @@ export interface CsIamIdentityServiceOptions {
   auditBackend?: IServerAuditBackend;
   persistencePort?: CsIamPersistencePort;
   nowFn?: () => number;
+  failFastOnMissingSecret?: boolean;
 }
 
 export class CsIamIdentityService {
   private readonly signingSecret: string;
+  private readonly signingSecretConfigured: boolean;
   private readonly auditBackend?: IServerAuditBackend;
   private readonly persistencePort?: CsIamPersistencePort;
   private readonly nowFn: () => number;
@@ -202,16 +205,43 @@ export class CsIamIdentityService {
       options.signingSecret?.trim() ||
       process.env.CS_IAM_SIGNING_SECRET?.trim() ||
       process.env.CONTROL_PLANE_SECRET?.trim();
-    if (process.env.NODE_ENV === 'production' && (!envSecret || envSecret.length < 32)) {
-      throw new Error(
-        'CsIamIdentityService requires CS_IAM_SIGNING_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) in production.'
+    const hasValidSecret = Boolean(envSecret && envSecret.length >= 32);
+    const isProd = process.env.NODE_ENV === 'production';
+    const failFast = options.failFastOnMissingSecret ?? process.env.CS_IAM_FAIL_FAST_ON_BOOT === 'true';
+
+    if (isProd && !hasValidSecret) {
+      if (failFast) {
+        throw new Error(
+          'CsIamIdentityService requires CS_IAM_SIGNING_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) in production.'
+        );
+      }
+      console.error(
+        '[CS-IAM] Signing secret is not configured (fail-closed active): set CS_IAM_SIGNING_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) in production to enable CS-IAM token signing/verification.'
       );
+      this.signingSecretConfigured = false;
+      this.signingSecret = randomBytes(32).toString('hex');
+    } else {
+      this.signingSecretConfigured = true;
+      this.signingSecret = hasValidSecret ? envSecret! : randomBytes(32).toString('hex');
     }
-    this.signingSecret =
-      envSecret && envSecret.length >= 32 ? envSecret : randomBytes(32).toString('hex');
     this.auditBackend = options.auditBackend;
     this.persistencePort = options.persistencePort;
     this.nowFn = options.nowFn ?? (() => Date.now());
+  }
+
+  isSigningSecretConfigured(): boolean {
+    return this.signingSecretConfigured;
+  }
+
+  private requireSigningSecret(): string {
+    if (!this.signingSecretConfigured) {
+      throw new CsIamError(
+        'CSIAM_SIGNING_SECRET_UNCONFIGURED',
+        'CS-IAM token signing is unavailable until CS_IAM_SIGNING_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) is configured.',
+        503
+      );
+    }
+    return this.signingSecret;
   }
 
   private nowIso(): string {
@@ -946,11 +976,14 @@ export class CsIamIdentityService {
       issuedAt: new Date(nowMs).toISOString(),
       expiresAt: new Date(nowMs + ttlSec * 1000).toISOString()
     };
-    const signature = hmacSignBase64Url(JSON.stringify(payload), this.signingSecret);
+    const signature = hmacSignBase64Url(JSON.stringify(payload), this.requireSigningSecret());
     return { ...payload, signature };
   }
 
   verifySignedPolicyAssertion(assertion: SignedIdentityPolicyAssertion): { valid: boolean; reasonCode: string } {
+    if (!this.signingSecretConfigured) {
+      return { valid: false, reasonCode: 'POLICY_ASSERTION_SIGNING_UNCONFIGURED' };
+    }
     const { signature, ...payload } = assertion;
     const expected = hmacSignBase64Url(JSON.stringify(payload), this.signingSecret);
     if (!constantTimeEquals(signature || '', expected)) {
@@ -1023,7 +1056,7 @@ export class CsIamIdentityService {
     };
 
     const encoded = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
-    const sig = hmacSignBase64Url(encoded, this.signingSecret);
+    const sig = hmacSignBase64Url(encoded, this.requireSigningSecret());
     return { token: `${TOKEN_PREFIX}${encoded}.${sig}`, claims };
   }
 
@@ -1051,7 +1084,7 @@ export class CsIamIdentityService {
     }
     const encoded = body.slice(0, dotIdx);
     const providedSig = body.slice(dotIdx + 1);
-    const expectedSig = hmacSignBase64Url(encoded, this.signingSecret);
+    const expectedSig = hmacSignBase64Url(encoded, this.requireSigningSecret());
     if (!constantTimeEquals(providedSig, expectedSig)) {
       this.recordSecurityAlert({
         alertType: 'suspicious_token_use',

@@ -221,7 +221,7 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     deletionPolicy: 'PROTECTED — established live runtime identity.'
   },
   {
-    serviceAccountEmail: `payment-provider-provisioner-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+    serviceAccountEmail: `payment-prov-job-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
     category: 'job',
     lifecycleStatus: 'established_job_runtime',
     ownedWorkload: 'Cloud Run Job: curriculum-payment-provider-provisioner',
@@ -503,7 +503,7 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     {
       file: 'deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml',
       serviceName: 'curriculum-payment-provider-provisioner',
-      expectedSa: `payment-provider-provisioner-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`
+      expectedSa: `payment-prov-job-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`
     }
   ];
 

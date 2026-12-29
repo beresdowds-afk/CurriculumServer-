@@ -26,6 +26,12 @@ import {
   toCompatibleClassGradeAliases,
   type AuthoritativeCurriculumQuery
 } from './acquisition/curriculumAcquisitionTypes';
+import type {
+  CurriculumLanguageAvailabilityStatus,
+  LanguageCode,
+  WritingDirection
+} from '../../packages/shared-types/src/multilingualCurriculum';
+import { centralLanguageRegistry } from './languageCapabilityRegistry';
 
 /**
  * Decoupled Service Port exposed by Central Curriculum Retrieval Service to external
@@ -301,6 +307,111 @@ export class CurriculumRetrievalAdapter implements CurriculumRetrievalPort {
     query: AuthoritativeCurriculumQuery
   ) {
     return this.repo.getAuthoritativePublishedCurriculum(principal, query);
+  }
+
+  /**
+   * Language-aware authoritative retrieval over ONLY approved and published Central Curriculum records.
+   * Distinguishes independent language curricula from combined records and reports missing sources
+   * honestly without fabricating official learning objectives or syllabus codes.
+   */
+  async getLanguageAwareApprovedCurriculum(
+    principal: VerifiedTenantPrincipal,
+    query: AuthoritativeCurriculumQuery & {
+      subjectNameOrCode?: string;
+      subjectLanguage?: LanguageCode;
+      outputLanguage?: LanguageCode;
+      term?: string;
+    }
+  ): Promise<{
+    found: boolean;
+    subjectLanguage: LanguageCode;
+    outputLanguage: LanguageCode;
+    writingDirection: WritingDirection;
+    availabilityStatus: CurriculumLanguageAvailabilityStatus;
+    version: CurriculumVersionRecord | null;
+    subjects: CurriculumSubjectSummary[];
+    topics: CurriculumTopicRecord[];
+    sourceDocuments: CurriculumSourceDocumentRecord[];
+    missingSourceNotices: string[];
+  }> {
+    const langCtx = centralLanguageRegistry.resolveLanguageContext({
+      subjectLanguage: query.subjectLanguage,
+      outputLanguage: query.outputLanguage,
+      subjectName: query.subjectNameOrCode
+    });
+    const subjectLanguage = langCtx.subjectLanguage || 'en';
+    const outputLanguage = langCtx.outputLanguage;
+    const writingDirection = langCtx.writingDirection || 'ltr';
+    const missingSourceNotices: string[] = [];
+
+    try {
+      const res = await this.repo.getAuthoritativePublishedCurriculum(principal, query);
+      const isArabicQuery = subjectLanguage === 'ar' || /\barabic\b/i.test(query.subjectNameOrCode || '');
+      const filteredSubjects = isArabicQuery
+        ? res.subjects.filter(s => !/islamic\s+religious|irs/i.test(`${s.name} ${s.code}`))
+        : res.subjects;
+      const filteredTopics = query.term
+        ? res.topics.filter(t => t.term.toLowerCase() === query.term!.trim().toLowerCase())
+        : res.topics;
+
+      if (filteredSubjects.length === 0) {
+        missingSourceNotices.push(
+          `No approved and published ${subjectLanguage.toUpperCase()} subject curriculum found for '${query.subjectNameOrCode || 'requested subject'}' (${query.classGrade || 'requested class'}).`
+        );
+        return {
+          found: false,
+          subjectLanguage,
+          outputLanguage,
+          writingDirection,
+          availabilityStatus: 'missing_curriculum',
+          version: res.version,
+          subjects: [],
+          topics: [],
+          sourceDocuments: res.sourceDocuments,
+          missingSourceNotices
+        };
+      }
+
+      const isCombined = filteredSubjects.some(
+        s => s.code === 'NIG-LANG-JSS' || /nigerian\s+languages/i.test(s.name)
+      );
+      if (isCombined && ['yo', 'ig', 'ha'].includes(subjectLanguage)) {
+        missingSourceNotices.push(
+          `Authoritative subject matched combined NERDC Nigerian Languages record; independent ${subjectLanguage.toUpperCase()}-only curriculum document is not yet separately indexed.`
+        );
+      }
+
+      return {
+        found: true,
+        subjectLanguage,
+        outputLanguage,
+        writingDirection,
+        availabilityStatus: isCombined ? 'combined_multilingual_record' : 'official_independent',
+        version: res.version,
+        subjects: filteredSubjects,
+        topics: filteredTopics.length > 0 ? filteredTopics : res.topics,
+        sourceDocuments: res.sourceDocuments,
+        missingSourceNotices
+      };
+    } catch (err) {
+      missingSourceNotices.push(
+        err instanceof Error
+          ? err.message
+          : 'Approved and published curriculum source unavailable for the requested language and class.'
+      );
+      return {
+        found: false,
+        subjectLanguage,
+        outputLanguage,
+        writingDirection,
+        availabilityStatus: 'missing_curriculum',
+        version: null,
+        subjects: [],
+        topics: [],
+        sourceDocuments: [],
+        missingSourceNotices
+      };
+    }
   }
 }
 

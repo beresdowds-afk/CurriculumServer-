@@ -15,6 +15,7 @@ import {
 import { AiGatewayError, type AiProviderAdapter } from '../ai/types';
 import { CentralTextbookError } from './centralTextbookRepository';
 import type { ResolvedEffectiveTextbookPolicy } from '../../packages/shared-types/src/textbookGovernance';
+import type { LanguageMetadataContext } from '../../packages/shared-types/src/multilingualCurriculum';
 import type {
   CentralTextbookChapterRecord,
   CentralTextbookDetail,
@@ -102,6 +103,7 @@ export interface GenerateOutlineAdapterInput {
   resolvedPolicy?: ResolvedEffectiveTextbookPolicy;
   compiledSystemInstruction?: string;
   governedSystemInstruction?: string;
+  languageContext?: LanguageMetadataContext;
   correlationId?: string;
 }
 
@@ -124,6 +126,7 @@ export interface GenerateChapterSectionsAdapterInput {
   compiledSystemInstruction?: string;
   governedSystemInstruction?: string;
   remediationGuidance?: string;
+  languageContext?: LanguageMetadataContext;
   correlationId?: string;
 }
 
@@ -408,11 +411,16 @@ export class GeminiTextbookOperationalAdapter implements TextbookAiAdapter {
             capability: 'TEXTBOOK_GENERATION',
             taskType: 'textbook_outline',
             correlationId: input.correlationId,
+            ...(input.languageContext ? { languageContext: input.languageContext } : {}),
             payload:
               repairAttempt === 0
-                ? basePayload
+                ? {
+                    ...basePayload,
+                    ...(input.languageContext ? { languageContext: input.languageContext } : {})
+                  }
                 : {
                     ...basePayload,
+                    ...(input.languageContext ? { languageContext: input.languageContext } : {}),
                     governedSystemInstruction: `${basePayload.governedSystemInstruction || ''}\nREPAIR DIRECTIVE: Prior output failed strict JSON schema validation. Return ONLY valid JSON matching the exact outline schema with non-empty chapters, valid topicIds, and valid learningObjectiveIds from the supplied payload.`.trim()
                   }
           },
@@ -501,11 +509,16 @@ export class GeminiTextbookOperationalAdapter implements TextbookAiAdapter {
             capability: 'TEXTBOOK_GENERATION',
             taskType: 'textbook_chapter',
             correlationId: input.correlationId,
+            ...(input.languageContext ? { languageContext: input.languageContext } : {}),
             payload:
               repairAttempt === 0
-                ? basePayload
+                ? {
+                    ...basePayload,
+                    ...(input.languageContext ? { languageContext: input.languageContext } : {})
+                  }
                 : {
                     ...basePayload,
+                    ...(input.languageContext ? { languageContext: input.languageContext } : {}),
                     remediationGuidance: `${basePayload.remediationGuidance || ''}\nREPAIR DIRECTIVE: Prior output failed strict JSON schema validation. Return ONLY valid JSON with non-empty sections[], valid topicIds and learningObjectiveIds from the supplied payload, worked examples, practical activities, key vocabulary, and chapter revision exercises with answer guides.`.trim()
                   }
           },

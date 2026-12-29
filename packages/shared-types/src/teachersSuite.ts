@@ -9,6 +9,14 @@
  *  - Integrated Teacher's Suite independent PWA & Control Plane billing/entitlements
  */
 
+import type {
+  ContentValidationTier,
+  CurriculumLanguageAvailabilityStatus,
+  LanguageCode,
+  MultilingualOperation,
+  WritingDirection
+} from './multilingualCurriculum';
+
 export type ContentProvenanceOrigin = 'independent_personal' | 'school_instance';
 
 export type TeacherSuiteBillingCycle = 'term_4_months' | 'academic_session_12_months';
@@ -180,8 +188,13 @@ export interface CurriculumRetrievalFilter {
   academicLevel?: string;
   classGrade: string;
   subject: string;
+  term?: string;
   topic: string;
   subtopic?: string;
+  subjectLanguage?: LanguageCode;
+  outputLanguage?: LanguageCode;
+  inputLanguage?: LanguageCode;
+  operation?: MultilingualOperation;
 }
 
 export interface CurriculumGroundedContext {
@@ -191,11 +204,27 @@ export interface CurriculumGroundedContext {
   country: string;
   educationAuthority: string;
   curriculum: string;
+  curriculumVersion?: string;
   academicLevel: string;
   classGrade: string;
+  term?: string | null;
   subject: string;
   topic: string;
   subtopic: string | null;
+  subjectLanguage?: LanguageCode;
+  outputLanguage?: LanguageCode;
+  writingDirection?: WritingDirection;
+  curriculumAvailabilityStatus?: CurriculumLanguageAvailabilityStatus;
+  sourceApprovalStatus?: 'approved_published' | 'unverified_local_corpus' | 'missing';
+  originalCurriculumDocument?: {
+    sourceId: string;
+    code: string;
+    title: string;
+    officialSourceUrl?: string;
+    isCombinedLanguageRecord?: boolean;
+  } | null;
+  supplementalContentAllowed?: boolean;
+  supplementalContentLabel?: string | null;
   learningObjectives: string[];
   competencies: string[];
   textbookReferences: Array<{
@@ -221,6 +250,9 @@ export interface TeacherPersonalLessonNoteRecord {
   title: string;
   learningObjectives: string[];
   contentMarkdown: string;
+  languageCode?: LanguageCode;
+  writingDirection?: WritingDirection;
+  validationTier?: ContentValidationTier;
   status: 'draft' | 'approved';
   currentVersion: number;
   createdAt: string;
@@ -278,6 +310,10 @@ export interface F16LectureNoteRecord {
   subject: string;
   topic: string;
   subtopic: string | null;
+  languageCode?: LanguageCode;
+  subjectLanguage?: LanguageCode;
+  writingDirection?: WritingDirection;
+  validationTier?: ContentValidationTier;
   title: string;
   sections: F16LectureNoteSections;
   citations: CurriculumAuthorityCitation[];
@@ -345,6 +381,9 @@ export interface F17TeachingGuideRecord {
   subject: string;
   topic: string;
   subtopic: string | null;
+  languageCode?: LanguageCode;
+  writingDirection?: WritingDirection;
+  validationTier?: ContentValidationTier;
   title: string;
   durationMinutes: number;
   sections: F17TeachingGuideSections;
@@ -425,7 +464,9 @@ export interface TeacherSuiteDocumentRecord {
   subject: string;
   classGrade: string;
   topic: string;
-  mimeType: 'application/pdf' | 'text/markdown';
+  languageCode?: LanguageCode;
+  writingDirection?: WritingDirection;
+  mimeType: 'application/pdf' | 'text/markdown' | 'text/html';
   storageObjectKey: string;
   checksumSha256: string;
   byteLength: number;

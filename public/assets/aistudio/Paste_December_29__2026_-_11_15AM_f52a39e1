@@ -1,0 +1,1347 @@
+MASTER IMPLEMENTATION DIRECTIVE
+
+Curriculum Server — Governed Infrastructure, IAM, Cloud Build, Cloud Run Jobs, Curriculum Flow Deployment and SCME Security Architecture
+
+1. IMPLEMENTATION AUTHORITY AND OBJECTIVE
+
+You are working on the existing Curriculum Server repository.
+
+Your task is to perform a comprehensive but surgical implementation of the architectural corrections and deployment-governance improvements described in this directive.
+
+This is not a request to redesign the entire application, replace existing infrastructure, or introduce a new deployment architecture.
+
+It is a targeted correction and completion of the existing architecture.
+
+The objective is to ensure that:
+
+1. Routine application deployments can execute automatically following validated pushes to the "main" branch.
+2. Authorized shared-platform infrastructure operations execute automatically through governed Google Cloud Build pipelines.
+3. Standalone school infrastructure provisioning requires independently verified human approval before provisioning automation begins.
+4. Destructive infrastructure decommissioning remains subject to its separate Tier C approval and dual-control requirements.
+5. PIAM remains authoritative for authorization and role governance.
+6. CS-IIME remains the authoritative governed execution and orchestration framework.
+7. Cloud Build remains the authoritative build, image publication, and deployment execution platform.
+8. GitHub remains the source repository, not the production deployment executor.
+9. Cloud Run Jobs have independent deployment identities and their own runtime identities.
+10. Curriculum Flow has a correctly configured, reproducible, immutable-image deployment pipeline.
+11. SCME maintains its own isolated security, secret-management, and database boundary.
+12. All execution decisions are bound to immutable contracts, verified identities, policy checks, and auditable evidence.
+
+Do not weaken any existing security control to make automation easier.
+
+Do not introduce blanket human approval where the architecture explicitly permits governed automation.
+
+Do not introduce automatic execution where the architecture explicitly requires human approval.
+
+---
+
+2. FIRST: REPOSITORY DISCOVERY AND IMPLEMENTATION DISCIPLINE
+
+Before modifying anything:
+
+1. Inspect the current repository structure and branch.
+2. Read the existing implementation of every relevant file listed below.
+3. Inspect the existing tests and type definitions.
+4. Identify all callers of interfaces being changed.
+5. Identify duplicated, conflicting, obsolete, or contradictory policy implementations.
+6. Determine the smallest coherent set of changes that achieves the objectives.
+
+The repository's current implementation takes precedence over assumptions in this directive about line numbers or exact function signatures.
+
+Do not blindly overwrite files.
+
+Do not create duplicate services, duplicate interfaces, duplicate policy engines, or alternative deployment frameworks where an existing implementation can be corrected.
+
+Do not change unrelated product functionality.
+
+Preserve existing working application behaviour.
+
+Do not modify database migration files merely to avoid updating application code. Existing migration compatibility must be preserved unless a migration change is demonstrably necessary and separately justified.
+
+Do not remove existing untracked files or overwrite unrelated local work.
+
+The implementation must be type-safe, testable, and backward-compatible where compatibility is required.
+
+Where an interface must change, update all its callers, adapters, tests, and relevant documentation.
+
+---
+
+3. AUTHORITATIVE INFRASTRUCTURE CLASSIFICATION POLICY
+
+This section is authoritative and supersedes any older or conflicting interpretation in the repository.
+
+School infrastructure must be classified using two independent architectural dimensions:
+
+- Cloud Run isolation.
+- Database isolation.
+
+The valid architecture matrix is:
+
+Cloud Run architecture| Database architecture| Database provider| Classification| Human approval
+Shared Cloud Run| Shared central database| Central Supabase PostgreSQL| Shared platform| Not required separately
+Dedicated Cloud Run| Existing shared Cloud SQL| Existing shared Cloud SQL allocation| Standalone school — Level 1| Required
+Dedicated Cloud Run| Independent dedicated Cloud SQL| Dedicated Cloud SQL instance| Standalone school — Level 2| Required
+Shared Cloud Run| Dedicated school Cloud SQL| Invalid architecture| Reject| Not applicable
+
+The following rules are mandatory.
+
+3.1 Shared school architecture
+
+A school using shared Cloud Run infrastructure and the central Supabase PostgreSQL database is a shared-platform tenant.
+
+After all applicable gates have passed, it must be eligible for automatic provisioning.
+
+Required gates include:
+
+- Billing authorization and successful billing gate.
+- PIAM authorization.
+- Valid school and tenant identity.
+- Valid immutable execution contract.
+- Infrastructure readiness and compatibility validation.
+- Required security and policy checks.
+- Authorized Cloud Build execution.
+- Audit evidence.
+
+No separate human approval should be required simply because the operation provisions school resources within the shared platform.
+
+3.2 Standalone school architecture — Level 1
+
+A school receiving a dedicated Cloud Run service but using an existing shared Cloud SQL allocation is standalone.
+
+Human approval is mandatory before provisioning automation starts.
+
+The fact that the database is shared does not turn this architecture into shared-platform Cloud Run.
+
+3.3 Standalone school architecture — Level 2
+
+A school receiving both a dedicated Cloud Run service and an independently dedicated Cloud SQL instance is also standalone.
+
+Human approval is mandatory before provisioning automation starts.
+
+The approval must cover the actual infrastructure scope and the immutable plan.
+
+3.4 Invalid combinations
+
+A request for shared Cloud Run with an independently dedicated school database must be rejected.
+
+Do not silently reinterpret it as shared infrastructure or standalone infrastructure.
+
+3.5 Authoritative architecture fields
+
+Introduce strongly typed fields where appropriate:
+
+- "cloudRunIsolation": "shared | dedicated"
+- "databaseIsolation": "central_supabase | shared_cloudsql | dedicated_cloudsql"
+
+These values must be validated against the permitted matrix.
+
+Do not trust:
+
+- "standaloneSchoolProvisioning" supplied by a client.
+- A client-supplied classification.
+- Arbitrary properties in a configuration object.
+- Generic resource names or keywords.
+- An unverified database-provider declaration.
+
+The server must establish and validate the architecture using authorized resource records, provisioning capabilities, approved plans, and trusted execution context.
+
+Where the architecture cannot be established, fail closed.
+
+The legacy "standaloneSchoolProvisioning" Boolean may be retained temporarily for compatibility, but it must not be authoritative. Derive the effective standalone decision from validated architecture and reject mismatches.
+
+3.6 Immutable architecture binding
+
+Carry the validated isolation fields through:
+
+1. Request validation.
+2. Prepared execution plan.
+3. Plan hash.
+4. Request fingerprint.
+5. PIAM authorization evaluation.
+6. Generated execution contract.
+7. Execution envelope.
+8. Cloud Build dispatch.
+9. Approval verification.
+10. Audit records.
+11. Post-execution verification.
+
+A change to either isolation dimension must change the plan hash and execution contract hash.
+
+An approval granted for one architecture must not be reusable for another.
+
+---
+
+4. CS-IIME EXECUTION POLICY AND CONTRACT CORRECTIONS
+
+Primary files:
+
+- "server/csiime/executionPolicyEngine.ts"
+- "server/csiime/governedOrchestrationService.ts"
+- "server/csiime/infrastructureExecutionAdapters.ts"
+- "server/csiime/cloudBuildExecutionAdapter.ts"
+- "server/csiime/gcpInfrastructureExecutionService.ts"
+- "server/csiime/piamGovernanceBridge.ts"
+
+Related tests:
+
+- "server/csiime/csiimeTwoPathGoverned.test.ts"
+- "server/csiime/csiimeMasterIntegration.test.ts"
+- "server/csiime/gcpInfrastructureExecution.test.ts"
+- "server/csiime/csiimeHardeningRemediation.test.ts"
+
+4.1 Correct the execution classification
+
+Inspect the current "DIRECT_SHARED_OPERATIONS", "GITHUB_GOVERNED_OPERATIONS", and related classification rules in "executionPolicyEngine.ts".
+
+Correct the legacy two-path classification so that:
+
+- Authorized shared-platform operations can use governed automatic Cloud Build execution.
+- Standalone-school provisioning requires human approval.
+- Destructive operations remain separately governed.
+- Privileged IAM and other security-sensitive operations retain their required authorization and approval controls.
+- Unknown operations remain blocked.
+- Unauthorized operations remain blocked.
+
+Do not assume that every operation previously classified as GitHub-governed must require human approval.
+
+GitHub Actions must not become the production deployment mechanism.
+
+Preserve legacy classification aliases where required by existing database constraints and historical records.
+
+Do not modify existing migrations merely to remove old classification names.
+
+4.2 Extend the orchestration request
+
+In "governedOrchestrationService.ts", inspect "GovernedOrchestrationRequest".
+
+Introduce the typed isolation fields and validate them before any execution plan is prepared or dispatched.
+
+Update all callers and route adapters.
+
+Remove reliance on client-supplied standalone flags as the approval authority.
+
+The request fingerprint must explicitly include the validated architecture classification.
+
+4.3 Extend prepared execution plans
+
+In "infrastructureExecutionAdapters.ts", inspect:
+
+- "GovernedResourceTarget"
+- "PreparedExecutionPlan"
+- "GeneratedExecutionContract"
+- "buildStandardContract()"
+- "prepareExecutionPlan()"
+- "generateExecutionContract()"
+
+Extend the relevant types so the validated architecture is retained in the plan and generated contract.
+
+Ensure the plan hash covers:
+
+- Cloud Run isolation.
+- Database isolation.
+- Database provider.
+- Target project.
+- Target region.
+- Target resource.
+- Operation.
+- Relevant provisioning parameters.
+- Build configuration and execution scope where appropriate.
+
+Ensure the generated contract hash covers the validated isolation fields and the approval requirements derived from them.
+
+Do not treat an arbitrary target configuration object as the sole security authority.
+
+4.4 Remove contradictory approval defaults
+
+The current implementation contains a rule in "prepareExecutionPlan()" that requires human approval for "curriculum-scme" or any service not present in a trigger map.
+
+Review this rule.
+
+Do not retain blanket human approval merely because a service is SCME or because a target is not listed in an application deployment trigger map.
+
+Instead, derive approval from the operation's actual security classification and validated execution scope.
+
+Preserve the independent approval requirements for standalone-school provisioning and destructive operations.
+
+---
+
+5. PIAM: AUTOMATED AUTHORIZATION AND HUMAN APPROVAL MUST BE DISTINCT
+
+Primary files:
+
+- "server/csiime/piamGovernanceBridge.ts"
+- "server/piamVerificationAdapter.ts"
+- "server/csiime/governedOrchestrationService.ts"
+- "server/csiime/gcpInfrastructureExecutionService.ts"
+
+Relevant tests:
+
+- "server/csiime/csiimeTwoPathGoverned.test.ts"
+- PIAM-related tests under "server/verification/"
+- "server/p3SecurityIntegrity.test.ts"
+
+This is a critical security correction.
+
+5.1 Current defect
+
+The no-human-approval path in "piamGovernanceBridge.ts" currently returns:
+
+- "authorized: true"
+- "status: 'AUTHORIZED'"
+- "approvalVerified: true"
+- No PIAM evidence reference.
+- No PIAM evidence hash.
+- No remote PIAM authorization verification.
+
+This incorrectly treats the absence of a human approval requirement as proof that PIAM authorization has been verified.
+
+Correct this.
+
+5.2 Required distinction
+
+There are two independent concepts:
+
+Automated PIAM authorization
+
+An authenticated, verifiable PIAM decision that authorizes a governed operation without requiring a human approval.
+
+Independent human approval
+
+A separate PIAM approval that must be issued and verified when the operation requires human approval.
+
+These must never be conflated.
+
+5.3 Automated authorization protocol
+
+Implement or extend the PIAM integration to support an authenticated authorization assertion for automated execution.
+
+The assertion must be bound to:
+
+- Execution ID.
+- Immutable execution contract hash.
+- Operation.
+- Principal.
+- Service identity.
+- Required permissions.
+- Target project.
+- Target resource.
+- Tenant and school scope, where applicable.
+- Environment.
+- Validated Cloud Run isolation.
+- Validated database isolation.
+- Policy version.
+- Expiry.
+- Unique nonce or equivalent replay protection.
+
+Require a verifiable PIAM response.
+
+The response must provide appropriate evidence reference and evidence hash.
+
+Reject expired, replayed, mismatched, unsigned, unavailable, or unverified assertions.
+
+Do not manufacture a PIAM approval ID.
+
+Do not fabricate PIAM verification status.
+
+Do not mark PIAM as verified simply because human approval is unnecessary.
+
+If the existing PIAM adapter cannot support automated authorization, introduce a properly authenticated and separately typed operation rather than bypassing "verifyAndConsume()".
+
+5.4 Preserve human approval
+
+For standalone-school provisioning and destructive Tier C operations:
+
+- Require a real human approval.
+- Bind it to the immutable contract.
+- Verify the approver's identity.
+- Enforce requester/approver separation.
+- Enforce required MFA assurance.
+- Enforce expiry.
+- Enforce single-use consumption.
+- Record PIAM evidence.
+- Reject approval for a different plan, target, or architecture.
+
+Do not weaken "assertPiamApprovalMatchesContract()".
+
+---
+
+6. GOVERNED INFRASTRUCTURE EXECUTION SERVICE
+
+Primary files:
+
+- "server/csiime/gcpInfrastructureExecutionService.ts"
+- "server/csiime/gcpCapabilityRegistry.ts" or the actual capability registry file used by the repository.
+- "server/csiime/gcpInfrastructureExecution.test.ts"
+
+Inspect the actual registry implementation and do not assume its filename if it differs.
+
+6.1 Correct approval derivation
+
+The existing service derives human approval from:
+
+- Static capability approval.
+- "standaloneSchoolProvisioning".
+- "privilegedIamModification".
+- "destructive".
+
+This must be reviewed and corrected.
+
+Approval must be scope-aware.
+
+For school provisioning, derive human approval from the validated architecture matrix.
+
+Do not make every shared-platform Cloud Run operation require human approval merely because the capability has a static "MANDATORY_HUMAN_APPROVAL" setting.
+
+However, do not remove independent human approval from operations that genuinely require it, particularly:
+
+- Destructive operations.
+- Privileged IAM changes where policy requires independent approval.
+- Other critical operations that require separation of duties.
+
+6.2 Capability registry
+
+Review the existing capability entries, especially:
+
+- "gcp.cloudrun.service.deploy"
+- "gcp.cloudsql.standalone_school.provision"
+- "gcp.iam.service_account.manage"
+- "gcp.artifact_registry.repository.manage"
+- "gcp.networking.vpc_connector.manage"
+- "gcp.storage.bucket.manage"
+- "gcp.secret_manager.metadata.provision"
+- "gcp.cloudbuild.governed.submit"
+
+Ensure the capability registry distinguishes:
+
+- Shared-platform automated execution.
+- Standalone-school provisioning.
+- Destructive execution.
+- Privileged security administration.
+
+Do not globally disable capability approval requirements.
+
+The service must reject unsupported architecture combinations and mismatched capability scope.
+
+6.3 Database provider distinctions
+
+The current "databaseProvider" field is not sufficient by itself.
+
+Ensure the service can distinguish:
+
+- Central Supabase PostgreSQL.
+- Existing shared Cloud SQL allocation.
+- Independently dedicated school Cloud SQL.
+
+The service must preserve the protection that prevents standalone-school database provisioning from silently replacing the central Supabase database.
+
+---
+
+7. CLOUD BUILD: AUTHORITATIVE EXECUTION AND APPROVAL ROUTING
+
+Primary files:
+
+- "server/csiime/cloudBuildExecutionAdapter.ts"
+- "server/csiime/cloudBuildSubmissionAdapter.ts"
+- "deploy/cloud-build/privileged-execution-triggers.yaml"
+- "deploy/cloud-build/deployment-triggers.yaml"
+- "deploy/cloud-build/privileged-execution*.yaml"
+- "deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml"
+- Relevant shell governance Cloud Build configurations.
+
+Inspect actual filenames and references before editing.
+
+7.1 Cloud Build authority
+
+Cloud Build must remain the authoritative system for:
+
+- Building images.
+- Publishing images.
+- Deploying Cloud Run services.
+- Executing governed infrastructure operations.
+- Executing governed provisioning jobs.
+
+GitHub is the source repository.
+
+Do not introduce GitHub Actions deployment workflows.
+
+Do not make GitHub Environment approval a required production deployment gate.
+
+Retire or reject obsolete GitHub Actions workflow-dispatch and GitHub Environment approval dependencies.
+
+Preserve Cloud Build's repository, branch, commit, service-account, and configuration protections.
+
+7.2 Approval must be conditional
+
+The current "assertCloudBuildTriggerProtected()" implementation requires "approvalRequired === true" for every trigger.
+
+Correct this.
+
+It must validate the expected approval mode derived from the immutable execution contract.
+
+Expected behaviour:
+
+Execution type| Cloud Build native approval
+Routine application deployment| No
+Authorized shared-platform infrastructure| No
+Shared SCME infrastructure operation| No, after all required gates
+Standalone-school provisioning| Yes
+Destructive Tier C operation| Yes
+Other explicitly critical privileged operations| According to their independent security policy
+
+Do not make all triggers approval-free.
+
+Do not make all triggers approval-required.
+
+The expected value must be explicit, verified, and contract-bound.
+
+7.3 Trigger routing
+
+Review "resolveCloudBuildTargetForContract()".
+
+Route execution according to the immutable contract's operation and validated approval scope.
+
+Use an appropriate automated shared-platform trigger for eligible shared operations.
+
+Use an approval-protected trigger for standalone-school provisioning.
+
+Use a separately protected destructive trigger for Tier C.
+
+Where one existing trigger mixes incompatible approval modes, split the configurations or create a safe, explicit routing arrangement.
+
+Do not dispatch a standalone-school request through an approval-free shared-platform trigger.
+
+Do not dispatch an eligible shared operation through an unnecessarily approval-protected trigger.
+
+7.4 Execution state and records
+
+The current adapter uses legacy states such as:
+
+- "GITHUB_APPROVAL_PENDING"
+- "GITHUB_APPROVAL"
+- GitHub Environment approval fields.
+
+Correct the orchestration state model to reflect actual Cloud Build execution and approval.
+
+Maintain backward compatibility for persisted historical records where necessary.
+
+New records must not falsely claim GitHub approval is pending.
+
+Execution envelopes must use the approval requirements from the verified contract rather than hardcoding "requiresCloudBuildHumanApproval: true".
+
+---
+
+8. SHELL-SCRIPT GOVERNANCE AND PRIVILEGED EXECUTION
+
+Primary files:
+
+- "scripts/cloudbuild/privilegedExecutionHelpers.ts"
+- "scripts/piam-governance/governance.mjs"
+- "scripts/piam-governance/governance.test.mjs"
+- Related scripts under "scripts/cloudbuild/"
+- Shell governance service and tests under "server/csiime/"
+
+8.1 Correct operation classification
+
+The current "requiresMandatoryHumanApproval()" helper uses broad keyword matching such as:
+
+- "project"
+- "billing"
+- "iam"
+- "sql"
+- "storage"
+- "migration"
+
+This can incorrectly require human approval for otherwise authorized shared-platform operations.
+
+Replace broad keyword-based approval decisions with explicit operation and validated scope classification.
+
+Unknown operations must fail closed.
+
+Do not use an empty or incomplete operation name to bypass approval.
+
+8.2 Execution boundary
+
+The current privileged execution boundary requires "triggerContext === 'manual_approved'" for every privileged operation.
+
+Correct this so eligible shared-platform governed operations can execute through an authorized automated Cloud Build context.
+
+Retain all of the following:
+
+- Main branch enforcement.
+- Full 40-character commit SHA.
+- Canonical execution service-account validation.
+- Forbidden runtime identity checks.
+- Immutable execution contract.
+- Valid PIAM authorization evidence.
+- Approved build configuration.
+- Operation and target scope validation.
+- Audit evidence.
+- Destructive confirmation for Tier C.
+- Human approval where the validated scope requires it.
+
+Do not interpret automated execution as permission for arbitrary callers to execute privileged scripts.
+
+8.3 PIAM governance preflight
+
+Correct "verifyCloudBuildPreflight()" and "verifyCloudBuildTriggerProtection()" so approval is conditional on the validated execution class.
+
+Retain rejection of retired GitHub Actions and GitHub Environment approval paths.
+
+Preserve repository-integrity protections.
+
+Do not weaken repository cleanliness checks merely to make tests pass because the developer's local checkout contains untracked files.
+
+Use a deliberate tracked-state and explicitly permitted-artifact policy if necessary.
+
+Never stage, delete, or ignore arbitrary untracked files as a shortcut.
+
+---
+
+9. CLOUD RUN JOBS — INDEPENDENT DEPLOYMENT AND RUNTIME IDENTITIES
+
+This is an important outstanding workstream.
+
+The platform has three existing governed Cloud Run Jobs:
+
+- "curriculum-domain-manager"
+- "curriculum-infrastructure-deployer"
+- "curriculum-project-factory"
+
+A fourth job is intended:
+
+- "curriculum-payment-provider-provisioner"
+
+The four jobs must have independent deployment identities and independent runtime identities.
+
+9.1 Deployment identities already created
+
+The following deployment identities have already been created in the project:
+
+Project:
+
+"curious-subject-477114-e4"
+
+Region:
+
+"europe-west1"
+
+Deployment identities:
+
+- "domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+- "infra-deployer-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+- "project-factory-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+- "payment-prov-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+The first three deployment-to-runtime "iam.serviceAccounts.actAs" relationships have already been established.
+
+The payment deployment identity exists, but its canonical runtime relationship must be reconciled in repository configuration.
+
+Do not create duplicate deployment identities.
+
+Do not delete or replace the existing identities.
+
+9.2 Runtime identities
+
+Use the existing dedicated runtime identities for the first three jobs.
+
+For payment provider provisioning, the canonical runtime identity created by the user is:
+
+"payment-prov-job-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Important:
+
+The proposed longer account ID "payment-provider-provisioner-runtime" was invalid because Google Cloud service-account account IDs have a maximum length.
+
+Do not reference the invalid account ID.
+
+Do not substitute the unrelated existing "payment-provider-runtime" identity.
+
+Update all repository references to use the verified canonical payment runtime identity.
+
+Search the entire repository for stale references.
+
+9.3 Required deployment architecture
+
+For each job:
+
+- Dedicated deployment identity.
+- Dedicated runtime identity.
+- Explicit deployment-to-runtime actAs relationship.
+- Least-privilege deployment permissions.
+- Least-privilege runtime permissions.
+- Immutable image reference.
+- Correct Artifact Registry repository.
+- Correct job manifest.
+- Correct region and project.
+- Correct Cloud Run Job execution configuration.
+- Explicit timeout, retry, and resource configuration.
+- Proper audit evidence.
+
+The deployment identity must not become the runtime identity.
+
+The runtime identity must not receive deployment privileges unnecessarily.
+
+Do not use "curriculum-ci-deployer" as the permanent deployment identity for these four jobs.
+
+Do not use an application runtime identity to deploy jobs.
+
+Do not grant broad project-level roles where a narrower permission is sufficient.
+
+9.4 Repository files to inspect and correct
+
+Inspect:
+
+- "deploy/cloud-run/curriculum-domain-manager-job.yaml"
+- "deploy/cloud-run/curriculum-infrastructure-deployer-job.yaml"
+- "deploy/cloud-run/curriculum-project-factory-job.yaml"
+- "deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml"
+- Existing Cloud Run Job deployment scripts.
+- Existing CI validation scripts.
+- Relevant service-account ownership and IAM manifests.
+- Existing privileged-execution and validation configurations.
+- Relevant Cloud Build job configurations, if present.
+
+The payment provider provisioner manifest and associated code must use the canonical payment runtime identity.
+
+Do not invent new build configurations where the required Dockerfile or build process does not exist.
+
+9.5 Job Dockerfiles and immutable images
+
+The existing jobs have previously encountered image import failures associated with legacy image references under:
+
+"cloud-run-source-deploy/.../curriculum-server@sha256:..."
+
+Do not reuse those obsolete image references.
+
+Inspect the actual job source code, package dependencies, entry points, Dockerfiles, and image build requirements.
+
+Where a job lacks a dedicated build artifact, prepare the correct dedicated Dockerfile and build configuration only if the actual source and runtime requirements can be established.
+
+Publish job images into the appropriate existing Artifact Registry repository.
+
+Use immutable commit-SHA image tags and deploy by digest.
+
+Never deploy "latest".
+
+Do not invent an entry point or claim that a job image is valid without build and execution verification.
+
+9.6 Validation and deployment status
+
+The repository should accurately distinguish:
+
+- Deployment identity created.
+- Runtime identity verified.
+- actAs binding verified.
+- Job manifest validated.
+- Image build configuration available.
+- Immutable image built and published.
+- Job deployment completed.
+- Job execution verified.
+
+Do not mark an unfinished job as deployed or operational.
+
+The payment provider provisioner must remain clearly marked as pending until its image, deployment configuration, job deployment, and runtime execution have been validated.
+
+The three existing jobs must also be checked for obsolete image references and runtime identity mismatches.
+
+---
+
+10. CURRICULUM FLOW DEPLOYMENT PIPELINE
+
+Primary files:
+
+- "apps/curriculum-flow/Dockerfile"
+- "deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml"
+- "deploy/cloud-build/deployment-triggers.yaml"
+- "cloudbuild.yaml"
+- Relevant application deployment validation scripts and tests.
+
+10.1 Required build output
+
+Curriculum Flow must use:
+
+"apps/curriculum-flow/Dockerfile"
+
+The expected runtime entry point is:
+
+"dist/flow-runtime/index.cjs"
+
+The container must listen on:
+
+"PORT=8080"
+
+Do not introduce a new root-level Dockerfile.
+
+Do not change the root "cloudbuild.yaml" start command to accommodate Curriculum Flow.
+
+10.2 Artifact Registry destination
+
+Use the existing project and region:
+
+"curious-subject-477114-e4"
+
+"europe-west1"
+
+Repository:
+
+"curriculum-registry"
+
+Image:
+
+"europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-flow:$COMMIT_SHA"
+
+The deployment pipeline must:
+
+1. Validate the source revision.
+2. Build using the correct Dockerfile.
+3. Push the commit-SHA image.
+4. Resolve the immutable image digest.
+5. Verify that the digest belongs to the expected image.
+6. Deploy the digest using "@sha256:".
+7. Use the canonical runtime service account:
+
+"cf-frontend-runtime"
+
+8. Verify the resulting Cloud Run revision.
+9. Record deployment evidence.
+
+Never deploy "latest".
+
+10.3 Deployment authority
+
+Routine deployment must be eligible for automatic execution after a validated push to "main".
+
+The execution must be governed by repository shell-script governance and Cloud Build protections.
+
+Do not require an unnecessary manual Cloud Build approval for ordinary Curriculum Flow deployment.
+
+Do not use GitHub Actions as the deployment executor.
+
+Do not attempt to resolve this by retrying AI Studio's Publish function.
+
+Do not perform a live GCP deployment as part of this repository implementation.
+
+10.4 Preserve existing application deployments
+
+Do not accidentally change:
+
+- "curriculum-server"
+- "unified-backend"
+- "curriculum-provisioning-agent"
+- "curriculum-flow"
+- "curriculum-scme"
+
+Preserve their existing runtime service-account boundaries, ingress rules, and deployment responsibilities.
+
+---
+
+11. SCME SECURITY AND DATABASE BOUNDARY
+
+SCME is the separate security and control-plane component.
+
+Do not merge its secrets or database boundary into the general school application database.
+
+Primary files to inspect include:
+
+- "deploy/cloud-run/curriculum-scme.yaml"
+- SCME Cloud Run deployment configuration.
+- SCME Cloud SQL provisioning configuration.
+- SCME database migration configuration.
+- SCME secret-management and key-access services.
+- "server/csiime/" SCME integration.
+- "server/csiime/piamGovernanceBridge.ts"
+- Relevant SCME validation and security tests.
+- "deploy/cloud-build/" SCME configurations.
+
+11.1 SCME database
+
+SCME must use its own separate Cloud SQL instance.
+
+This instance must not be shared with:
+
+- School databases.
+- EastForte products.
+- The central school Supabase database.
+- Standalone school Cloud SQL databases.
+
+SCME Cloud Run must connect to its own database.
+
+Where Supabase is used as a connection pooler or related managed service, preserve the established connection configuration:
+
+- Runtime pooler port: "6543".
+- Migration/direct connection port: "5432".
+- "PG_POOL_MAX=3".
+
+Do not assume a Cloud SQL instance exists merely because a deployment manifest refers to one.
+
+Do not invent live infrastructure state.
+
+11.2 SCME access boundary
+
+SCME must retain its dedicated control-plane secret and key-access boundary.
+
+The SCME master key and control-plane secrets must never be exposed through frontend environment variables.
+
+Secret payload access must remain exclusively within the authorized SCME boundary.
+
+Other services may request authorized operations through the defined interfaces but must not receive SCME master secrets.
+
+Preserve internal-only SCME ingress.
+
+Preserve authenticated Google OIDC access from "unified-backend".
+
+Do not expose SCME publicly.
+
+11.3 SCME automation
+
+SCME shared-platform infrastructure operations must be eligible for governed automatic Cloud Build execution after required authorization, security, and readiness gates.
+
+Do not impose blanket human approval merely because the operation provisions or migrates the SCME shared control-plane database.
+
+Maintain separate human approval for destructive operations and any independently critical security operation that requires it.
+
+11.4 SCME deployment readiness
+
+The current SCME deployment has previously been held pending a stage-5 pre-qualification gate.
+
+Do not bypass that gate.
+
+Correct the implementation so the readiness gate is explicit, testable, and auditable.
+
+Do not claim SCME is production-ready until all required checks pass.
+
+---
+
+12. APPLICATION DEPLOYMENT AND INFRASTRUCTURE TRIGGER GOVERNANCE
+
+Inspect:
+
+- "deploy/cloud-build/deployment-triggers.yaml"
+- "deploy/cloud-build/privileged-execution-triggers.yaml"
+- "deploy/cloud-build/shell-script-governance*.yaml"
+- "deploy/cloud-build/validation*.yaml"
+- "deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml"
+- "deploy/cloud-build/curriculum-scme.cloudbuild.yaml"
+- Existing per-application deployment configurations.
+
+Correct the trigger definitions to reflect the authoritative policy.
+
+12.1 Routine application deployment
+
+Application deployment triggers should:
+
+- Respond to validated "main" branch changes.
+- Use Cloud Build.
+- Use the correct deployment configuration.
+- Use the correct deployment service account.
+- Use immutable image digests.
+- Run applicable repository governance and validation.
+- Avoid unnecessary native human approval.
+
+12.2 Shared infrastructure
+
+Shared infrastructure triggers should support authorized automatic execution after:
+
+- Billing checks.
+- PIAM authorization.
+- Scope validation.
+- Immutable contract verification.
+- Script integrity verification.
+- Identity and permission checks.
+- Readiness and compatibility checks.
+- Audit preparation.
+
+Do not require native human approval merely because an operation is privileged in the broad sense of infrastructure execution.
+
+However, retain independent approval for operations explicitly classified as critical or destructive.
+
+12.3 Standalone school provisioning
+
+Use an approval-protected execution path.
+
+Human approval must be verified before automation is dispatched.
+
+The approved contract must bind the school, Cloud Run isolation, database isolation, target project, resources, and plan hash.
+
+12.4 Destructive decommissioning
+
+Retain a separately protected Tier C path.
+
+Require:
+
+- Explicit destructive classification.
+- Independent human approval.
+- Requester/approver separation.
+- PIAM authorization.
+- Separate destructive confirmation.
+- Immutable contract.
+- Audit evidence.
+- Recovery or rollback strategy.
+- Strict target scope.
+
+Do not combine destructive operations with ordinary shared infrastructure triggers.
+
+12.5 Legacy trigger cleanup
+
+Inspect legacy trigger references, particularly any deployment trigger using "curriculum-ci-deployer" where a dedicated deployment identity is required.
+
+Do not delete or retire a trigger until its replacement is configured, validated, and its responsibilities are preserved.
+
+This task is repository implementation only.
+
+Do not modify live Cloud Build triggers or IAM bindings.
+
+---
+
+13. BILLING, SCHOOL PROVISIONING AND ORCHESTRATION
+
+Review the provisioning and orchestration flow to ensure the following order.
+
+Shared school provisioning
+
+1. Receive request.
+2. Authenticate principal.
+3. Resolve school and tenant identity.
+4. Establish the requested architecture from trusted data.
+5. Validate the architecture matrix.
+6. Validate billing.
+7. Obtain automated PIAM authorization.
+8. Validate immutable plan and contract.
+9. Validate resource readiness and compatibility.
+10. Validate script and execution identity.
+11. Dispatch governed Cloud Build execution.
+12. Monitor execution.
+13. Verify resulting infrastructure.
+14. Record audit evidence.
+15. Return the final provisioning result.
+
+No separate human approval is required.
+
+Standalone school provisioning
+
+1. Receive request.
+2. Authenticate principal.
+3. Resolve school and tenant identity.
+4. Establish the requested architecture from trusted data.
+5. Validate that Cloud Run is dedicated.
+6. Validate the database allocation.
+7. Reject invalid architecture combinations.
+8. Prepare the immutable execution plan.
+9. Obtain the appropriate PIAM authorization.
+10. Obtain independent human approval bound to the immutable plan.
+11. Verify approval, identity, expiry, MFA, and separation of duties.
+12. Only then dispatch provisioning automation.
+13. Monitor execution.
+14. Verify the resulting infrastructure.
+15. Record audit evidence.
+
+The human approval must precede the start of provisioning automation, not merely approve an already running build.
+
+Do not permit a pending approval state to dispatch infrastructure creation.
+
+---
+
+14. EXISTING INFRASTRUCTURE AND PRODUCT BOUNDARIES TO PRESERVE
+
+Preserve the existing architecture and naming boundaries.
+
+GCP project
+
+"curious-subject-477114-e4"
+
+Region
+
+"europe-west1"
+
+Runtime identities
+
+Preserve canonical application runtime identities, including:
+
+- "cs-frontend-runtime"
+- "cf-frontend-runtime"
+- "backend-runtime"
+- "scme-runtime"
+
+Preserve existing dedicated runtime identities for the governed Cloud Run Jobs.
+
+Do not use obsolete or forbidden deployment identities as runtime identities.
+
+Artifact Registry
+
+Preserve the existing repositories:
+
+- "cloud-run-source-deploy"
+- "curriculum-registry"
+- "curriculum-scme"
+
+Use the correct repository for each application or job.
+
+Do not invent a new repository unless the architecture explicitly requires one.
+
+Database architecture
+
+Preserve:
+
+- Central Supabase for shared school instances.
+- Existing shared Cloud SQL allocation for standalone Level 1.
+- Independent dedicated Cloud SQL for standalone Level 2.
+- Separate SCME Cloud SQL boundary.
+- Teacher Suite use of central Supabase.
+
+Existing application boundaries
+
+Preserve the separation between:
+
+- Curriculum Server.
+- Curriculum Flow.
+- Unified Backend.
+- Curriculum Provisioning Agent.
+- SCME.
+
+Do not merge their runtime identities or security responsibilities.
+
+---
+
+15. TESTING AND ACCEPTANCE CRITERIA
+
+Do not finish after editing files.
+
+Run the relevant tests and validation commands.
+
+Update existing tests to reflect the corrected architecture.
+
+Add tests for the newly introduced requirements.
+
+15.1 Architecture classification tests
+
+Verify:
+
+- Shared Cloud Run + central Supabase is shared infrastructure.
+- Dedicated Cloud Run + existing shared Cloud SQL is standalone Level 1.
+- Dedicated Cloud Run + dedicated Cloud SQL is standalone Level 2.
+- Shared Cloud Run + dedicated school Cloud SQL is rejected.
+- Missing isolation values fail closed.
+- Contradictory isolation values fail closed.
+- Client-supplied standalone Boolean cannot override validated architecture.
+- A change in isolation changes the immutable contract hash.
+
+15.2 PIAM tests
+
+Verify:
+
+- Automated PIAM authorization requires actual authenticated verification.
+- Missing PIAM evidence cannot produce "approvalVerified: true".
+- Unavailable PIAM blocks execution.
+- Invalid signatures are rejected.
+- Replayed authorization assertions are rejected.
+- Expired authorization assertions are rejected.
+- Contract-hash mismatches are rejected.
+- Standalone provisioning requires independent human approval.
+- Human approval cannot be reused for a different plan.
+- Requester/approver separation is enforced.
+- Destructive operations retain Tier C controls.
+
+15.3 Cloud Build tests
+
+Verify:
+
+- Shared-platform execution can use an approval-free trigger after all required gates pass.
+- Standalone provisioning cannot dispatch without human approval.
+- Destructive execution cannot dispatch without its separate approval and confirmation.
+- Trigger approval configuration must match the immutable contract.
+- Incorrect trigger, build configuration, branch, SHA, or service account is rejected.
+- GitHub Actions deployment paths remain retired.
+- New orchestration records do not falsely claim GitHub approval is pending.
+
+15.4 Shell governance tests
+
+Verify:
+
+- Shared-platform operations can execute through the approved automated context.
+- Standalone operations require human approval.
+- Destructive operations require Tier C controls.
+- Unknown operations fail closed.
+- Broad keyword matching cannot create incorrect approval classifications.
+- Main branch and full commit SHA are mandatory.
+- Immutable contract and PIAM evidence are mandatory.
+- Forbidden runtime identities cannot deploy privileged operations.
+
+15.5 Cloud Run Job tests
+
+Verify:
+
+- All four deployment identities are correctly referenced.
+- Each job uses its own runtime identity.
+- Deployment and runtime identities are not conflated.
+- Payment provider references use "payment-prov-job-runtime".
+- No obsolete payment runtime account ID remains.
+- Job image references are immutable.
+- No job uses "latest".
+- Legacy invalid "cloud-run-source-deploy/.../curriculum-server" image references are not used for the four dedicated jobs.
+- A job is not described as deployed until its deployment and execution are verified.
+
+15.6 Curriculum Flow tests
+
+Verify:
+
+- Correct Dockerfile.
+- Correct build context.
+- Correct entry point.
+- Port 8080.
+- Correct Artifact Registry destination.
+- Commit-SHA image tagging.
+- Digest resolution.
+- Deployment by immutable digest.
+- Correct "cf-frontend-runtime" service account.
+- Correct Cloud Build deployment configuration.
+- No GitHub Actions deployment dependency.
+
+15.7 SCME tests
+
+Verify:
+
+- SCME database boundary is distinct.
+- SCME secrets do not leak to frontend configuration.
+- SCME ingress remains internal.
+- Unified Backend uses authenticated OIDC access.
+- Runtime and migration database connection settings are preserved.
+- SCME shared infrastructure is not subjected to blanket human approval.
+- Stage-5 readiness checks cannot be bypassed.
+
+---
+
+16. IMPLEMENTATION SAFETY AND SCOPE RESTRICTIONS
+
+This work is authorized for repository implementation.
+
+It does not authorize live infrastructure mutations.
+
+Do not:
+
+- Deploy Cloud Run services.
+- Deploy Cloud Run Jobs.
+- Create or delete GCP resources.
+- Change live IAM bindings.
+- Create or delete service accounts.
+- Modify live Cloud Build triggers.
+- Run production provisioning.
+- Run database migrations against production.
+- Change billing settings.
+- Execute destructive operations.
+- Push commits to GitHub.
+- Merge branches.
+- Attempt AI Studio Publish as a substitute for the validated Cloud Build pipeline.
+
+You may modify repository files, build configurations, tests, documentation, and local validation scripts.
+
+You may run local tests and build validation where the environment supports them.
+
+Do not expose secrets in logs or generated documentation.
+
+Do not generate a real production secret and commit it to the repository.
+
+Use environment-variable names, secret references, and documented secure provisioning procedures instead.
+
+---
+
+17. FINAL DELIVERABLES
+
+At completion, provide a precise implementation report.
+
+It must contain:
+
+A. Files changed
+
+List every modified file and explain its exact purpose.
+
+B. Files added
+
+List every new file and explain why it was necessary.
+
+C. Architecture corrections
+
+Explain how the implementation now distinguishes:
+
+- Shared school infrastructure.
+- Standalone Level 1.
+- Standalone Level 2.
+- Invalid architecture.
+
+D. PIAM and approval
+
+Explain how automated PIAM authorization differs from human approval and how each is verified.
+
+E. Cloud Build
+
+Identify the automated and approval-protected execution paths and the conditions governing each.
+
+F. Cloud Run Jobs
+
+Provide a four-job identity matrix showing:
+
+- Job name.
+- Deployment service account.
+- Runtime service account.
+- Image source.
+- Deployment configuration.
+- Validation status.
+
+Distinguish implemented repository configuration from live GCP verification.
+
+G. Curriculum Flow
+
+Explain the build, image publication, digest resolution, and deployment path.
+
+H. SCME
+
+Explain its database, secret, access, and deployment boundaries.
+
+I. Tests
+
+List tests executed, results, failures, and tests not executable in the available environment.
+
+Do not report a test as passing unless it was actually executed and passed.
+
+J. Outstanding items
+
+Identify any work that cannot safely be completed because of missing source files, unavailable dependencies, unresolved runtime assumptions, or unavailable infrastructure evidence.
+
+Do not hide unresolved issues.
+
+K. Git readiness
+
+Provide a final list of changed and added repository files.
+
+Do not stage, commit, push, or merge.
+
+The repository must be left in a reviewable state so the owner can inspect the changes and then push them to GitHub "main" through the approved workflow.
+
+---
+
+18. FINAL IMPLEMENTATION PRINCIPLE
+
+The target architecture is:
+
+Governed automation by default for authorized shared-platform operations; independent human approval before standalone-school provisioning; separately protected human approval for destructive Tier C operations.
+
+PIAM authorization, least privilege, immutable contracts, policy enforcement, audit evidence, and identity separation apply to every execution path.
+
+Human approval is not a substitute for PIAM authorization.
+
+PIAM authorization is not a substitute for human approval when human approval is required.
+
+Cloud Build is the execution authority.
+
+GitHub is the source authority.
+
+CS-IIME is the governed orchestration authority.
+
+PIAM is the authorization and role-governance authority.
+
+SCME is the isolated security and secret-management boundary.
+
+Each Cloud Run Job has its own deployment and runtime identity.
+
+Every application deployment uses the correct build configuration, immutable image, and canonical runtime identity.
+
+Implement these principles consistently across the repository without weakening existing protections or introducing unnecessary architectural duplication.

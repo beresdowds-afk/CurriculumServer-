@@ -35,7 +35,13 @@ export type AsamAttendanceClassification =
 
 export type AsamDeviceType = 'school_workstation_tablet' | 'personal_mobile_phone';
 
-export type AsamDevicePlatform = 'android' | 'ios' | 'managed_tablet_android' | 'managed_tablet_ipados' | 'managed_tablet_os';
+export type AsamDevicePlatform =
+  | 'android'
+  | 'ios'
+  | 'web_pwa'
+  | 'managed_tablet_android'
+  | 'managed_tablet_ipados'
+  | 'managed_tablet_os';
 
 export type AsamDeviceStatus = 'active' | 'suspended' | 'revoked' | 'replaced' | 'lost_or_stolen';
 
@@ -176,17 +182,44 @@ export interface AsamPolicyConfiguration {
   updatedAt: string;
 }
 
+export type AsamDeviceKeyAlgorithm = 'ECDSA_P256' | 'HMAC_SHA256';
+
+export type AsamAttestationStatus =
+  | 'hardware_keystore_attested'
+  | 'hardware_keystore_verified'
+  | 'play_integrity_verified'
+  | 'os_managed_mdm'
+  | 'key_pair_verified'
+  | 'app_generated_unattested'
+  | 'attestation_unavailable'
+  | 'unverified';
+
+export type AsamTabletPresenceAssuranceMode =
+  | 'independent_gps_verified'
+  | 'fixed_school_perimeter_corroborated'
+  | 'admin_reviewed';
+
 export interface AsamRegisteredDevice {
   deviceId: string;
   tenantId: string;
   schoolInstanceId: string;
   teacherId: string;
+  csuid?: string;
+  employmentAssociationId?: string;
   deviceType: AsamDeviceType;
   platform: AsamDevicePlatform;
   displayName: string;
+  /** Cryptographically registered application/device identifier (never IMEI/MAC/SIM serial). */
   hardwareIdentifier: string;
+  keyAlgorithm?: AsamDeviceKeyAlgorithm;
+  publicKeyPem?: string;
+  credentialFingerprint?: string;
+  osVersion?: string;
+  appVersion?: string;
   mdmManaged: boolean;
   attestationLevel: 'hardware_backed' | 'os_managed' | 'app_signed';
+  attestationStatus?: AsamAttestationStatus;
+  presenceAssuranceMode?: AsamTabletPresenceAssuranceMode;
   status: AsamDeviceStatus;
   signingSecretHash: string; // Never expose plaintext secret after issuance
   registeredBy: string;
@@ -196,6 +229,8 @@ export interface AsamRegisteredDevice {
   revokedBy?: string;
   revocationReason?: string;
   replacedByDeviceId?: string;
+  reassignedFromTeacherId?: string;
+  reassignedAt?: string;
 }
 
 export interface AsamDeviceReplacementEntry {
@@ -213,8 +248,13 @@ export interface AsamTwinDevicePairing {
   tenantId: string;
   schoolInstanceId: string;
   teacherId: string;
+  csuid?: string;
+  employmentAssociationId?: string;
   schoolWorkstationDeviceId: string;
   personalMobileDeviceId: string;
+  commissioningTransactionId?: string;
+  teacherAuthorisedAt?: string;
+  expiresAt?: string;
   status: AsamPairingStatus;
   createdBy: string;
   createdAt: string;
@@ -238,7 +278,126 @@ export interface AsamDeviceEventPayload {
   isOfflineQueued?: boolean;
   deviceAttestationToken?: string;
   reasonDetail?: string;
-  signature?: string; // HMAC-SHA256 over canonical payload using device signing secret
+  signatureAlgorithm?: AsamDeviceKeyAlgorithm;
+  signature?: string; // ECDSA-P256-SHA256 (base64/hex) or HMAC-SHA256 (hex) over canonical payload
+}
+
+// ============================================================================
+// Simplified Teacher Mobile Onboarding, Geolocation Consent & QR Commissioning
+// ============================================================================
+
+export interface AsamPhoneOtpChallengeReceipt {
+  challengeId: string;
+  phoneMasked: string;
+  phoneE164?: string;
+  deliveryChannel: 'sms' | 'whatsapp' | 'in_app_preview';
+  expiresAt: string;
+  resendAvailableAt: string;
+  maxAttempts: number;
+  /** Only populated in non-production local/test environments when SMS provider is absent. */
+  devPreviewCode?: string;
+}
+
+export interface AsamPhoneOtpVerificationResult {
+  verified: true;
+  onboardingToken: string;
+  registrationChallenge: string;
+  expiresAt: string;
+  teacherId: string;
+  csuid: string;
+  teacherFullName: string;
+  tenantId: string;
+  schoolInstanceId: string;
+  schoolName: string;
+  employmentAssociationId: string;
+  employmentStatus: 'active';
+  existingActiveMobileDeviceId?: string;
+  existingActivePairingId?: string;
+}
+
+export interface AsamLocationConsentRecord {
+  consentId: string;
+  tenantId: string;
+  schoolInstanceId: string;
+  teacherId: string;
+  csuid: string;
+  privacyNoticeVersion: string;
+  purposeDisclosed: boolean;
+  consentGranted: boolean;
+  consentedAt?: string;
+  revokedAt?: string;
+  foregroundPermissionStatus: 'granted' | 'denied' | 'prompt' | 'unavailable';
+  backgroundPermissionStatus: 'granted' | 'denied' | 'prompt' | 'not_supported_pwa' | 'unavailable';
+  notificationPermissionStatus: 'granted' | 'denied' | 'not_requested';
+  locationServicesEnabled: boolean;
+  lastReadinessCheckAt?: string;
+  lastReadinessOutcome?: 'ready_inside_campus' | 'ready_outside_campus' | 'blocked_prerequisites';
+  updatedAt: string;
+}
+
+export interface AsamLocationReadinessResult {
+  ready: boolean;
+  monitoringEnabled: boolean;
+  consentGranted: boolean;
+  permissionsGranted: boolean;
+  locationServicesEnabled: boolean;
+  freshFixAvailable: boolean;
+  insideSchoolBoundary: boolean;
+  accuracyMeters?: number;
+  geofenceEvaluation: AsamGeofenceEvaluation;
+  remediationSteps: string[];
+  checkedAt: string;
+  summary: string;
+}
+
+export type AsamQrCommissioningStatus =
+  | 'pending_scan'
+  | 'teacher_approved'
+  | 'completed'
+  | 'teacher_rejected'
+  | 'cancelled'
+  | 'expired';
+
+export interface AsamQrCommissioningTransaction {
+  transactionId: string;
+  tenantId: string;
+  schoolInstanceId: string;
+  schoolName: string;
+  teacherId: string;
+  csuid: string;
+  teacherFullName: string;
+  employmentAssociationId: string;
+  workstationDisplayName: string;
+  status: AsamQrCommissioningStatus;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  approvedAt?: string;
+  approvedByMobileDeviceId?: string;
+  completedAt?: string;
+  registeredTabletDeviceId?: string;
+  pairingId?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  rejectionReason?: string;
+}
+
+export interface AsamTeacherOnboardingStatus {
+  teacherId: string;
+  csuid?: string;
+  fullName?: string;
+  phoneMasked?: string;
+  phoneVerified: boolean;
+  phoneVerifiedAt?: string;
+  employmentAssociationId?: string;
+  employmentStatus: 'active' | 'pending' | 'suspended' | 'terminated' | 'revoked' | 'missing';
+  activeMobileDevice?: AsamRegisteredDevice;
+  activeWorkstationTablet?: AsamRegisteredDevice;
+  activePairing?: AsamTwinDevicePairing;
+  locationConsent?: AsamLocationConsentRecord;
+  pendingQrTransaction?: AsamQrCommissioningTransaction;
+  attendanceMonitoringReady: boolean;
+  missingPrerequisites: string[];
 }
 
 export interface AsamGeofenceEvaluation {
@@ -291,6 +450,7 @@ export interface AsamWorkstationSession {
   restoredAt?: string;
   restorationNote?: string;
   closureNote?: string;
+  presenceAssuranceMode?: AsamTabletPresenceAssuranceMode;
 }
 
 export interface AsamExeatRequest {
@@ -436,6 +596,7 @@ export interface AsamDailyAttendanceRecord {
   workstationClosedAt?: string;
   phoneFinalDepartureAt?: string;
   activeWorkstationSessionId?: string;
+  workstationPresenceAssuranceMode?: AsamTabletPresenceAssuranceMode;
   biometricCorroborationId?: string;
   biometricVerifiedAt?: string;
   exeatIds: string[];

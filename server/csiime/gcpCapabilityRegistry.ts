@@ -77,6 +77,13 @@ export interface GcpInfrastructureCapability {
   readonly verificationProcedure: string;
   readonly requiredPreconditions: readonly string[];
   readonly requiredExecutionIdentity: string;
+  readonly executionCategory?:
+    | 'read_only'
+    | 'shared_platform_automated'
+    | 'standalone_school'
+    | 'privileged_security'
+    | 'destructive';
+  readonly supportsSharedPlatformAutomation?: boolean;
   readonly prohibitsCentralSupabaseReplacement?: boolean;
   readonly scmeBoundaryProtected?: boolean;
   readonly description: string;
@@ -409,12 +416,13 @@ const DEFAULT_GCP_INFRASTRUCTURE_CAPABILITIES: readonly GcpInfrastructureCapabil
     verificationProcedure: 'Verify Cloud Run v2 ready revision, immutable digest, runtime SA binding, and traffic routing.',
     requiredPreconditions: [
       'piam_authorization_valid',
-      'independent_human_approval',
       'immutable_image_digest',
       'cloud_build_controlled_execution'
     ],
     requiredExecutionIdentity: CURRICULUM_CI_DEPLOYER_IDENTITY,
-    description: 'Governed Cloud Run service deployment or revision update via Cloud Build.'
+    executionCategory: 'shared_platform_automated',
+    supportsSharedPlatformAutomation: true,
+    description: 'Governed Cloud Run service deployment or revision update via Cloud Build (shared platform eligible for automated execution after gates; standalone dedicated services require mandatory human approval).'
   },
   {
     capabilityId: 'gcp.artifact_registry.repository.manage',
@@ -462,6 +470,7 @@ const DEFAULT_GCP_INFRASTRUCTURE_CAPABILITIES: readonly GcpInfrastructureCapabil
       'cloud_build_controlled_execution'
     ],
     requiredExecutionIdentity: CURRICULUM_INFRA_PROVISIONER_IDENTITY,
+    executionCategory: 'standalone_school',
     prohibitsCentralSupabaseReplacement: true,
     description: 'Governed Cloud SQL PostgreSQL provisioning strictly for standalone school instances or approved org projects (NEVER central Curriculum Server Supabase).'
   },
@@ -638,10 +647,48 @@ export class GcpInfrastructureCapabilityRegistry {
     return this.require(capabilityId).requiredIamPermissions;
   }
 
-  requiresHumanApproval(capabilityId: string, operation: GcpCapabilityOperation | string): boolean {
+  requiresHumanApproval(
+    capabilityId: string,
+    operation: GcpCapabilityOperation | string,
+    scope?: {
+      readonly architectureClassification?: 'shared_platform' | 'standalone_level_1' | 'standalone_level_2';
+      readonly cloudRunIsolation?: 'shared' | 'dedicated';
+      readonly databaseIsolation?: 'central_supabase' | 'shared_cloudsql' | 'dedicated_cloudsql';
+      readonly destructive?: boolean;
+      readonly privilegedIamModification?: boolean;
+    }
+  ): boolean {
     const cap = this.require(capabilityId);
     const op = (operation || '').trim().toLowerCase() as GcpCapabilityOperation;
     if (cap.readOnly && ['inspect', 'list', 'verify', 'monitor'].includes(op)) {
+      return false;
+    }
+    // Always require independent human approval for destructive, privileged IAM/WIF, or standalone scopes.
+    if (
+      scope?.destructive === true ||
+      scope?.privilegedIamModification === true ||
+      ['delete', 'decommission', 'bind_iam', 'configure_wif'].includes(op) ||
+      cap.domain === 'iam_and_service_accounts'
+    ) {
+      return true;
+    }
+    if (
+      scope?.architectureClassification === 'standalone_level_1' ||
+      scope?.architectureClassification === 'standalone_level_2' ||
+      scope?.cloudRunIsolation === 'dedicated' ||
+      scope?.databaseIsolation === 'dedicated_cloudsql' ||
+      cap.executionCategory === 'standalone_school'
+    ) {
+      return true;
+    }
+    // Shared-platform Cloud Run / governed automation is eligible without routine human approval
+    // ONLY when the capability explicitly permits it AND validated scope is shared_platform.
+    if (
+      cap.supportsSharedPlatformAutomation === true &&
+      scope?.architectureClassification === 'shared_platform' &&
+      scope?.cloudRunIsolation === 'shared' &&
+      scope?.databaseIsolation === 'central_supabase'
+    ) {
       return false;
     }
     if (cap.approvalClassification === 'MANDATORY_HUMAN_APPROVAL') {

@@ -353,10 +353,10 @@ test('Phase 3: Policy classifies all Path A shared ops directly and all Path B p
     });
     assert.equal(decision.allowed, true, `Path B op ${op} should be allowed`);
     assert.equal(decision.classification, 'GITHUB_GOVERNED_EXECUTION');
-    assert.equal(decision.requiresGitHubWorkflow, true);
+    assert.equal(decision.requiresGitHubWorkflow, false);
+    assert.equal(decision.requiresCloudBuildTrigger, true);
     assert.equal(decision.approvalPolicy.requiresPiam, true);
-    assert.equal(decision.approvalPolicy.requiresGitHubEnvironmentApproval, true);
-    assert.equal(decision.approvalPolicy.requiredGitHubEnvironment, 'csiime-privileged-production');
+    assert.equal(decision.approvalPolicy.requiresCloudBuildHumanApproval, true);
     assert.equal(decision.approvalPolicy.preventSelfReview, true);
     assert.equal(decision.approvalPolicy.minimumReviewers, 1);
   }
@@ -396,8 +396,11 @@ test('Phase 3: Curriculum Server independent scaling guard blocks school-driven 
   });
   assert.equal(legitCentralDecision.allowed, true);
   assert.equal(legitCentralDecision.classification, 'GITHUB_GOVERNED_EXECUTION');
+  assert.equal(legitCentralDecision.requiresGitHubWorkflow, false);
+  assert.equal(legitCentralDecision.requiresCloudBuildTrigger, true);
+  assert.equal(legitCentralDecision.executionTier, 'privileged_human_approved');
   assert.equal(legitCentralDecision.approvalPolicy.requiresPiam, true);
-  assert.equal(legitCentralDecision.approvalPolicy.requiresGitHubEnvironmentApproval, true);
+  assert.equal(legitCentralDecision.approvalPolicy.requiresCloudBuildHumanApproval, true);
 
   // Building a contract that violates Curriculum Server isolation throws CsIimePolicyError
   const { ledger } = await setupGovernedHarness();

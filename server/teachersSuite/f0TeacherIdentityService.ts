@@ -51,6 +51,7 @@ export type F0TeacherAccessErrorCode =
   | 'F0_FAIR_USE_QUOTA_EXCEEDED'
   | 'F0_TRCN_CANNOT_AUTHENTICATE'
   | 'F0_OWNERSHIP_TRANSFER_DENIED'
+  | 'F0_SIGNING_SECRET_UNCONFIGURED'
   | 'F0_NOT_FOUND';
 
 export class F0TeacherAccessError extends Error {
@@ -120,6 +121,7 @@ function sha256Hex(value: string): string {
 
 export class F0TeacherIdentityService {
   private readonly signingSecret: string;
+  private readonly signingSecretConfigured: boolean;
   private readonly csIamService: CsIamIdentityService;
   private readonly usersByCsuid = new Map<string, InternalCsuidUser>();
   private readonly csuidByEmail = new Map<string, string>();
@@ -140,23 +142,53 @@ export class F0TeacherIdentityService {
     TeacherSuitePriceBookPlan
   >();
 
-  constructor(options?: { signingSecret?: string; csIamService?: CsIamIdentityService }) {
+  constructor(options?: {
+    signingSecret?: string;
+    csIamService?: CsIamIdentityService;
+    failFastOnMissingSecret?: boolean;
+  }) {
     const configuredSecret =
       options?.signingSecret?.trim() ||
       process.env.TEACHERS_SUITE_SESSION_SECRET?.trim() ||
       process.env.CONTROL_PLANE_SECRET?.trim();
-    if (process.env.NODE_ENV === 'production' && (!configuredSecret || configuredSecret.length < 32)) {
-      throw new Error(
-        'F0TeacherIdentityService requires TEACHERS_SUITE_SESSION_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) in production.'
+    const hasValidSecret = Boolean(configuredSecret && configuredSecret.length >= 32);
+    const isProd = process.env.NODE_ENV === 'production';
+    const failFast = options?.failFastOnMissingSecret ?? process.env.TEACHERS_SUITE_FAIL_FAST_ON_BOOT === 'true';
+
+    if (isProd && !hasValidSecret) {
+      if (failFast) {
+        throw new Error(
+          'F0TeacherIdentityService requires TEACHERS_SUITE_SESSION_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) in production.'
+        );
+      }
+      console.error(
+        '[F0TeacherIdentity] Session signing secret is not configured (fail-closed active): set TEACHERS_SUITE_SESSION_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) in production to enable Teacher Suite sessions.'
       );
+      this.signingSecretConfigured = false;
+      this.signingSecret = randomBytes(32).toString('hex');
+    } else {
+      this.signingSecretConfigured = true;
+      this.signingSecret = hasValidSecret ? configuredSecret! : randomBytes(32).toString('hex');
     }
-    this.signingSecret =
-      configuredSecret && configuredSecret.length >= 32
-        ? configuredSecret
-        : randomBytes(32).toString('hex');
-    this.csIamService = options?.csIamService ?? new CsIamIdentityService({ signingSecret: this.signingSecret });
+    this.csIamService =
+      options?.csIamService ??
+      new CsIamIdentityService({
+        signingSecret: this.signingSecretConfigured ? this.signingSecret : undefined,
+        failFastOnMissingSecret: failFast
+      });
 
     this.seedPlansFromControlPlanePriceBook();
+  }
+
+  private requireSigningSecret(): string {
+    if (!this.signingSecretConfigured) {
+      throw new F0TeacherAccessError(
+        'F0_SIGNING_SECRET_UNCONFIGURED',
+        'Teacher Suite session signing is unavailable until TEACHERS_SUITE_SESSION_SECRET or CONTROL_PLANE_SECRET (>= 32 chars) is configured.',
+        503
+      );
+    }
+    return this.signingSecret;
   }
 
   getCsIamService(): CsIamIdentityService {
@@ -222,13 +254,14 @@ export class F0TeacherIdentityService {
   }
 
   private signSessionToken(sessionId: string, csuid: string): string {
-    const sig = createHmac('sha256', this.signingSecret)
+    const sig = createHmac('sha256', this.requireSigningSecret())
       .update(`${sessionId}:${csuid}`)
       .digest('base64url');
     return `${SESSION_TOKEN_PREFIX}${sessionId}.${sig}`;
   }
 
   private parseAndVerifySessionToken(token: string): { sessionId: string; session: TeacherSuiteSessionRecord } {
+    const secret = this.requireSigningSecret();
     if (!token || !token.startsWith(SESSION_TOKEN_PREFIX)) {
       throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Authentication session is missing or invalid.', 401);
     }
@@ -243,7 +276,7 @@ export class F0TeacherIdentityService {
     if (!session) {
       throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Authentication session could not be verified.', 401);
     }
-    const expectedSig = createHmac('sha256', this.signingSecret)
+    const expectedSig = createHmac('sha256', secret)
       .update(`${session.sessionId}:${session.csuid}`)
       .digest('base64url');
     const a = Buffer.from(providedSig, 'utf8');

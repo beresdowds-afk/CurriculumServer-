@@ -19,13 +19,19 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { CsIimeExecutionCheckpointRecord } from '../../packages/shared-types/src/csiime';
+import type {
+  CloudRunIsolation,
+  CsIimeExecutionCheckpointRecord,
+  DatabaseIsolation,
+  ValidatedArchitectureScope
+} from '../../packages/shared-types/src/csiime';
 import type {
   ShellScriptEligibilityDecision,
   ShellScriptOperation
 } from '../../packages/shared-types/src/shellScriptGovernance';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import { CSIIME_DEFAULT_GITHUB_REPO } from './cloudBuildExecutionAdapter';
+import { CsIimePolicyError, resolveAndValidateArchitecture } from './executionPolicyEngine';
 import {
   CloudBuildSubmissionError,
   GoogleCloudBuildSubmissionAdapter,
@@ -128,7 +134,10 @@ export class GovernedOrchestrationError extends Error {
       | 'ADAPTER_VALIDATION_FAILED'
       | 'SIMULATION_MODE_NO_EXECUTION'
       | 'BUILD_NOT_SUCCEEDED_FOR_VERIFICATION'
-      | 'VALIDATION_FAILED',
+      | 'VALIDATION_FAILED'
+      | 'INVALID_ARCHITECTURE_COMBINATION'
+      | 'ARCHITECTURE_ISOLATION_REQUIRED'
+      | 'LEGACY_STANDALONE_FLAG_MISMATCH',
     message: string,
     public readonly httpStatus = 400
   ) {
@@ -182,6 +191,9 @@ export interface GovernedOrchestrationRequest {
   readonly approvalExpiresAt?: string | null;
   readonly authorizationId?: string | null;
   readonly destructive?: boolean;
+  readonly cloudRunIsolation?: CloudRunIsolation | null;
+  readonly databaseIsolation?: DatabaseIsolation | null;
+  /** Legacy compatibility hint only — NEVER authoritative. Mismatches are rejected. */
   readonly standaloneSchoolProvisioning?: boolean;
   readonly privilegedIamModification?: boolean;
   readonly requestedRoles?: readonly string[];
@@ -502,12 +514,46 @@ export class CsIimeGovernedOrchestrationService {
     }
     this.assertNoAutoPromotion(request.priorExecutionId, operatingMode);
 
+    // Validate two-dimensional Cloud Run / database isolation matrix when supplied
+    const suppliedCr = request.cloudRunIsolation ?? request.target.cloudRunIsolation ?? null;
+    const suppliedDb = request.databaseIsolation ?? request.target.databaseIsolation ?? null;
+    let validatedArchitecture: ValidatedArchitectureScope | null = null;
+    if (suppliedCr !== null || suppliedDb !== null) {
+      try {
+        validatedArchitecture = resolveAndValidateArchitecture({
+          cloudRunIsolation: suppliedCr,
+          databaseIsolation: suppliedDb,
+          legacyStandaloneSchoolProvisioning: request.standaloneSchoolProvisioning,
+          requireExplicit: true
+        });
+      } catch (err: unknown) {
+        const policyErr = err instanceof CsIimePolicyError ? err : null;
+        const mappedCode =
+          policyErr?.code === 'INVALID_ARCHITECTURE_COMBINATION' ||
+          policyErr?.code === 'ARCHITECTURE_ISOLATION_REQUIRED' ||
+          policyErr?.code === 'LEGACY_STANDALONE_FLAG_MISMATCH'
+            ? policyErr.code
+            : 'INVALID_ARCHITECTURE_COMBINATION';
+        throw new GovernedOrchestrationError(
+          mappedCode,
+          policyErr?.message ?? 'Invalid Cloud Run / database isolation architecture.',
+          policyErr?.httpStatus ?? 400
+        );
+      }
+    }
+    const effectiveStandalone = validatedArchitecture
+      ? validatedArchitecture.isStandalone
+      : Boolean(request.standaloneSchoolProvisioning);
+
     // Compute deterministic fingerprint for duplicate-submission protection
     const requestFingerprint = sha256Hex({
       operatingMode,
       adapterKind: request.adapterKind,
       operation: request.operation,
       target: request.target,
+      cloudRunIsolation: validatedArchitecture?.cloudRunIsolation ?? suppliedCr,
+      databaseIsolation: validatedArchitecture?.databaseIsolation ?? suppliedDb,
+      architectureClassification: validatedArchitecture?.architectureClassification ?? null,
       scriptPath: request.scriptPath ?? null,
       commitSha: request.commitSha ?? 'UNSPECIFIED_COMMIT'
     });
@@ -584,9 +630,16 @@ export class CsIimeGovernedOrchestrationService {
     const initialDecisionId = `csiime_dec_${sha256Hex({ executionId, idempotencyKey, nowIso }).slice(0, 20)}`;
 
     // Prepare plan upfront so we know build SA, config path, and canonical planHash
-    const configValidation = adapter.validateConfiguration(request.target);
+    const effectiveTarget: GovernedResourceTarget = validatedArchitecture
+      ? {
+          ...request.target,
+          cloudRunIsolation: validatedArchitecture.cloudRunIsolation,
+          databaseIsolation: validatedArchitecture.databaseIsolation
+        }
+      : request.target;
+    const configValidation = adapter.validateConfiguration(effectiveTarget);
     const plan = adapter.prepareExecutionPlan({
-      target: request.target,
+      target: effectiveTarget,
       operation: request.operation,
       scriptPath: request.scriptPath ?? null
     });
@@ -757,7 +810,9 @@ export class CsIimeGovernedOrchestrationService {
         planHash: plan.planHash,
         policyVersion: request.policyVersion ?? AUTHORITATIVE_PIAM_POLICY_VERSION,
         destructive: Boolean(request.destructive || plan.destructive),
-        standaloneSchoolProvisioning: Boolean(request.standaloneSchoolProvisioning),
+        cloudRunIsolation: validatedArchitecture?.cloudRunIsolation ?? plan.cloudRunIsolation ?? null,
+        databaseIsolation: validatedArchitecture?.databaseIsolation ?? plan.databaseIsolation ?? null,
+        standaloneSchoolProvisioning: effectiveStandalone,
         privilegedIamModification: Boolean(request.privilegedIamModification),
         requestedRoles: request.requestedRoles,
         piamApprovalId: request.piamApprovalId ?? null,
@@ -818,9 +873,18 @@ export class CsIimeGovernedOrchestrationService {
       );
     }
 
-    // Step 3: Generate immutable Section 11 Execution Contract binding all 16 required fields
+    // Step 3: Generate immutable Section 11 Execution Contract binding all required fields
     const contractPlan: PreparedExecutionPlan = {
       ...plan,
+      ...(validatedArchitecture
+        ? {
+            cloudRunIsolation: validatedArchitecture.cloudRunIsolation,
+            databaseIsolation: validatedArchitecture.databaseIsolation,
+            databaseProvider: validatedArchitecture.databaseProvider,
+            architectureClassification: validatedArchitecture.architectureClassification,
+            requiresHumanApproval: plan.requiresHumanApproval || validatedArchitecture.requiresHumanApproval
+          }
+        : {}),
       buildConfigPath: effectiveBuildConfigPath,
       triggerName: effectiveTriggerName,
       requiredBuildServiceAccount: effectiveBuildServiceAccount

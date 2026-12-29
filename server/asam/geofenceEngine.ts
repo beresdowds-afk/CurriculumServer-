@@ -258,25 +258,127 @@ export function signDeviceEventPayload(payload: Omit<AsamDeviceEventPayload, 'si
   return crypto.createHmac('sha256', deviceSecret).update(canonical).digest('hex');
 }
 
-export function verifyDeviceEventSignature(payload: AsamDeviceEventPayload, deviceSecret: string): boolean {
-  if (!payload.signature || !deviceSecret) return false;
-  const expected = signDeviceEventPayload(
-    {
-      eventId: payload.eventId,
-      nonce: payload.nonce,
-      deviceId: payload.deviceId,
-      teacherId: payload.teacherId,
-      eventType: payload.eventType,
-      eventOccurredAt: payload.eventOccurredAt,
-      coordinates: payload.coordinates,
-      accuracyMeters: payload.accuracyMeters,
-      isMockLocationFlagged: payload.isMockLocationFlagged,
-      isOfflineQueued: payload.isOfflineQueued,
-      deviceAttestationToken: payload.deviceAttestationToken,
-      reasonDetail: payload.reasonDetail,
-    },
-    deviceSecret,
-  );
+export function computePublicKeyFingerprint(spkiDer: Buffer): string {
+  return crypto.createHash('sha256').update(spkiDer).digest('hex');
+}
+
+export function validateEcdsaP256PublicKeyPem(pem: string): {
+  valid: boolean;
+  normalizedPem?: string;
+  fingerprint?: string;
+  reason?: string;
+} {
+  if (!pem || typeof pem !== 'string' || !pem.includes('BEGIN PUBLIC KEY')) {
+    return { valid: false, reason: 'Public key must be provided as an SPKI PEM block.' };
+  }
+  try {
+    const keyObj = crypto.createPublicKey(pem.trim());
+    if (keyObj.asymmetricKeyType !== 'ec') {
+      return { valid: false, reason: 'Device public key must use elliptic-curve cryptography (ECDSA P-256).' };
+    }
+    const curve = keyObj.asymmetricKeyDetails?.namedCurve;
+    if (curve !== 'prime256v1' && curve !== 'secp256r1' && curve !== 'P-256') {
+      return { valid: false, reason: `Unsupported elliptic curve "${curve || 'unknown'}". Expected P-256 (prime256v1).` };
+    }
+    const spkiDer = keyObj.export({ type: 'spki', format: 'der' }) as Buffer;
+    const normalizedPem = keyObj.export({ type: 'spki', format: 'pem' }) as string;
+    return {
+      valid: true,
+      normalizedPem,
+      fingerprint: computePublicKeyFingerprint(spkiDer),
+    };
+  } catch {
+    return { valid: false, reason: 'Malformed or unreadable ECDSA P-256 SPKI public key.' };
+  }
+}
+
+export function decodeSignatureBuffer(sig: string): Buffer | null {
+  if (!sig || typeof sig !== 'string') return null;
+  const trimmed = sig.trim();
+  if (!trimmed) return null;
+  if (/^[0-9a-fA-F]+$/.test(trimmed) && trimmed.length % 2 === 0 && trimmed.length >= 64) {
+    return Buffer.from(trimmed, 'hex');
+  }
+  try {
+    const buf = Buffer.from(trimmed, 'base64');
+    return buf.length > 0 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+export function verifyAsymmetricDeviceSignature(
+  canonicalPayload: string,
+  signatureEncoded: string,
+  publicKeyPem: string,
+): boolean {
+  const sigBuf = decodeSignatureBuffer(signatureEncoded);
+  if (!sigBuf || !publicKeyPem) return false;
+  try {
+    const keyObj = crypto.createPublicKey(publicKeyPem.trim());
+    const data = Buffer.from(canonicalPayload, 'utf8');
+    // Support both ASN.1 DER (Node / AndroidKeyStore) and raw 64-byte IEEE-P1363 (WebCrypto SubtleCrypto)
+    if (sigBuf.length === 64) {
+      if (crypto.verify('sha256', data, { key: keyObj, dsaEncoding: 'ieee-p1363' }, sigBuf)) {
+        return true;
+      }
+    }
+    return crypto.verify('sha256', data, keyObj, sigBuf);
+  } catch {
+    return false;
+  }
+}
+
+export function signCanonicalWithPrivateKey(canonicalPayload: string, privateKeyPem: string): string {
+  const keyObj = crypto.createPrivateKey(privateKeyPem.trim());
+  const sig = crypto.sign('sha256', Buffer.from(canonicalPayload, 'utf8'), keyObj);
+  return sig.toString('base64');
+}
+
+export function signDeviceEventPayloadAsymmetric(
+  payload: Omit<AsamDeviceEventPayload, 'signature'>,
+  privateKeyPem: string,
+): string {
+  const canonical = canonicalizeDeviceEventForSigning(payload);
+  return signCanonicalWithPrivateKey(canonical, privateKeyPem);
+}
+
+export function verifyDeviceEventSignature(
+  payload: AsamDeviceEventPayload,
+  deviceSecret: string,
+  options?: { keyAlgorithm?: 'ECDSA_P256' | 'HMAC_SHA256'; publicKeyPem?: string },
+): boolean {
+  if (!payload.signature) return false;
+  const unsignedPayload: Omit<AsamDeviceEventPayload, 'signature'> = {
+    eventId: payload.eventId,
+    nonce: payload.nonce,
+    deviceId: payload.deviceId,
+    teacherId: payload.teacherId,
+    eventType: payload.eventType,
+    eventOccurredAt: payload.eventOccurredAt,
+    coordinates: payload.coordinates,
+    accuracyMeters: payload.accuracyMeters,
+    isMockLocationFlagged: payload.isMockLocationFlagged,
+    isOfflineQueued: payload.isOfflineQueued,
+    deviceAttestationToken: payload.deviceAttestationToken,
+    reasonDetail: payload.reasonDetail,
+    signatureAlgorithm: payload.signatureAlgorithm,
+  };
+
+  const useEcdsa =
+    options?.keyAlgorithm === 'ECDSA_P256' ||
+    (payload.signatureAlgorithm === 'ECDSA_P256' && Boolean(options?.publicKeyPem));
+  if (useEcdsa) {
+    if (!options?.publicKeyPem) return false;
+    return verifyAsymmetricDeviceSignature(
+      canonicalizeDeviceEventForSigning(unsignedPayload),
+      payload.signature,
+      options.publicKeyPem,
+    );
+  }
+
+  if (!deviceSecret) return false;
+  const expected = signDeviceEventPayload(unsignedPayload, deviceSecret);
   try {
     const a = Buffer.from(payload.signature, 'hex');
     const b = Buffer.from(expected, 'hex');

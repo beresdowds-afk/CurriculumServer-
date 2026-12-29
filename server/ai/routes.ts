@@ -8,6 +8,7 @@ import {
   authenticateAiRequest,
   type AuthenticateAiCallerDependencies
 } from './authAndEntitlement';
+import { centralLanguageRegistry } from '../curriculum/languageCapabilityRegistry';
 import { CentralAiGatewayService } from './gatewayService';
 import { AiGatewayError, type AuthenticatedAiCaller } from './types';
 
@@ -156,6 +157,9 @@ function normalizeRequestEnvelope(
       ? { applicationInstanceId: headerInstanceId }
       : {}),
     payload,
+    ...(body.languageContext && typeof body.languageContext === 'object' && !Array.isArray(body.languageContext)
+      ? { languageContext: body.languageContext as AiGatewayRequestEnvelope['languageContext'] }
+      : {}),
     ...(typeof body.modelOverride === 'string' ? { modelOverride: body.modelOverride } : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(correlationId ? { correlationId } : {})
@@ -186,6 +190,16 @@ export function createAiGatewayRouter(options: CreateAiGatewayRouterOptions): Ro
       providerId: health.providerId,
       authMode: health.authMode,
       timestamp: health.timestamp
+    });
+  });
+
+  router.get('/languages', (_req: Request, res: Response) => {
+    const languages = centralLanguageRegistry.listLanguages();
+    res.json({
+      success: true,
+      languages,
+      count: languages.length,
+      timestamp: new Date().toISOString()
     });
   });
 

@@ -152,6 +152,130 @@ export function isManagedApplicationService(value: string): value is ManagedAppl
  * `scme-runtime`), while prohibiting legacy `vertex-express`, PR validation SA,
  * and default Compute / Cloud Build accounts.
  */
+export interface SourceProvenanceInput {
+  triggerContext: DeploymentTriggerContext;
+  branchName: string;
+  nativeCommitSha?: string;
+  commitShaOverride?: string;
+  gitHeadCommitSha?: string;
+  workspaceClean?: boolean;
+  commitOnMainBranch?: boolean;
+  executeDeploy?: boolean;
+  manualDeployApproved?: boolean;
+  approvalRef?: string;
+}
+
+/**
+ * Verifies source provenance and prevents manual `gcloud builds submit` runs
+ * from impersonating push-to-main triggers or deploying unverified/dirty code.
+ */
+export function verifySourceProvenance(input: SourceProvenanceInput): GovernanceCheckResult {
+  const violations: string[] = [];
+  const verifiedControls: string[] = [];
+
+  const nativeSha = (input.nativeCommitSha || '').trim();
+  const overrideSha = (input.commitShaOverride || '').trim();
+  const gitHeadSha = (input.gitHeadCommitSha || '').trim();
+  const branchName = (input.branchName || '').trim();
+  const executeDeploy = input.executeDeploy !== false;
+  const approvalRef = (input.approvalRef || '').trim();
+  const shaPattern = /^[0-9a-f]{40}$/i;
+
+  if (input.triggerContext === 'pull_request') {
+    violations.push('PROVENANCE_PR_FORBIDDEN: Pull-request contexts cannot run privileged deployments.');
+  } else if (input.triggerContext === 'main_branch') {
+    if (!nativeSha || !shaPattern.test(nativeSha)) {
+      violations.push(
+        `MAIN_TRIGGER_MISSING_NATIVE_SHA: Trigger context 'main_branch' requires a native 40-hex COMMIT_SHA from Cloud Build (got '${nativeSha || '<empty>'}'). Manual runs must use _TRIGGER_CONTEXT=manual.`
+      );
+    } else {
+      verifiedControls.push(`native_commit_sha=${nativeSha}`);
+    }
+    if (overrideSha && overrideSha.toLowerCase() !== nativeSha.toLowerCase()) {
+      violations.push(
+        `COMMIT_SHA_OVERRIDE_MISMATCH: _COMMIT_SHA_OVERRIDE ('${overrideSha}') disagrees with native COMMIT_SHA ('${nativeSha}').`
+      );
+    }
+    if (branchName !== 'main') {
+      violations.push(
+        `MAIN_TRIGGER_INVALID_BRANCH: Trigger context 'main_branch' requires exact branch 'main' (got '${branchName || '<empty>'}').`
+      );
+    } else {
+      verifiedControls.push('main_trigger_branch=main');
+    }
+  } else if (input.triggerContext === 'manual') {
+    const resolvedSha = nativeSha || overrideSha;
+    if (!resolvedSha || !shaPattern.test(resolvedSha)) {
+      violations.push(
+        `MANUAL_INVALID_COMMIT_SHA: Manual runs require a full 40-hex commit SHA (got '${resolvedSha || '<empty>'}').`
+      );
+    } else {
+      verifiedControls.push(`manual_resolved_sha=${resolvedSha}`);
+    }
+    if (nativeSha && overrideSha && nativeSha.toLowerCase() !== overrideSha.toLowerCase()) {
+      violations.push(
+        `COMMIT_SHA_OVERRIDE_MISMATCH: _COMMIT_SHA_OVERRIDE ('${overrideSha}') disagrees with native COMMIT_SHA ('${nativeSha}').`
+      );
+    }
+    if (executeDeploy) {
+      if (branchName !== 'main') {
+        violations.push(
+          `MANUAL_LIVE_DEPLOY_REQUIRES_MAIN: Manual live deployment requires explicit branch 'main' (got '${branchName || '<empty>'}').`
+        );
+      }
+      if (!input.manualDeployApproved) {
+        violations.push(
+          'MANUAL_LIVE_DEPLOY_UNAPPROVED: Manual live deployment requires _MANUAL_DEPLOY_APPROVED=true.'
+        );
+      } else {
+        verifiedControls.push('manual_deploy_approved=true');
+      }
+      if (
+        !approvalRef ||
+        approvalRef.toUpperCase() === 'UNSET' ||
+        approvalRef.toUpperCase() === 'CLOUD_BUILD_NATIVE_APPROVAL'
+      ) {
+        violations.push(
+          `MANUAL_APPROVAL_REF_REQUIRED: Manual live deployment requires an explicit change/approval reference (got '${approvalRef || '<empty>'}').`
+        );
+      } else {
+        verifiedControls.push(`manual_approval_ref=${approvalRef}`);
+      }
+    }
+  }
+
+  const resolvedCommit = (nativeSha || overrideSha).toLowerCase();
+  if (gitHeadSha) {
+    if (!shaPattern.test(gitHeadSha)) {
+      violations.push(`INVALID_GIT_HEAD_SHA: git rev-parse HEAD returned invalid SHA '${gitHeadSha}'.`);
+    } else if (resolvedCommit && gitHeadSha.toLowerCase() !== resolvedCommit) {
+      violations.push(
+        `GIT_HEAD_MISMATCH: Checked-out git HEAD ('${gitHeadSha}') does not match declared commit SHA ('${resolvedCommit}').`
+      );
+    } else {
+      verifiedControls.push(`git_head_verified=${gitHeadSha}`);
+    }
+  }
+
+  if (input.workspaceClean === false) {
+    violations.push('DIRTY_WORKSPACE_FORBIDDEN: Uncommitted changes detected in source workspace.');
+  } else if (input.workspaceClean === true) {
+    verifiedControls.push('workspace_clean=true');
+  }
+
+  if (executeDeploy && input.commitOnMainBranch === false) {
+    violations.push('COMMIT_NOT_ON_MAIN: Declared commit SHA is not an ancestor of origin/main.');
+  } else if (input.commitOnMainBranch === true) {
+    verifiedControls.push('commit_on_origin_main=true');
+  }
+
+  return {
+    allowed: violations.length === 0,
+    violations,
+    verifiedControls
+  };
+}
+
 export function assertDeploymentExecutionBoundary(params: {
   serviceName: ManagedApplicationService;
   executionIdentity: string;
@@ -161,6 +285,13 @@ export function assertDeploymentExecutionBoundary(params: {
   commitSha: string;
   allowNonMainDryRun?: boolean;
   executeDeploy?: boolean;
+  nativeCommitSha?: string;
+  commitShaOverride?: string;
+  gitHeadCommitSha?: string;
+  workspaceClean?: boolean;
+  commitOnMainBranch?: boolean;
+  manualDeployApproved?: boolean;
+  approvalRef?: string;
 }): GovernanceCheckResult {
   const contract = APPLICATION_DEPLOY_CONTRACTS[params.serviceName];
   const violations: string[] = [];
@@ -203,6 +334,32 @@ export function assertDeploymentExecutionBoundary(params: {
     );
   } else {
     verifiedControls.push(`commit_sha=${commitSha}`);
+  }
+
+  // 3b. Optional strict source provenance checks (when supplied by Cloud Build Step 1/2 or tests)
+  if (
+    params.nativeCommitSha !== undefined ||
+    params.commitShaOverride !== undefined ||
+    params.gitHeadCommitSha !== undefined ||
+    params.workspaceClean !== undefined ||
+    params.commitOnMainBranch !== undefined ||
+    params.manualDeployApproved !== undefined ||
+    params.approvalRef !== undefined
+  ) {
+    const provenance = verifySourceProvenance({
+      triggerContext: params.triggerContext,
+      branchName,
+      nativeCommitSha: params.nativeCommitSha ?? (params.triggerContext === 'main_branch' ? commitSha : ''),
+      commitShaOverride: params.commitShaOverride,
+      gitHeadCommitSha: params.gitHeadCommitSha,
+      workspaceClean: params.workspaceClean,
+      commitOnMainBranch: params.commitOnMainBranch,
+      executeDeploy,
+      manualDeployApproved: params.manualDeployApproved,
+      approvalRef: params.approvalRef
+    });
+    violations.push(...provenance.violations);
+    verifiedControls.push(...provenance.verifiedControls);
   }
 
   // 4. Execution identity must be the reused canonical deployer SA (never runtime, PR SA, legacy, or default SAs)
@@ -559,6 +716,32 @@ function parseJsonObject<T>(raw: string | undefined, fallback: T): T {
 async function runCli(): Promise<void> {
   const command = process.argv[2];
 
+  if (command === 'verify-source-provenance') {
+    const result = verifySourceProvenance({
+      triggerContext: (process.env.CB_TRIGGER_CONTEXT || 'manual') as DeploymentTriggerContext,
+      branchName: process.env.CB_BRANCH_NAME || '',
+      nativeCommitSha: process.env.CB_COMMIT_SHA || '',
+      commitShaOverride: process.env.CB_COMMIT_SHA_OVERRIDE || '',
+      gitHeadCommitSha: process.env.CB_GIT_HEAD_SHA || '',
+      workspaceClean:
+        process.env.CB_WORKSPACE_CLEAN === undefined || process.env.CB_WORKSPACE_CLEAN === ''
+          ? undefined
+          : process.env.CB_WORKSPACE_CLEAN === 'true',
+      commitOnMainBranch:
+        process.env.CB_COMMIT_ON_MAIN === undefined || process.env.CB_COMMIT_ON_MAIN === ''
+          ? undefined
+          : process.env.CB_COMMIT_ON_MAIN === 'true',
+      executeDeploy: process.env.CB_EXECUTE_DEPLOY !== 'false',
+      manualDeployApproved: process.env.CB_MANUAL_DEPLOY_APPROVED === 'true',
+      approvalRef: process.env.CB_APPROVAL_REF || ''
+    });
+    console.log(JSON.stringify(result));
+    if (!result.allowed) {
+      process.exit(1);
+    }
+    return;
+  }
+
   if (command === 'assert-deploy-boundary') {
     const serviceRaw = (process.env.CB_TARGET_SERVICE || '').trim();
     if (!isManagedApplicationService(serviceRaw)) {
@@ -569,11 +752,27 @@ async function runCli(): Promise<void> {
       serviceName: serviceRaw,
       executionIdentity: process.env.CB_ACTIVE_IDENTITY || '',
       targetRuntimeServiceAccount: process.env.CB_RUNTIME_SA || '',
-      triggerContext: (process.env.CB_TRIGGER_CONTEXT || 'main_branch') as DeploymentTriggerContext,
+      triggerContext: (process.env.CB_TRIGGER_CONTEXT || 'manual') as DeploymentTriggerContext,
       branchName: process.env.CB_BRANCH_NAME || '',
       commitSha: process.env.CB_COMMIT_SHA || '',
       allowNonMainDryRun: process.env.CB_ALLOW_NON_MAIN_DRY_RUN === 'true',
-      executeDeploy: process.env.CB_EXECUTE_DEPLOY !== 'false'
+      executeDeploy: process.env.CB_EXECUTE_DEPLOY !== 'false',
+      nativeCommitSha: process.env.CB_NATIVE_COMMIT_SHA,
+      commitShaOverride: process.env.CB_COMMIT_SHA_OVERRIDE,
+      gitHeadCommitSha: process.env.CB_GIT_HEAD_SHA,
+      workspaceClean:
+        process.env.CB_WORKSPACE_CLEAN === undefined || process.env.CB_WORKSPACE_CLEAN === ''
+          ? undefined
+          : process.env.CB_WORKSPACE_CLEAN === 'true',
+      commitOnMainBranch:
+        process.env.CB_COMMIT_ON_MAIN === undefined || process.env.CB_COMMIT_ON_MAIN === ''
+          ? undefined
+          : process.env.CB_COMMIT_ON_MAIN === 'true',
+      manualDeployApproved:
+        process.env.CB_MANUAL_DEPLOY_APPROVED === undefined
+          ? undefined
+          : process.env.CB_MANUAL_DEPLOY_APPROVED === 'true',
+      approvalRef: process.env.CB_APPROVAL_REF
     });
     console.log(JSON.stringify(result));
     if (!result.allowed) {
@@ -705,7 +904,7 @@ async function runCli(): Promise<void> {
   }
 
   console.error(
-    'Usage: tsx scripts/cloudbuild/deploymentHelpers.ts <assert-deploy-boundary|assert-immutable-digest|verify-config-preservation|verify-isolation|verify-scme-access|emit-audit-report>'
+    'Usage: tsx scripts/cloudbuild/deploymentHelpers.ts <verify-source-provenance|assert-deploy-boundary|assert-immutable-digest|verify-config-preservation|verify-isolation|verify-scme-access|emit-audit-report>'
   );
   process.exit(2);
 }

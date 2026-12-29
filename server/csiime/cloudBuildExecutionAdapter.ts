@@ -64,12 +64,16 @@ export const CSIIME_CLOUD_BUILD_EXECUTION_SA =
   'curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com';
 export const CSIIME_CLOUD_BUILD_CONFIG_FILE =
   'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml';
+export const CSIIME_CLOUD_BUILD_SHARED_AUTOMATED_CONFIG_FILE =
+  'deploy/cloud-build/csiime-shared-automated.cloudbuild.yaml';
 export const CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE =
   'deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml';
 export const CSIIME_CLOUD_BUILD_STANDARD_TRIGGER = 'curriculum-csiime-governed-execution';
+export const CSIIME_CLOUD_BUILD_SHARED_AUTOMATED_TRIGGER = 'curriculum-csiime-shared-automated';
 export const CSIIME_CLOUD_BUILD_DESTRUCTIVE_TRIGGER = 'curriculum-csiime-destructive-decommission';
 export const CSIIME_ALLOWED_CLOUD_BUILD_CONFIGS: readonly string[] = Object.freeze([
   CSIIME_CLOUD_BUILD_CONFIG_FILE,
+  CSIIME_CLOUD_BUILD_SHARED_AUTOMATED_CONFIG_FILE,
   CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE
 ]);
 export const CSIIME_DEFAULT_GITHUB_REPO = 'beresdowds-afk/CurriculumServer-';
@@ -631,16 +635,48 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
 export function resolveCloudBuildTargetForContract(contract: CsIimeExecutionContract): {
   readonly triggerName: string;
   readonly configFile: string;
+  readonly expectedApprovalRequired: boolean;
 } {
   if (contract.operationType === 'destructive_resource_decommission') {
     return {
       triggerName: CSIIME_CLOUD_BUILD_DESTRUCTIVE_TRIGGER,
-      configFile: CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE
+      configFile: CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE,
+      expectedApprovalRequired: true
+    };
+  }
+  const isStandaloneScope =
+    contract.cloudRunIsolation === 'dedicated' ||
+    contract.databaseIsolation === 'dedicated_cloudsql' ||
+    contract.architectureClassification === 'standalone_level_1' ||
+    contract.architectureClassification === 'standalone_level_2' ||
+    contract.operationType === 'new_gcp_project_creation' ||
+    contract.operationType === 'cloud_billing_association' ||
+    contract.operationType === 'dedicated_school_cloud_run_service' ||
+    contract.operationType === 'dedicated_school_cloud_sql_instance' ||
+    contract.operationType === 'dedicated_school_infrastructure_bootstrap' ||
+    contract.operationType === 'cross_project_tenant_migration';
+  const isPrivilegedControlPlane =
+    contract.operationType === 'privileged_iam_or_wif_modification' ||
+    contract.operationType === 'privileged_infrastructure_script_apply' ||
+    contract.operationType === 'privileged_payment_provider_onboarding' ||
+    contract.operationType === 'central_curriculum_server_expansion';
+  const isExplicitlySharedAutomated =
+    !isStandaloneScope &&
+    !isPrivilegedControlPlane &&
+    contract.approvalPolicy.requiresCloudBuildHumanApproval === false &&
+    contract.approvalPolicy.requiresSeparateDestructiveToken === false;
+
+  if (isExplicitlySharedAutomated) {
+    return {
+      triggerName: CSIIME_CLOUD_BUILD_SHARED_AUTOMATED_TRIGGER,
+      configFile: CSIIME_CLOUD_BUILD_SHARED_AUTOMATED_CONFIG_FILE,
+      expectedApprovalRequired: false
     };
   }
   return {
     triggerName: CSIIME_CLOUD_BUILD_STANDARD_TRIGGER,
-    configFile: CSIIME_CLOUD_BUILD_CONFIG_FILE
+    configFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+    expectedApprovalRequired: true
   };
 }
 
@@ -650,10 +686,13 @@ export function assertCloudBuildTriggerProtected(
     readonly triggerName: string;
     readonly configFile: string;
     readonly expectedServiceAccount?: string;
+    readonly expectedApprovalRequired?: boolean;
   }
 ): void {
   const expectedSa = expected.expectedServiceAccount ?? CSIIME_CLOUD_BUILD_EXECUTION_SA;
+  const expectedApprovalRequired = expected.expectedApprovalRequired ?? true;
   const observedSa = (triggerInfo?.serviceAccount ?? '').trim();
+  const observedApprovalRequired = triggerInfo?.approvalConfig?.approvalRequired === true;
   const saMatches =
     observedSa === expectedSa ||
     observedSa.endsWith(`/serviceAccounts/${expectedSa}`);
@@ -662,13 +701,13 @@ export function assertCloudBuildTriggerProtected(
     !triggerInfo ||
     triggerInfo.name !== expected.triggerName ||
     triggerInfo.disabled === true ||
-    triggerInfo.approvalConfig?.approvalRequired !== true ||
+    observedApprovalRequired !== expectedApprovalRequired ||
     (triggerInfo.filename && triggerInfo.filename !== expected.configFile) ||
     !saMatches
   ) {
     throw new CsIimeCloudBuildError(
       'TRIGGER_PROTECTION_INVALID',
-      `Google Cloud Build trigger '${expected.triggerName}' is missing mandatory protection (enabled, approvalConfig.approvalRequired=true, filename='${expected.configFile}', serviceAccount='${expectedSa}').`,
+      `Google Cloud Build trigger '${expected.triggerName}' failed contract protection verification (enabled, approvalConfig.approvalRequired=${String(expectedApprovalRequired)}, filename='${expected.configFile}', serviceAccount='${expectedSa}').`,
       403
     );
   }
@@ -836,6 +875,8 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
         : args.executionStatus === 'REJECTED' || args.executionStatus === 'FAILED'
           ? 'DENIED'
           : 'PENDING_HUMAN_APPROVAL';
+    const requiresCloudBuildHumanApproval =
+      args.contract.approvalPolicy.requiresCloudBuildHumanApproval ?? true;
     return {
       executionId: args.executionId,
       requestingPrincipal: args.requestingPrincipal,
@@ -846,7 +887,10 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
         projectId: args.contract.targetProjectId,
         region: args.contract.region,
         targetApplication: args.contract.targetApplication,
-        infrastructureArchitecture: args.contract.infrastructureArchitecture
+        infrastructureArchitecture: args.contract.infrastructureArchitecture,
+        ...(args.contract.cloudRunIsolation ? { cloudRunIsolation: args.contract.cloudRunIsolation } : {}),
+        ...(args.contract.databaseIsolation ? { databaseIsolation: args.contract.databaseIsolation } : {}),
+        ...(args.contract.architectureClassification ? { architectureClassification: args.contract.architectureClassification } : {})
       },
       tenantBinding: {
         tenantId: args.contract.tenantId,
@@ -856,7 +900,7 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       requestedPermissions: args.requestedPermissions,
       approvalRequirements: {
         requiresPiam: args.contract.approvalPolicy.requiresPiam,
-        requiresCloudBuildHumanApproval: true,
+        requiresCloudBuildHumanApproval,
         cloudBuildTriggerName: args.triggerName,
         minimumReviewers: args.contract.approvalPolicy.minimumReviewers,
         preventSelfReview: args.contract.approvalPolicy.preventSelfReview,
@@ -864,8 +908,12 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       },
       authorizationDecision: {
         decision,
+        authorizationMode: args.piamVerified
+          ? (requiresCloudBuildHumanApproval ? 'human_approval_piam' : 'automated_piam')
+          : 'denied',
         piamApprovalId: args.piamApprovalId,
         piamVerified: args.piamVerified,
+        automatedAuthorizationVerified: !requiresCloudBuildHumanApproval && args.piamVerified,
         shellGovernanceVerified: args.shellGovernanceVerified,
         projectAuthorizationId: args.projectAuthorizationId
       },
@@ -989,7 +1037,7 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       contract.approvalPolicy.requiredGitHubEnvironment ??
       (targetEnvironment === 'production' ? 'csiime-privileged-production' : 'csiime-privileged-staging');
 
-    const { triggerName, configFile } = resolveCloudBuildTargetForContract(contract);
+    const { triggerName, configFile, expectedApprovalRequired } = resolveCloudBuildTargetForContract(contract);
     const triggerInfo = await this.apiClient.getTriggerProtection({
       projectId: this.cloudBuildProjectId,
       region: this.cloudBuildRegion,
@@ -998,7 +1046,8 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     assertCloudBuildTriggerProtected(triggerInfo, {
       triggerName,
       configFile,
-      expectedServiceAccount: this.executionServiceAccount
+      expectedServiceAccount: this.executionServiceAccount,
+      expectedApprovalRequired
     });
 
     // 8. Validate immutable container image digests & dispatch minimal references to Cloud Build
@@ -1029,6 +1078,14 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     });
 
     const now = new Date().toISOString();
+    // Preserve Migration 059 SQL CHECK constraint value on `status` while exposing
+    // accurate Cloud-Build-native status on `cloudBuildStatus` and in the envelope.
+    const initialPersistedStatus: CsIimeCloudBuildRunRecord['status'] = expectedApprovalRequired
+      ? 'GITHUB_APPROVAL_PENDING'
+      : 'READY_TO_EXECUTE';
+    const initialCloudBuildStatus: NonNullable<CsIimeCloudBuildRunRecord['cloudBuildStatus']> = expectedApprovalRequired
+      ? 'CLOUD_BUILD_APPROVAL_PENDING'
+      : 'READY_TO_EXECUTE';
     const envelope = this.buildExecutionEnvelope({
       executionId: input.executionId,
       contract,
@@ -1040,7 +1097,7 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       shellGovernanceVerified: true,
       projectAuthorizationId: input.authorizationId ?? null,
       requestedPermissions,
-      executionStatus: 'GITHUB_APPROVAL_PENDING',
+      executionStatus: initialCloudBuildStatus,
       auditCorrelationId
     });
 
@@ -1060,13 +1117,16 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       piamVerified: true,
       githubEnvironmentApproved: false,
       approvedByEnvironmentReviewer: null,
-      status: 'GITHUB_APPROVAL_PENDING',
+      status: initialPersistedStatus,
+      cloudBuildStatus: initialCloudBuildStatus,
       evidenceHash: null,
       evidenceVerified: false,
       evidenceSummary: {
         targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
         cloudBuildTriggerName: triggerName,
         cloudBuildConfigFile: configFile,
+        cloudBuildStatus: initialCloudBuildStatus,
+        expectedApprovalRequired,
         auditCorrelationId,
         callingServiceIdentity,
         executionContractEnvelope: envelope

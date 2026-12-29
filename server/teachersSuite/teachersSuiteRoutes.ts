@@ -22,6 +22,7 @@ import {
   type F18WhatsAppDispatchPort,
   type TeachersSuiteAiGeneratorPort
 } from './teachersSuiteContentService';
+import { centralLanguageRegistry } from '../curriculum/languageCapabilityRegistry';
 
 import type { CsIamIdentityService } from '../scme/csIamIdentityService';
 
@@ -142,6 +143,13 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
     res.json({
       success: true,
       plans: f0Identity.getPriceBookPlans()
+    });
+  });
+
+  router.get('/teachers-suite/languages', (_req, res) => {
+    res.json({
+      success: true,
+      languages: centralLanguageRegistry.listLanguages()
     });
   });
 
@@ -570,10 +578,13 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
   router.post('/teachers-suite/documents/export', (req, res) => {
     try {
       const token = extractSessionToken(req);
-      const { documentType, sourceEntityId } = req.body || {};
-      const { document } = contentService.exportDocumentPdf(token, {
+      const { documentType, sourceEntityId, format } = req.body || {};
+      const resolvedFormat =
+        format === 'html' || format === 'markdown' || format === 'pdf' ? format : 'pdf';
+      const { document } = contentService.exportDocumentFormatted(token, {
         documentType,
-        sourceEntityId
+        sourceEntityId,
+        format: resolvedFormat
       });
       res.status(201).json({ success: true, document });
     } catch (err) {
@@ -585,8 +596,20 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
     try {
       const token = extractSessionToken(req);
       const { document, buffer } = contentService.downloadDocument(token, req.params.documentId);
-      const safeFileName = `${document.title.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 64)}.pdf`;
-      res.setHeader('Content-Type', 'application/pdf');
+      const ext =
+        document.mimeType === 'text/html'
+          ? 'html'
+          : document.mimeType === 'text/markdown'
+            ? 'md'
+            : 'pdf';
+      const safeFileName = `${document.title.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 64) || 'document'}.${ext}`;
+      const contentType =
+        document.mimeType === 'text/html'
+          ? 'text/html; charset=utf-8'
+          : document.mimeType === 'text/markdown'
+            ? 'text/markdown; charset=utf-8'
+            : 'application/pdf';
+      res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
       res.setHeader('X-Document-Sha256', document.checksumSha256);
       res.send(buffer);
