@@ -49,7 +49,83 @@ export interface CanonicalMigrationEntry {
   readonly postgresql17Compatible: boolean;
 }
 
-export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.29-m108';
+export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.29-m109';
+
+export interface StandaloneScmeMigrationManifestEntry {
+  readonly version: number;
+  readonly filename: string;
+  readonly targetDatabase: 'dedicated_scme_cloud_sql_db';
+  readonly databaseName: 'curriculum_scme';
+  readonly replacesOrExtendsHistoricalCentralVersions: readonly number[];
+  readonly purpose: string;
+}
+
+/**
+ * Authoritative manifest for the dedicated standalone SCME Cloud SQL database
+ * (`curriculum_scme` under `src/db/scme-migrations/`).
+ *
+ * Explicitly reconciles historical central migrations (075, 078, 080, 099, 106
+ * in `src/db/migrations/`) against the dedicated SCME deployment chain so SCME
+ * migrations are NEVER mistaken for central platform database migrations.
+ */
+export const STANDALONE_SCME_MIGRATION_MANIFEST: readonly StandaloneScmeMigrationManifestEntry[] = Object.freeze([
+  {
+    version: 1,
+    filename: '001_scme_foundation_and_auth_context.sql',
+    targetDatabase: 'dedicated_scme_cloud_sql_db',
+    databaseName: 'curriculum_scme',
+    replacesOrExtendsHistoricalCentralVersions: [1, 5, 10],
+    purpose: 'Dedicated SCME schemas, ledger, and transaction-local control-plane auth context primitives'
+  },
+  {
+    version: 2,
+    filename: '002_scme_core_tables_and_rls.sql',
+    targetDatabase: 'dedicated_scme_cloud_sql_db',
+    databaseName: 'curriculum_scme',
+    replacesOrExtendsHistoricalCentralVersions: [75, 78],
+    purpose: 'Core SCME credential, version, access policy, approval, alert, and audit tables with Forced RLS'
+  },
+  {
+    version: 3,
+    filename: '003_scme_outbox_and_role_hardening.sql',
+    targetDatabase: 'dedicated_scme_cloud_sql_db',
+    databaseName: 'curriculum_scme',
+    replacesOrExtendsHistoricalCentralVersions: [80],
+    purpose: 'SCME durable transactional outbox and least-privilege scme_runtime_user hardening'
+  },
+  {
+    version: 4,
+    filename: '004_f0_sirat_workload_bindings_and_policies.sql',
+    targetDatabase: 'dedicated_scme_cloud_sql_db',
+    databaseName: 'curriculum_scme',
+    replacesOrExtendsHistoricalCentralVersions: [99],
+    purpose: 'F0 SIRAT workload bindings and SCME access policies'
+  },
+  {
+    version: 5,
+    filename: '005_cs_iam_universal_identity_governance.sql',
+    targetDatabase: 'dedicated_scme_cloud_sql_db',
+    databaseName: 'curriculum_scme',
+    replacesOrExtendsHistoricalCentralVersions: [106],
+    purpose: 'CS-IAM universal identity governance tables inside dedicated SCME database'
+  },
+  {
+    version: 6,
+    filename: '006_school_payment_provider_credentials.sql',
+    targetDatabase: 'dedicated_scme_cloud_sql_db',
+    databaseName: 'curriculum_scme',
+    replacesOrExtendsHistoricalCentralVersions: [],
+    purpose: 'School-instance PSP credential registry, versioned encrypted payloads, webhook secrets, and append-only audit log'
+  },
+  {
+    version: 7,
+    filename: '007_scme_school_payment_secret_manager_broker.sql',
+    targetDatabase: 'dedicated_scme_cloud_sql_db',
+    databaseName: 'curriculum_scme',
+    replacesOrExtendsHistoricalCentralVersions: [],
+    purpose: 'SCME-governed Google Secret Manager broker resource references, school access policy/revocation state, and assertion JTI replay ledger'
+  }
+]);
 
 export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = [
   {
@@ -1675,6 +1751,21 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     childCapabilities: [],
     centralServices: ['central_iam'],
     dependsOnVersions: [5, 79, 92, 102, 104],
+    postgresql17Compatible: true
+  },
+  {
+    version: 109,
+    filename: '109_school_payment_provider_runtime_and_feature_governance.sql',
+    purpose: 'Durable PostgreSQL-backed SchoolPaymentRuntimeStore under school_finance.* (provisioning state, idempotency, locks, transaction verification snapshots, reconciliation checkpoints, append-only runtime audit) with Forced RLS on shared/central platform database',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'school_finance',
+    features: ['school_finance'],
+    childCapabilities: [],
+    centralServices: ['central_payment_connectivity'],
+    dependsOnVersions: [5, 10, 49, 79, 92],
     postgresql17Compatible: true
   }
 ];

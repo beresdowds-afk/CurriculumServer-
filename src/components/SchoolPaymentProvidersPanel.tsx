@@ -2,12 +2,16 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { SchoolPaymentProvider } from '../../packages/shared-types/src/apiContracts';
 import type {
   PaymentProviderEnvironment,
+  SchoolPaymentFeatureInstallationState,
   SchoolPaymentCredentialAuditEntry,
   SchoolPaymentCredentialLifecycleState,
   SchoolPaymentProviderCapabilityDeclaration,
   SchoolPaymentProviderConfigSummary
 } from '../../packages/shared-types/src/schoolPaymentCredentials';
-import { schoolPaymentCredentialsClient } from '../services/schoolPaymentCredentialsClient';
+import {
+  schoolPaymentCredentialsClient,
+  type SchoolPaymentStorageGovernanceInfo
+} from '../services/schoolPaymentCredentialsClient';
 
 function extractErrorMessage(err: unknown): string {
   if (err && typeof err === 'object' && 'error' in err && typeof err.error === 'string') {
@@ -62,9 +66,29 @@ function lifecycleToneClass(state: SchoolPaymentCredentialLifecycleState): strin
   }
 }
 
-export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ schoolId }) => {
+function capabilityCell(supported: boolean | undefined): React.ReactNode {
+  if (supported) {
+    return <span className="text-emerald-300 font-medium">Supported</span>;
+  }
+  return <span className="text-slate-500">Not supported</span>;
+}
+
+export interface SchoolPaymentProvidersPanelProps {
+  schoolId: string;
+  featureState?: SchoolPaymentFeatureInstallationState;
+  featureEnabled?: boolean;
+}
+
+export const SchoolPaymentProvidersPanel: React.FC<SchoolPaymentProvidersPanelProps> = ({
+  schoolId,
+  featureState: propFeatureState,
+  featureEnabled: propFeatureEnabled
+}) => {
   const [configs, setConfigs] = useState<SchoolPaymentProviderConfigSummary[]>([]);
   const [providers, setProviders] = useState<SchoolPaymentProviderCapabilityDeclaration[]>([]);
+  const [allProviders, setAllProviders] = useState<SchoolPaymentProviderCapabilityDeclaration[]>([]);
+  const [serverFeatureState, setServerFeatureState] = useState<SchoolPaymentFeatureInstallationState | null>(null);
+  const [storageGovernance, setStorageGovernance] = useState<SchoolPaymentStorageGovernanceInfo | null>(null);
   const [environmentFilter, setEnvironmentFilter] = useState<'all' | PaymentProviderEnvironment>('all');
   const [includeDisconnected, setIncludeDisconnected] = useState(false);
 
@@ -87,12 +111,25 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
   const [markCompromised, setMarkCompromised] = useState(false);
 
   const [auditEntries, setAuditEntries] = useState<SchoolPaymentCredentialAuditEntry[] | null>(null);
+  const [showCapabilityMatrix, setShowCapabilityMatrix] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  const effectiveFeatureState: SchoolPaymentFeatureInstallationState = useMemo(() => {
+    if (propFeatureEnabled === false) return propFeatureState ?? 'not_installed';
+    if (propFeatureState && propFeatureState !== 'active' && propFeatureState !== 'installed') {
+      return propFeatureState;
+    }
+    if (serverFeatureState) return serverFeatureState;
+    return propFeatureState ?? 'active';
+  }, [propFeatureEnabled, propFeatureState, serverFeatureState]);
+
+  const featureIsActive =
+    effectiveFeatureState === 'active' || effectiveFeatureState === 'installed';
 
   const load = useCallback(async () => {
     const response = await schoolPaymentCredentialsClient.listSchoolConfigs(schoolId, {
@@ -101,6 +138,9 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
     });
     setConfigs(response.data);
     setProviders(response.providers);
+    setAllProviders(response.allProviders ?? response.providers);
+    if (response.featureState) setServerFeatureState(response.featureState);
+    if (response.storageGovernance) setStorageGovernance(response.storageGovernance);
   }, [schoolId, environmentFilter, includeDisconnected]);
 
   useEffect(() => {
@@ -116,6 +156,9 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
         if (!active) return;
         setConfigs(response.data);
         setProviders(response.providers);
+        setAllProviders(response.allProviders ?? response.providers);
+        if (response.featureState) setServerFeatureState(response.featureState);
+        if (response.storageGovernance) setStorageGovernance(response.storageGovernance);
         setAvailable(true);
       })
       .catch(err => {
@@ -129,20 +172,28 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
     };
   }, [schoolId, environmentFilter, includeDisconnected]);
 
+  const implementedProviders = useMemo(
+    () => providers.filter(p => p.adapterImplemented !== false),
+    [providers]
+  );
+
   const activeProviderSpec = useMemo(
-    () => providers.find(p => p.provider === selectedProvider) ?? providers[0] ?? null,
-    [providers, selectedProvider]
+    () =>
+      implementedProviders.find(p => p.provider === selectedProvider) ??
+      implementedProviders[0] ??
+      null,
+    [implementedProviders, selectedProvider]
   );
 
   const handleInstall = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!activeProviderSpec) return;
+    if (!activeProviderSpec || !featureIsActive) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
       const result = await schoolPaymentCredentialsClient.install(schoolId, {
-        provider: activeProviderSpec.provider,
+        provider: activeProviderSpec.provider as SchoolPaymentProvider,
         environment: selectedEnvironment,
         credentials: { ...fieldValues },
         ...(webhookSecret.trim() ? { webhookSecret: webhookSecret.trim() } : {}),
@@ -164,6 +215,7 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
   };
 
   const handleVerify = async (config: SchoolPaymentProviderConfigSummary, versionNumber?: number) => {
+    if (!featureIsActive) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -187,6 +239,7 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
   };
 
   const handleActivate = async (config: SchoolPaymentProviderConfigSummary, versionNumber?: number) => {
+    if (!featureIsActive) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -207,7 +260,7 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
 
   const handleRotateSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!rotateTarget) return;
+    if (!rotateTarget || !featureIsActive) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -231,6 +284,7 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
   };
 
   const handleRollback = async (config: SchoolPaymentProviderConfigSummary, targetVersionNumber: number) => {
+    if (!featureIsActive) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -311,6 +365,8 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
   const inputStyle =
     'mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100';
 
+  const catalogForMatrix = allProviders.length > 0 ? allProviders : providers;
+
   return (
     <section
       aria-label="School payment provider credentials"
@@ -354,6 +410,13 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
             </label>
             <button
               type="button"
+              onClick={() => setShowCapabilityMatrix(curr => !curr)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 hover:border-slate-500"
+            >
+              {showCapabilityMatrix ? 'Hide provider matrix' : 'Provider capabilities'}
+            </button>
+            <button
+              type="button"
               disabled={busy}
               onClick={() => void toggleAudit()}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 hover:border-slate-500 disabled:opacity-50"
@@ -363,6 +426,52 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
           </div>
         )}
       </header>
+
+      <div className="grid gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-xs text-slate-300 sm:grid-cols-3">
+        <div>
+          <div className="font-semibold text-slate-100">PSP API Credentials (This Panel)</div>
+          <p className="mt-1 text-slate-400">
+            Governed by SCME ({storageGovernance?.secretManagerBrokeredByScme
+              ? `Google Secret Manager brokered · ${storageGovernance.gcpProjectId ?? 'project-scoped'}`
+              : storageGovernance?.storageBackend ?? 'SCME encrypted storage'}).
+            Write-only secrets; runtime jobs retrieve via short-lived SCME assertions.
+          </p>
+        </div>
+        <div className="border-t border-slate-800 pt-2 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+          <div className="font-semibold text-slate-100">Settlement Bank Accounts &amp; Payouts</div>
+          <p className="mt-1 text-slate-400">
+            Managed separately under Fee Policies &amp; Settlement Accounts. Settlement bank account
+            and payout activation require Proprietor financial approval.
+          </p>
+        </div>
+        <div className="border-t border-slate-800 pt-2 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+          <div className="font-semibold text-slate-100">Feature Ownership (F11 · School Finance)</div>
+          <p className="mt-1 text-slate-400 tabular-nums">
+            Capability: <span className="font-mono text-slate-200">school_payment_provider_management</span> ·
+            State:{' '}
+            <strong className={featureIsActive ? 'text-emerald-300' : 'text-amber-300'}>
+              {effectiveFeatureState}
+            </strong>
+          </p>
+        </div>
+      </div>
+
+      {!featureIsActive && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-700 bg-amber-950/50 p-4 text-sm text-amber-200"
+        >
+          <p className="font-semibold">
+            School Payment Provider Management is currently {effectiveFeatureState.replace('_', ' ')} for
+            this school instance.
+          </p>
+          <p className="mt-1 text-xs text-amber-300/90">
+            Credential installation, verification, rotation, and runtime payment execution are disabled
+            until the feature capability is provisioned and active under School Finance (F11).
+            Existing credentials may still be suspended, revoked, or disconnected locally if required.
+          </p>
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="rounded-lg border border-red-700 bg-red-950/60 p-3 text-sm text-red-200">
@@ -377,6 +486,56 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
 
       {loading && <p className="text-sm text-slate-400">Loading configured payment providers…</p>}
 
+      {available && showCapabilityMatrix && catalogForMatrix.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-slate-700 bg-slate-950 p-4">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-100">
+              Payment Service Provider Capability Matrix (Honest Implementation Status)
+            </h3>
+            <span className="text-xs text-slate-400">
+              Unimplemented providers cannot be installed or activated until adapter integration ships.
+            </span>
+          </div>
+          <table className="w-full border-collapse text-left text-xs tabular-nums">
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400">
+                <th className="py-2 pr-3 font-medium">Provider</th>
+                <th className="py-2 px-2 font-medium">Adapter</th>
+                <th className="py-2 px-2 font-medium">Sandbox Check</th>
+                <th className="py-2 px-2 font-medium">Live Initiation</th>
+                <th className="py-2 px-2 font-medium">Webhooks</th>
+                <th className="py-2 px-2 font-medium">Refunds</th>
+                <th className="py-2 pl-2 font-medium">Reconciliation</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/80">
+              {catalogForMatrix.map(item => (
+                <tr key={item.provider}>
+                  <td className="py-2 pr-3 font-medium text-slate-200">
+                    {item.displayName}
+                    {item.readinessNotice && (
+                      <div className="mt-0.5 font-normal text-slate-500">{item.readinessNotice}</div>
+                    )}
+                  </td>
+                  <td className="py-2 px-2">
+                    {item.adapterImplemented !== false ? (
+                      <span className="text-emerald-300 font-medium">Implemented</span>
+                    ) : (
+                      <span className="text-amber-300 font-medium">Not implemented</span>
+                    )}
+                  </td>
+                  <td className="py-2 px-2">{capabilityCell(item.supportsSandboxValidation)}</td>
+                  <td className="py-2 px-2">{capabilityCell(item.supportsLivePaymentInitiation)}</td>
+                  <td className="py-2 px-2">{capabilityCell(item.supportsWebhookSignatureVerification)}</td>
+                  <td className="py-2 px-2">{capabilityCell(item.supportsRefunds)}</td>
+                  <td className="py-2 pl-2">{capabilityCell(item.supportsReconciliation)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {available && (
         <>
           <div className="space-y-3">
@@ -388,6 +547,7 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
               configs.map(config => {
                 const latestVersion = config.versions?.[0];
                 const canVerify =
+                  featureIsActive &&
                   config.lifecycleState !== 'revoked' &&
                   config.lifecycleState !== 'disconnected';
                 const canActivateLatest =
@@ -396,6 +556,7 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
                   (config.lifecycleState !== 'active' ||
                     config.activeVersionNumber !== config.latestVersionNumber);
                 const canRotate =
+                  featureIsActive &&
                   config.lifecycleState !== 'revoked' &&
                   config.lifecycleState !== 'disconnected';
                 const canSuspend =
@@ -433,6 +594,13 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
                           Webhook secret: {config.webhookSecretConfigured ? `Configured (v${config.webhookSecretVersionNumber})` : 'Not configured'}
                           {config.providerAccountReference ? ` · Ref: ${config.providerAccountReference}` : ''}
                         </p>
+                        {(config.secretManagerResourceRef || config.scmePolicyRef) && (
+                          <p className="text-xs text-slate-500 font-mono">
+                            {config.scmePolicyRef ? `Policy: ${config.scmePolicyRef}` : ''}
+                            {config.scmePolicyRef && config.secretManagerResourceRef ? ' · ' : ''}
+                            {config.secretManagerResourceRef ? `Brokered secret: ${config.secretManagerResourceRef}` : ''}
+                          </p>
+                        )}
                       </div>
                       <span className={`text-sm font-medium ${lifecycleToneClass(config.lifecycleState)}`}>
                         {lifecycleLabel(config.lifecycleState)}
@@ -567,7 +735,7 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
             )}
           </div>
 
-          {rotateTarget && (
+          {rotateTarget && featureIsActive && (
             <form
               onSubmit={handleRotateSubmit}
               className="space-y-3 rounded-xl border border-sky-700 bg-slate-950 p-4"
@@ -721,7 +889,7 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
             </div>
           )}
 
-          {activeProviderSpec && (
+          {activeProviderSpec && featureIsActive && (
             <form
               onSubmit={handleInstall}
               className="space-y-4 rounded-xl border border-slate-700 bg-slate-950/60 p-4"
@@ -749,9 +917,14 @@ export const SchoolPaymentProvidersPanel: React.FC<{ schoolId: string }> = ({ sc
                       setWebhookSecret('');
                     }}
                   >
-                    {providers.map(p => (
-                      <option key={p.provider} value={p.provider}>
+                    {catalogForMatrix.map(p => (
+                      <option
+                        key={p.provider}
+                        value={p.provider}
+                        disabled={p.adapterImplemented === false}
+                      >
                         {p.displayName}
+                        {p.adapterImplemented === false ? ' — Adapter not implemented' : ''}
                       </option>
                     ))}
                   </select>

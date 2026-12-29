@@ -125,6 +125,7 @@ import {
   PostgresScmeSchoolPaymentCredentialRepository,
   ScmeSchoolPaymentCredentialService
 } from './server/scme/schoolPaymentCredentialService';
+import { GoogleScmeSecretManagerAdapter } from './server/scme/secretManagerAdapter';
 import { createAuthorizationMiddleware, resolveRequestClientIp } from './server/authorization/middleware';
 import { PERMISSIONS, PLATFORM_ADMIN_ROLE } from './server/authorization/permissions';
 import {
@@ -10191,9 +10192,19 @@ app.use(
       if (cachedSchoolPaymentCredentialService) return cachedSchoolPaymentCredentialService;
       const pool = getOptionalPool();
       if (!embeddedScmeService || !pool) return null;
+      const secretManagerEnabled =
+        (process.env.SCME_SECRET_MANAGER_ENABLED || '').trim().toLowerCase() === 'true';
+      const scmeGcpProjectId =
+        (process.env.SCME_GCP_PROJECT_ID || process.env.GCP_PROJECT_ID || '').trim() || undefined;
       cachedSchoolPaymentCredentialService = new ScmeSchoolPaymentCredentialService({
         repository: new PostgresScmeSchoolPaymentCredentialRepository(pool),
         encryptionProvider: embeddedScmeService.encryptionProvider,
+        ...(secretManagerEnabled && scmeGcpProjectId
+          ? {
+              secretManager: new GoogleScmeSecretManagerAdapter(scmeGcpProjectId),
+              gcpProjectId: scmeGcpProjectId
+            }
+          : {}),
         requireKmsEnvelope: process.env.NODE_ENV === 'production'
       });
       return cachedSchoolPaymentCredentialService;

@@ -27,6 +27,9 @@ import {
   type SchoolPaymentRuntimeAuthVerifier,
   type SchoolPaymentRuntimeStore
 } from './schoolPaymentRuntimeService';
+import {
+  createDurableSchoolPaymentRuntimeStoreFromEnv
+} from './postgresSchoolPaymentRuntimeStore';
 
 export interface SchoolPaymentRuntimeJobDependencies {
   adapters?: SchoolPaymentRuntimeAdapters;
@@ -116,61 +119,75 @@ export async function runSchoolPaymentRuntimeJob(
     parsedRequest.batchSize = batchOverride;
   }
 
-  if (!deps.store) {
-    throw new SchoolPaymentRuntimeError(
-      'RUNTIME_STORE_NOT_CONFIGURED',
-      'non_retryable',
-      'No durable school payment runtime store is configured for this job execution.'
-    );
-  }
-
-  const tokenProvider = new GoogleRuntimeTokenProvider();
-  const secretManager = deps.scmeCredentialClient
-    ? undefined
-    : (deps.secretManager ?? new GoogleSecretManager(projectId, tokenProvider));
-
-  const authVerifier =
-    deps.authVerifier ??
-    (() => {
-      const secret = env.SCHOOL_PAYMENT_RUNTIME_AUTH_SECRET?.trim() || '';
-      return new HmacSchoolRuntimeAuthVerifier(secret);
-    })();
-
-  // When no external registry is injected, bind exclusively to this job's dedicated
-  // single-school environment identity (still verified against forbidden shared SAs).
-  const identityRegistry =
-    deps.identityRegistry ??
-    (() => {
-      const singleSchool = new InMemorySchoolIdentityBindingRegistry();
-      singleSchool.register({
+  const envStoreHandle = deps.store
+    ? null
+    : createDurableSchoolPaymentRuntimeStoreFromEnv(env, {
         tenantId,
         schoolId,
         schoolInstanceId,
-        projectId,
-        serviceAccountEmail,
-        active: true
+        actorIdentity: serviceAccountEmail
       });
-      return singleSchool;
-    })();
+  const effectiveStore = deps.store ?? envStoreHandle?.store;
 
-  const log = deps.log ?? ((line: string) => console.log(line));
-  const service = new SchoolPaymentRuntimeService({
-    adapters: deps.adapters ?? createSchoolPaymentRuntimeAdapters(),
-    scmeCredentialClient: deps.scmeCredentialClient,
-    secretManager,
-    identityResolver: new SchoolPaymentRuntimeIdentityResolver(identityRegistry),
-    authVerifier,
-    store: deps.store,
-    onLog: entry => log(JSON.stringify(entry))
-  });
+  if (!effectiveStore) {
+    throw new SchoolPaymentRuntimeError(
+      'RUNTIME_STORE_NOT_CONFIGURED',
+      'non_retryable',
+      'No durable school payment runtime store is configured (inject deps.store or set SCHOOL_PAYMENT_RUNTIME_DATABASE_URL / DATABASE_URL).'
+    );
+  }
 
-  return service.execute(parsedRequest, authToken, {
-    tenantId,
-    schoolId,
-    schoolInstanceId,
-    projectId,
-    serviceAccountEmail
-  });
+  try {
+    const tokenProvider = new GoogleRuntimeTokenProvider();
+    const secretManager = deps.scmeCredentialClient
+      ? undefined
+      : (deps.secretManager ?? new GoogleSecretManager(projectId, tokenProvider));
+
+    const authVerifier =
+      deps.authVerifier ??
+      (() => {
+        const secret = env.SCHOOL_PAYMENT_RUNTIME_AUTH_SECRET?.trim() || '';
+        return new HmacSchoolRuntimeAuthVerifier(secret);
+      })();
+
+    // When no external registry is injected, bind exclusively to this job's dedicated
+    // single-school environment identity (still verified against forbidden shared SAs).
+    const identityRegistry =
+      deps.identityRegistry ??
+      (() => {
+        const singleSchool = new InMemorySchoolIdentityBindingRegistry();
+        singleSchool.register({
+          tenantId,
+          schoolId,
+          schoolInstanceId,
+          projectId,
+          serviceAccountEmail,
+          active: true
+        });
+        return singleSchool;
+      })();
+
+    const log = deps.log ?? ((line: string) => console.log(line));
+    const service = new SchoolPaymentRuntimeService({
+      adapters: deps.adapters ?? createSchoolPaymentRuntimeAdapters(),
+      scmeCredentialClient: deps.scmeCredentialClient,
+      secretManager,
+      identityResolver: new SchoolPaymentRuntimeIdentityResolver(identityRegistry),
+      authVerifier,
+      store: effectiveStore,
+      onLog: entry => log(JSON.stringify(entry))
+    });
+
+    return await service.execute(parsedRequest, authToken, {
+      tenantId,
+      schoolId,
+      schoolInstanceId,
+      projectId,
+      serviceAccountEmail
+    });
+  } finally {
+    await envStoreHandle?.close().catch(() => {});
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

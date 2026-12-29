@@ -8,7 +8,7 @@
 # Deployer:   curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
 #
 # STRICT SECURITY & GOVERNANCE SAFEGUARDS:
-#   - Validates standalone SCME schema chain (`src/db/scme-migrations/001..003`)
+#   - Validates standalone SCME schema chain (`src/db/scme-migrations/001..007`)
 #     and 14-table allowlisted data migration engine on ephemeral PostgreSQL 17
 #     before any target action.
 #   - Defaults fail-closed: `_DRY_RUN: 'true'`, `_EXECUTE_SCHEMA_MIGRATION: 'false'`,

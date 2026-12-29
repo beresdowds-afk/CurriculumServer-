@@ -1,6 +1,14 @@
-import type { SchoolPaymentProvider } from './apiContracts';
+import type {
+  SchoolPaymentCatalogProvider,
+  SchoolPaymentProvider
+} from './apiContracts';
 
 export type PaymentProviderEnvironment = 'sandbox' | 'live';
+
+export type SchoolPaymentCredentialStorageBackend =
+  | 'google_secret_manager'
+  | 'cloud_kms_envelope'
+  | 'server_secret_vault';
 
 export type SchoolPaymentCredentialLifecycleState =
   | 'pending_installation'
@@ -38,9 +46,21 @@ export type SchoolPaymentCredentialAuditAction =
   | 'WEBHOOK_VERIFY'
   | 'RUNTIME_CREDENTIAL_ACCESS'
   | 'ADMIN_LIST_CONFIGS'
-  | 'ADMIN_VIEW_AUDIT';
+  | 'ADMIN_VIEW_AUDIT'
+  | 'POLICY_EVALUATION'
+  | 'FEATURE_LIFECYCLE_SYNC'
+  | 'PRINCIPAL_ACCESS_REVOKED';
 
 export type SchoolPaymentCredentialAuditOutcome = 'ALLOWED' | 'DENIED' | 'FAILED';
+
+export type SchoolPaymentCredentialPurpose =
+  | 'api_credentials'
+  | 'webhook_signing_secret'
+  | 'webhook_verification'
+  | 'transaction_verification'
+  | 'settlement_verification'
+  | 'reconciliation'
+  | 'provider_health_check';
 
 export interface SchoolPaymentProviderFieldDescriptor {
   readonly key: string;
@@ -53,12 +73,21 @@ export interface SchoolPaymentProviderFieldDescriptor {
 }
 
 export interface SchoolPaymentProviderCapabilityDeclaration {
-  readonly provider: SchoolPaymentProvider;
+  readonly provider: SchoolPaymentCatalogProvider;
   readonly displayName: string;
+  /**
+   * Truthfulness invariant: true ONLY when an audited, tested adapter exists in
+   * `server/schoolPaymentRuntime/schoolPaymentRuntimeAdapters.ts`.
+   */
+  readonly adapterImplemented: boolean;
   readonly supportedEnvironments: readonly PaymentProviderEnvironment[];
+  readonly supportsSandboxValidation: boolean;
   readonly supportsAutomatedConnectionVerification: boolean;
+  readonly supportsLivePaymentInitiation: boolean;
   readonly supportsTransactionVerification: boolean;
   readonly supportsSettlementVerification: boolean;
+  readonly supportsReconciliation: boolean;
+  readonly supportsRefunds: boolean;
   readonly supportsWebhookSignatureVerification: boolean;
   /**
    * Truthfulness invariant: MUST remain false unless an authenticated, tested
@@ -70,6 +99,7 @@ export interface SchoolPaymentProviderCapabilityDeclaration {
    * provider-side remote credential revocation API exists in this repository.
    */
   readonly supportsProviderSideRevocation: boolean;
+  readonly readinessNotice: string;
   readonly localControlNotice: string;
   readonly verificationMethodDescription: string;
   readonly fields: readonly SchoolPaymentProviderFieldDescriptor[];
@@ -88,8 +118,10 @@ export interface SchoolPaymentCredentialVersionSummary {
   readonly versionId: string;
   readonly versionNumber: number;
   readonly status: SchoolPaymentCredentialVersionStatus;
-  readonly storageBackend: 'cloud_kms_envelope' | 'server_secret_vault';
+  readonly storageBackend: SchoolPaymentCredentialStorageBackend;
   readonly encryptionKeyVersionRef: string;
+  readonly secretManagerResourceRef?: string | null;
+  readonly secretManagerVersionRef?: string | null;
   readonly payloadSha256Prefix: string;
   readonly maskedFields: readonly MaskedCredentialFieldPreview[];
   readonly verificationStatus: 'unverified' | 'verified' | 'failed' | 'unsupported';
@@ -117,8 +149,11 @@ export interface SchoolPaymentProviderConfigSummary {
   readonly activeVersionNumber: number | null;
   readonly latestVersionNumber: number;
   readonly providerAccountReference: string | null;
-  readonly storageBackend: 'cloud_kms_envelope' | 'server_secret_vault';
+  readonly storageBackend: SchoolPaymentCredentialStorageBackend;
   readonly encryptionKeyVersionRef: string;
+  readonly secretManagerResourceRef?: string | null;
+  readonly secretManagerVersionRef?: string | null;
+  readonly scmePolicyRef?: string | null;
   readonly webhookSecretConfigured: boolean;
   readonly webhookSecretVersionNumber: number | null;
   readonly maskedFields: readonly MaskedCredentialFieldPreview[];
@@ -217,6 +252,7 @@ export interface ScmeRuntimeCredentialAccessRequest {
   readonly environment: PaymentProviderEnvironment;
   readonly credentialId?: string;
   readonly credentialRef?: string;
+  readonly purpose?: SchoolPaymentCredentialPurpose;
   readonly operation: string;
   readonly workloadIdentity: string;
   readonly workloadAssertion: string;
@@ -227,7 +263,9 @@ export interface ScmeRuntimeCredentialLeaseMetadata {
   readonly leaseId: string;
   readonly credentialId: string;
   readonly versionNumber: number;
+  readonly storageBackend: SchoolPaymentCredentialStorageBackend;
   readonly encryptionKeyVersionRef: string;
+  readonly secretManagerVersionRef?: string | null;
   readonly provider: SchoolPaymentProvider;
   readonly environment: PaymentProviderEnvironment;
   readonly issuedAt: string;
@@ -243,6 +281,7 @@ export interface SchoolPaymentRuntimeBindingSpec {
   readonly runtimeServiceAccountEmail: string;
   readonly logicalWorkload: 'school-payment-provider-runtime';
   readonly environment: PaymentProviderEnvironment;
+  readonly scmePolicyRef?: string;
   readonly allowedCredentialIds: readonly string[];
   readonly allowedProviders: readonly SchoolPaymentProvider[];
   readonly allowedOperations: readonly string[];
@@ -250,4 +289,81 @@ export interface SchoolPaymentRuntimeBindingSpec {
   readonly status: 'active' | 'suspended' | 'revoked';
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+export type SchoolPaymentFeatureInstallationState =
+  | 'not_installed'
+  | 'installed'
+  | 'active'
+  | 'suspended'
+  | 'deprovisioned';
+
+/**
+ * Separate financial approval state for high-risk financial operations
+ * (settlement account activation, payout destination changes, multi-split
+ * disbursements). Intentionally distinct from governed feature installation.
+ */
+export interface SchoolFinancialOperationApprovalState {
+  readonly settlementAccountApprovalRequired: boolean;
+  readonly settlementAccountApproved: boolean;
+  readonly payoutActivationApproved: boolean;
+  readonly bankChangeControlApproved: boolean;
+  readonly approvalReferenceId?: string | null;
+  readonly approvedBy?: string | null;
+  readonly approvedAt?: string | null;
+}
+
+/**
+ * Authoritative school-instance provisioning contract for the F11
+ * `school_payment_provider_management` capability.
+ *
+ * Distinct from the central CIPA `SchoolPaymentProviderProvisioningContract`.
+ * Feature installation proceeds through governed automation once billing gate
+ * is satisfied; separate financial approvals remain isolated under
+ * `financialApprovalState`.
+ */
+export interface SchoolInstancePaymentCapabilityProvisioningContract {
+  readonly schemaVersion: 1;
+  readonly operationId: string;
+  readonly idempotencyKey: string;
+  readonly correlationId: string;
+  readonly tenantId: string;
+  readonly schoolId: string;
+  readonly schoolInstanceId: string;
+  readonly deploymentEnvironment: 'development' | 'staging' | 'production';
+  readonly providerEnvironment: PaymentProviderEnvironment;
+  readonly requestedFeature: 'school_finance';
+  readonly requestedCapability: 'school_payment_provider_management';
+  readonly featureVersion: string;
+  readonly billingGateSatisfied: boolean;
+  readonly scmeOwnershipRef: string;
+  readonly projectId: string;
+  readonly runtimeWorkloadIdentity: string;
+  readonly runtimeJobRef: string;
+  readonly allowedProviders: readonly SchoolPaymentProvider[];
+  readonly allowedOperations: readonly string[];
+  readonly provisionedBy: string;
+  readonly financialApprovalState?: SchoolFinancialOperationApprovalState;
+}
+
+export interface SchoolPaymentAccessPolicyFactors {
+  readonly schoolInstanceOwnershipVerified: boolean;
+  readonly tenantIsolated: boolean;
+  readonly principalIdentityVerified: boolean;
+  readonly roleOrBindingAuthorized: boolean;
+  readonly providerAndEnvironmentValid: boolean;
+  readonly purposeValid: boolean;
+  readonly credentialLifecyclePermitted: boolean;
+  readonly operationAuthorized: boolean;
+  readonly runtimeWorkloadVerified: boolean;
+  readonly featureInstalledAndActive: boolean;
+}
+
+export interface SchoolPaymentAccessPolicyDecision {
+  readonly allowed: boolean;
+  readonly policyRef: string;
+  readonly denialCode: string | null;
+  readonly denialReason: string | null;
+  readonly evaluatedFactors: SchoolPaymentAccessPolicyFactors;
+  readonly evaluatedAt: string;
 }

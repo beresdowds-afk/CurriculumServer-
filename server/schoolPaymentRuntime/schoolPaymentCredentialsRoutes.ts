@@ -24,15 +24,20 @@ import type { DatabasePool } from '../db/postgres';
 import { withTenantTransaction } from '../db/tenantContext';
 import { hasSchoolFinancePermission } from '../db/schoolFinancePolicies';
 import {
+  listAllSchoolPaymentCatalogCapabilities,
   listSchoolPaymentProviderCapabilities,
   sanitizePaymentSecretText
 } from '../scme/schoolPaymentCredentialCatalog';
 import {
+  assertNoCallerSuppliedSecretReference,
   SchoolPaymentCredentialError,
   type SchoolPaymentAdminActor,
   type ScmeSchoolPaymentCredentialService
 } from '../scme/schoolPaymentCredentialService';
-import type { PaymentProviderEnvironment } from '../../packages/shared-types/src/schoolPaymentCredentials';
+import type {
+  PaymentProviderEnvironment,
+  SchoolPaymentFeatureInstallationState
+} from '../../packages/shared-types/src/schoolPaymentCredentials';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_CREDENTIAL_BODY_BYTES = 16 * 1024;
@@ -62,11 +67,22 @@ export type SchoolOwnershipResolver = (
   schoolId: string
 ) => Promise<SchoolOwnershipResolution | null>;
 
+export interface SchoolPaymentFeatureAvailabilityResult {
+  readonly enabled: boolean;
+  readonly state: SchoolPaymentFeatureInstallationState;
+  readonly reason?: string;
+}
+
+export type SchoolPaymentFeatureAvailabilityResolver = (
+  actor: SchoolPaymentAdminActor
+) => Promise<SchoolPaymentFeatureAvailabilityResult>;
+
 export interface SchoolPaymentCredentialsRouterDeps {
   readonly getPool: () => DatabasePool | undefined;
   readonly authorizationMiddleware: Pick<AuthorizationMiddleware, 'requirePermission'>;
   readonly getCredentialService: () => ScmeSchoolPaymentCredentialService | null;
   readonly resolveOwnedSchool?: SchoolOwnershipResolver;
+  readonly resolveFeatureAvailability?: SchoolPaymentFeatureAvailabilityResolver;
   readonly maxWritesPerWindow?: number;
 }
 
@@ -88,6 +104,53 @@ async function defaultResolveOwnedSchool(
       schoolInstanceId: `school-${String(res.rows[0].id)}`
     };
   });
+}
+
+function assertNoTenantOrSecretReferenceOverride(req: Request, actor: SchoolPaymentAdminActor): void {
+  // Block caller-supplied Google Secret Manager / vault resource references in body or query.
+  assertNoCallerSuppliedSecretReference(req.body);
+  assertNoCallerSuppliedSecretReference(req.query);
+
+  const checkPayload = (payload: unknown): void => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    const rec = payload as Record<string, unknown>;
+    if (
+      typeof rec.tenantId === 'string' &&
+      rec.tenantId.trim() !== '' &&
+      rec.tenantId.trim().toLowerCase() !== actor.tenantId.toLowerCase()
+    ) {
+      throw new SchoolPaymentCredentialError(
+        'CROSS_TENANT_OVERRIDE_FORBIDDEN',
+        403,
+        'Request tenantId does not match the authenticated school session; SCME rejects tenant overrides.'
+      );
+    }
+    if (
+      typeof rec.schoolId === 'string' &&
+      rec.schoolId.trim() !== '' &&
+      rec.schoolId.trim().toLowerCase() !== actor.schoolId.toLowerCase()
+    ) {
+      throw new SchoolPaymentCredentialError(
+        'CROSS_SCHOOL_ACCESS_DENIED',
+        403,
+        'Request schoolId does not match the authorized school route context.'
+      );
+    }
+    if (
+      typeof rec.schoolInstanceId === 'string' &&
+      rec.schoolInstanceId.trim() !== '' &&
+      rec.schoolInstanceId.trim().toLowerCase() !== actor.schoolInstanceId.toLowerCase()
+    ) {
+      throw new SchoolPaymentCredentialError(
+        'CROSS_SCHOOL_ACCESS_DENIED',
+        403,
+        'Request schoolInstanceId does not match the authorized school instance.'
+      );
+    }
+  };
+
+  checkPayload(req.body);
+  checkPayload(req.query);
 }
 
 function sendCredentialRouteError(req: Request, res: Response, err: unknown): void {
@@ -166,6 +229,53 @@ export function createSchoolPaymentCredentialsRouter(
     return service;
   };
 
+  const resolveFeatureState = async (
+    service: ScmeSchoolPaymentCredentialService,
+    actor: SchoolPaymentAdminActor
+  ): Promise<SchoolPaymentFeatureAvailabilityResult> => {
+    if (deps.resolveFeatureAvailability) {
+      const external = await deps.resolveFeatureAvailability(actor);
+      if (!external.enabled || external.state !== 'active') {
+        return external;
+      }
+    }
+    const scmeState = await service.getSchoolInstanceFeatureState({
+      tenantId: actor.tenantId,
+      schoolId: actor.schoolId,
+      schoolInstanceId: actor.schoolInstanceId
+    });
+    return {
+      enabled: scmeState.enabled,
+      state: scmeState.state,
+      ...(!scmeState.enabled
+        ? {
+            reason: `School Payment Provider Management feature is currently '${scmeState.state}' in SCME.`
+          }
+        : {})
+    };
+  };
+
+  const assertFeatureActive = async (
+    service: ScmeSchoolPaymentCredentialService,
+    actor: SchoolPaymentAdminActor
+  ): Promise<void> => {
+    const availability = await resolveFeatureState(service, actor);
+    if (!availability.enabled) {
+      const code =
+        availability.state === 'suspended'
+          ? 'FEATURE_SUSPENDED'
+          : availability.state === 'deprovisioned'
+            ? 'FEATURE_DEPROVISIONED'
+            : 'FEATURE_NOT_INSTALLED';
+      throw new SchoolPaymentCredentialError(
+        code,
+        403,
+        availability.reason ||
+          `School Payment Provider Management is not active for this school instance (state=${availability.state}).`
+      );
+    }
+  };
+
   const resolveAuthorizedActor = async (
     req: Request,
     permission: string,
@@ -202,7 +312,7 @@ export function createSchoolPaymentCredentialsRouter(
       );
     }
 
-    return {
+    const actor: SchoolPaymentAdminActor = {
       userId: principal.userId,
       tenantId: principal.tenantId,
       schoolId: resolvedSchool.schoolId,
@@ -210,17 +320,61 @@ export function createSchoolPaymentCredentialsRouter(
       roleCode: matchingGrant?.roleCode || 'school_admin',
       correlationId: req.correlationId || randomUUID()
     };
+
+    assertNoTenantOrSecretReferenceOverride(req, actor);
+    return actor;
   };
 
-  // 1. Supported provider catalog & honest capability declarations
+  // 1. Supported provider catalog & honest capability declarations (includes unimplemented catalog entries)
   router.get(
     '/school-payment-credentials/catalog',
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceSettlementRead),
     (_req: Request, res: Response) => {
       res.json({
         success: true,
-        providers: listSchoolPaymentProviderCapabilities()
+        providers: listSchoolPaymentProviderCapabilities(),
+        allProviders: listAllSchoolPaymentCatalogCapabilities()
       });
+    }
+  );
+
+  // 1b. Feature readiness & governance status for an authorized school instance
+  router.get(
+    '/school-payment-credentials/schools/:schoolId/readiness',
+    deps.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceSettlementRead),
+    async (req: Request, res: Response) => {
+      try {
+        const service = requireService(res);
+        if (!service) return;
+        const actor = await resolveAuthorizedActor(
+          req,
+          PERMISSIONS.schoolFinanceSettlementRead,
+          false
+        );
+        const availability = await resolveFeatureState(service, actor);
+        res.json({
+          success: true,
+          data: {
+            featureKey: 'school_payment_provider_management',
+            parentFeatureKey: 'school_finance',
+            ownerApplicationId: 'app_curriculum_flow',
+            schoolId: actor.schoolId,
+            schoolInstanceId: actor.schoolInstanceId,
+            featureState: availability.state,
+            enabled: availability.enabled,
+            reason: availability.reason ?? null,
+            storageGovernance: service.getStorageGovernanceMode(),
+            supportedProviders: listSchoolPaymentProviderCapabilities(),
+            allProviders: listAllSchoolPaymentCatalogCapabilities(),
+            separationNotice:
+              'PSP API credentials are governed by SCME (with Google Secret Manager brokered storage when configured). ' +
+              'Settlement bank account and payout activation remain separately governed under Proprietor financial approval, ' +
+              'and Curriculum Server platform subscription billing operates independently.'
+          }
+        });
+      } catch (err) {
+        sendCredentialRouteError(req, res, err);
+      }
     }
   );
 
@@ -241,6 +395,7 @@ export function createSchoolPaymentCredentialsRouter(
         const environment: PaymentProviderEnvironment | undefined =
           envParam === 'sandbox' || envParam === 'live' ? envParam : undefined;
         const includeDisconnected = req.query.includeDisconnected === 'true';
+        const availability = await resolveFeatureState(service, actor);
         const data = await service.listConfigurations(actor, {
           environment,
           includeDisconnected,
@@ -249,7 +404,11 @@ export function createSchoolPaymentCredentialsRouter(
         res.json({
           success: true,
           data,
-          providers: listSchoolPaymentProviderCapabilities()
+          providers: listSchoolPaymentProviderCapabilities(),
+          allProviders: listAllSchoolPaymentCatalogCapabilities(),
+          featureState: availability.state,
+          featureEnabled: availability.enabled,
+          storageGovernance: service.getStorageGovernanceMode()
         });
       } catch (err) {
         sendCredentialRouteError(req, res, err);
@@ -286,7 +445,7 @@ export function createSchoolPaymentCredentialsRouter(
     }
   );
 
-  // 4. Install provider credentials into SCME (encrypts immediately, returns masked preview ONLY)
+  // 4. Install provider credentials into SCME (encrypts/brokers immediately, returns masked preview ONLY)
   router.post(
     '/school-payment-credentials/schools/:schoolId',
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceSettlementManage),
@@ -300,6 +459,7 @@ export function createSchoolPaymentCredentialsRouter(
           PERMISSIONS.schoolFinanceSettlementManage,
           true
         );
+        await assertFeatureActive(service, actor);
         if (!enforceWriteRateLimit(actor.tenantId, actor.schoolId)) {
           res.status(429).json({
             success: false,
@@ -360,6 +520,7 @@ export function createSchoolPaymentCredentialsRouter(
           PERMISSIONS.schoolFinanceSettlementManage,
           true
         );
+        await assertFeatureActive(service, actor);
         if (!enforceWriteRateLimit(actor.tenantId, actor.schoolId)) {
           res.status(429).json({
             success: false,
@@ -395,6 +556,7 @@ export function createSchoolPaymentCredentialsRouter(
           PERMISSIONS.schoolFinanceSettlementManage,
           true
         );
+        await assertFeatureActive(service, actor);
         const versionNumber =
           typeof req.body?.versionNumber === 'number' ? req.body.versionNumber : undefined;
         const result = await service.activateConfiguration(
@@ -409,7 +571,7 @@ export function createSchoolPaymentCredentialsRouter(
     }
   );
 
-  // 8. Rotate credentials (stages new encrypted version, preserves version history)
+  // 8. Rotate credentials (stages new encrypted/brokered version, preserves version history)
   router.post(
     '/school-payment-credentials/schools/:schoolId/:credentialId/rotate',
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceSettlementManage),
@@ -423,6 +585,7 @@ export function createSchoolPaymentCredentialsRouter(
           PERMISSIONS.schoolFinanceSettlementManage,
           true
         );
+        await assertFeatureActive(service, actor);
         if (!enforceWriteRateLimit(actor.tenantId, actor.schoolId)) {
           res.status(429).json({
             success: false,
@@ -465,6 +628,7 @@ export function createSchoolPaymentCredentialsRouter(
           PERMISSIONS.schoolFinanceSettlementManage,
           true
         );
+        await assertFeatureActive(service, actor);
         const result = await service.rollbackVersion(
           actor,
           String(req.params.credentialId || ''),

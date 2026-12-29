@@ -447,16 +447,12 @@ export const SCHOOL_PAYMENT_RUNTIME_PER_SCHOOL_IAM_TEMPLATE = {
   logicalWorkload: 'school-payment-provider-runtime',
   status: 'TEMPLATE_ONLY_UNPROVISIONED',
   serviceAccountPattern: `pay-rt-<school-slug>@<school-or-platform-project-id>.iam.gserviceaccount.com`,
+  credentialBrokerModel: 'SCME_MEDIATED_GOOGLE_SECRET_MANAGER',
   requiredResourceScopedGrants: [
     {
       role: 'roles/secretmanager.secretAccessor',
-      resourceScope: 'projects/<PROJECT_ID>/secrets/curriculum-payment-<TENANT_UUID>-<PROVIDER>-<HASH>',
-      note: 'Destination secret ONLY. Never grant on curriculum-payment-intake-* or PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY, and never project-wide.'
-    },
-    {
-      role: 'roles/secretmanager.secretAccessor',
       resourceScope: 'projects/<PROJECT_ID>/secrets/school-pay-auth-<SCHOOL_SLUG>',
-      note: 'Dedicated short-lived runtime execution authorization secret for this school instance only.'
+      note: 'Dedicated short-lived runtime execution authorization secret for this school instance only. ZERO direct Secret Manager grants on school PSP secrets (`curriculum-payment-*`), which are brokered exclusively by SCME runtime (`scme-runtime@...`) after 10-factor policy evaluation.'
     },
     {
       role: 'roles/logging.logWriter',
@@ -471,6 +467,7 @@ export const SCHOOL_PAYMENT_RUNTIME_PER_SCHOOL_IAM_TEMPLATE = {
     'roles/iam.serviceAccountUser',
     'roles/run.admin',
     'roles/secretmanager.admin',
+    'roles/secretmanager.secretAccessor (project-wide or on another school secret)',
     'roles/cloudsql.admin',
     'roles/cloudkms.cryptoKeyEncrypterDecrypter'
   ],

@@ -1057,22 +1057,22 @@ export function evaluateProductionReadinessGate(options?: {
   const registeredFilenames = new Set(CANONICAL_MIGRATION_REGISTRY.map((e) => e.filename));
   const unregisteredDiskMigrations = diskSqlFiles.filter((f) => !registeredFilenames.has(f));
   const repo03Pass =
-    CANONICAL_MIGRATION_REGISTRY_VERSION === '2026.12.29-m108' &&
-    CANONICAL_MIGRATION_REGISTRY.length === 108 &&
+    CANONICAL_MIGRATION_REGISTRY_VERSION === '2026.12.29-m109' &&
+    CANONICAL_MIGRATION_REGISTRY.length === 109 &&
     missingMigrations.length === 0 &&
     unregisteredDiskMigrations.length === 0 &&
     !forgedRepoPromotionIds.includes('REPO-03');
   checks.push({
     id: 'REPO-03',
     domain: 'REPOSITORY',
-    title: 'Canonical PostgreSQL migration registry (001–108) structural integrity',
+    title: 'Canonical PostgreSQL migration registry (001–109) structural integrity',
     status: repo03Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
     evidenceClassification: repo03Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
     owner: 'Database Engineering',
     evidence: [
       `Registry version: ${CANONICAL_MIGRATION_REGISTRY_VERSION}`,
-      `Canonical migrations present on disk: ${CANONICAL_MIGRATION_REGISTRY.length - missingMigrations.length}/108 (unregistered disk files: ${unregisteredDiskMigrations.length}; STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`
+      `Canonical migrations present on disk: ${CANONICAL_MIGRATION_REGISTRY.length - missingMigrations.length}/109 (unregistered disk files: ${unregisteredDiskMigrations.length}; STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`
     ],
     remediation: repo03Pass
       ? null

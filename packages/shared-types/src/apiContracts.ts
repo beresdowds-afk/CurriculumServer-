@@ -415,6 +415,19 @@ export type SchoolPaymentProvider =
   | 'interswitch'
   | 'bank_transfer';
 
+/**
+ * Full Payment Service Provider catalogue represented in school administration
+ * interfaces. Providers outside `SchoolPaymentProvider` (`monnify`, `remita`,
+ * `stripe`, `paypal`) are explicitly marked `adapterImplemented: false` and
+ * disabled until implemented and verified.
+ */
+export type SchoolPaymentCatalogProvider =
+  | SchoolPaymentProvider
+  | 'monnify'
+  | 'remita'
+  | 'stripe'
+  | 'paypal';
+
 export type SchoolPaymentProviderOperation =
   | 'onboard'
   | 'rotate_credentials'

@@ -26,12 +26,16 @@ import type {
   PaymentProviderEnvironment,
   RollbackSchoolPaymentCredentialRequest,
   RotateSchoolPaymentCredentialRequest,
+  SchoolPaymentAccessPolicyDecision,
   SchoolPaymentCredentialAuditAction,
   SchoolPaymentCredentialAuditEntry,
   SchoolPaymentCredentialAuditOutcome,
   SchoolPaymentCredentialLifecycleState,
+  SchoolPaymentCredentialPurpose,
+  SchoolPaymentCredentialStorageBackend,
   SchoolPaymentCredentialVersionStatus,
   SchoolPaymentCredentialVersionSummary,
+  SchoolPaymentFeatureInstallationState,
   SchoolPaymentLifecycleActionResult,
   SchoolPaymentProviderConfigSummary,
   SchoolPaymentRuntimeBindingSpec,
@@ -44,22 +48,62 @@ import { createSchoolPaymentRuntimeAdapters, type SchoolPaymentRuntimeAdapters }
 import { inTransaction, type DatabasePool } from '../db/postgres';
 import { applyControlPlaneContextIfConfigured } from '../db/tenantContext';
 import { ScmeEncryptionProvider } from './encryptionProvider';
+import type { ScmeSecretManagerClient } from './secretManagerAdapter';
 import {
   getSchoolPaymentProviderCapability,
+  isSupportedSchoolPaymentProvider,
   sanitizePaymentSecretText,
   validateAndNormalizeProviderCredentials
 } from './schoolPaymentCredentialCatalog';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CIPHERTEXT_ENVELOPE_RE = /^(kms-v1\.|v1\.|v2\.)/;
+const GSM_SENTINEL_RE = /^gsm-ref-v1\.[0-9a-f]{64}$/;
+const GSM_SECRET_RESOURCE_RE =
+  /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/secrets\/curriculum-payment-[0-9a-f-]{36}-(paystack|flutterwave|opay|interswitch|bank_transfer)-[0-9a-f]{12}$/;
+const GSM_SECRET_VERSION_RE =
+  /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/secrets\/curriculum-payment-[0-9a-f-]{36}-(paystack|flutterwave|opay|interswitch|bank_transfer)-[0-9a-f]{12}\/versions\/[1-9][0-9]*$/;
 const WORKLOAD_ASSERTION_PREFIX = 'scme_spw_v1.';
 const MAX_ASSERTION_TTL_SECONDS = 120;
 const MAX_LEASE_SECONDS = 300;
+
+export const SCHOOL_PAYMENT_ASSERTION_ISSUER = 'curriculum-server-school-payment-runtime-service';
+export const SCHOOL_PAYMENT_ASSERTION_AUDIENCE = 'curriculum-scme-school-payment-broker';
+
+export const CALLER_FORBIDDEN_SECRET_REFERENCE_FIELDS: readonly string[] = Object.freeze([
+  'secretResourceName',
+  'secretName',
+  'credentialSecretVersion',
+  'secretVersionRef',
+  'secretManagerResourceRef',
+  'secretManagerVersionRef',
+  'googleSecretName',
+  'kmsKeyVersionRef'
+]);
+
+const AUTHORIZED_SCHOOL_PAYMENT_ADMIN_ROLES: ReadonlySet<string> = new Set([
+  'school_admin',
+  'tenant_admin',
+  'bursar',
+  'proprietor',
+  'principal',
+  'admin',
+  'school_finance_admin',
+  'super_admin'
+]);
 
 export type SchoolPaymentCredentialErrorCode =
   | 'INVALID_INPUT'
   | 'UNAUTHORIZED'
   | 'CROSS_SCHOOL_ACCESS_DENIED'
+  | 'CROSS_TENANT_OVERRIDE_FORBIDDEN'
+  | 'SECRET_REFERENCE_OVERRIDE_FORBIDDEN'
+  | 'FEATURE_NOT_INSTALLED'
+  | 'FEATURE_SUSPENDED'
+  | 'FEATURE_DEPROVISIONED'
+  | 'POLICY_DENIED'
+  | 'ASSERTION_REPLAYED'
+  | 'PROVIDER_UNIMPLEMENTED'
   | 'NOT_FOUND'
   | 'CONFLICT'
   | 'INVALID_LIFECYCLE_TRANSITION'
@@ -88,7 +132,20 @@ export interface SchoolPaymentAdminActor {
   readonly schoolId: string;
   readonly schoolInstanceId: string;
   readonly roleCode: string;
+  readonly permissions?: readonly string[];
   readonly correlationId?: string;
+}
+
+export interface SchoolPaymentAccessPolicyRecord {
+  policyRef: string;
+  tenantId: string;
+  schoolId: string;
+  schoolInstanceId: string;
+  featureInstallationState: SchoolPaymentFeatureInstallationState;
+  allowedProviders: SchoolPaymentProvider[];
+  revokedAdminUserIds: string[];
+  updatedBy: string;
+  updatedAt: string;
 }
 
 export interface StoredSchoolPaymentCredentialRecord {
@@ -102,8 +159,11 @@ export interface StoredSchoolPaymentCredentialRecord {
   activeVersionNumber: number | null;
   latestVersionNumber: number;
   providerAccountReference: string | null;
-  storageBackend: 'cloud_kms_envelope' | 'server_secret_vault';
+  storageBackend: SchoolPaymentCredentialStorageBackend;
   encryptionKeyVersionRef: string;
+  secretManagerResourceRef?: string | null;
+  secretManagerVersionRef?: string | null;
+  scmePolicyRef?: string | null;
   webhookSecretConfigured: boolean;
   webhookSecretVersionNumber: number | null;
   maskedFields: MaskedCredentialFieldPreview[];
@@ -132,8 +192,10 @@ export interface StoredSchoolPaymentCredentialVersion {
   provider: SchoolPaymentProvider;
   environment: PaymentProviderEnvironment;
   versionNumber: number;
-  storageBackend: 'cloud_kms_envelope' | 'server_secret_vault';
+  storageBackend: SchoolPaymentCredentialStorageBackend;
   encryptionKeyVersionRef: string;
+  secretManagerResourceRef?: string | null;
+  secretManagerVersionRef?: string | null;
   envelopeCiphertext: string;
   aadContextSha256: string;
   payloadSha256: string;
@@ -159,8 +221,10 @@ export interface StoredSchoolPaymentWebhookSecret {
   provider: SchoolPaymentProvider;
   environment: PaymentProviderEnvironment;
   versionNumber: number;
-  storageBackend: 'cloud_kms_envelope' | 'server_secret_vault';
+  storageBackend: SchoolPaymentCredentialStorageBackend;
   encryptionKeyVersionRef: string;
+  secretManagerResourceRef?: string | null;
+  secretManagerVersionRef?: string | null;
   envelopeCiphertext: string;
   aadContextSha256: string;
   payloadSha256: string;
@@ -212,10 +276,117 @@ export interface SchoolPaymentCredentialRepository {
     credentialId?: string;
     limit?: number;
   }): Promise<SchoolPaymentCredentialAuditEntry[]>;
+  getAccessPolicy?(scope: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+  }): Promise<SchoolPaymentAccessPolicyRecord | null>;
+  saveAccessPolicy?(policy: SchoolPaymentAccessPolicyRecord): Promise<void>;
+  /**
+   * Atomically records a workload assertion JTI to prevent replay attacks.
+   * Returns `true` if newly recorded, `false` if this JTI was already consumed.
+   */
+  consumeAssertionJti?(input: {
+    jti: string;
+    bindingId: string;
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+    workloadIdentity: string;
+    expiresAt: string;
+  }): Promise<boolean>;
 }
 
-function assertCiphertextEnvelope(envelope: string): void {
-  if (typeof envelope !== 'string' || !CIPHERTEXT_ENVELOPE_RE.test(envelope) || envelope.length < 24) {
+export function assertNoCallerSuppliedSecretReference(payload: unknown): void {
+  if (!payload || typeof payload !== 'object') return;
+  const checkObject = (obj: Record<string, unknown>, pathPrefix = ''): void => {
+    for (const key of Object.keys(obj)) {
+      if (CALLER_FORBIDDEN_SECRET_REFERENCE_FIELDS.includes(key)) {
+        throw new SchoolPaymentCredentialError(
+          'SECRET_REFERENCE_OVERRIDE_FORBIDDEN',
+          403,
+          `Caller-supplied Secret Manager or KMS reference '${pathPrefix}${key}' is forbidden; SCME generates and governs all secret references exclusively.`
+        );
+      }
+      const val = obj[key];
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        checkObject(val as Record<string, unknown>, `${pathPrefix}${key}.`);
+      }
+    }
+  };
+  checkObject(payload as Record<string, unknown>);
+}
+
+export function buildSchoolPaymentPolicyRef(scope: {
+  tenantId: string;
+  schoolId: string;
+  schoolInstanceId: string;
+}): string {
+  return `scme:policy:school-payment:${scope.tenantId.toLowerCase()}:${scope.schoolId.toLowerCase()}:${scope.schoolInstanceId.toLowerCase()}`;
+}
+
+export function buildSchoolPaymentSecretId(scope: {
+  tenantId: string;
+  schoolId: string;
+  schoolInstanceId: string;
+  provider: SchoolPaymentProvider;
+  environment: PaymentProviderEnvironment;
+  kind: 'credentials' | 'webhook_secret';
+}): string {
+  const hash12 = createHash('sha256')
+    .update(
+      `scme-school-payment-secret-v1:${scope.tenantId.toLowerCase()}:${scope.schoolId.toLowerCase()}:${scope.schoolInstanceId.toLowerCase()}:${scope.provider}:${scope.environment}:${scope.kind}`,
+      'utf8'
+    )
+    .digest('hex')
+    .slice(0, 12);
+  return `curriculum-payment-${scope.tenantId.toLowerCase()}-${scope.provider}-${hash12}`;
+}
+
+export function buildSchoolPaymentSecretResourceName(
+  gcpProjectId: string,
+  scope: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+    provider: SchoolPaymentProvider;
+    environment: PaymentProviderEnvironment;
+    kind: 'credentials' | 'webhook_secret';
+  }
+): string {
+  const secretId = buildSchoolPaymentSecretId(scope);
+  return `projects/${gcpProjectId}/secrets/${secretId}`;
+}
+
+function assertStoredSecretPayloadGuard(input: {
+  storageBackend: SchoolPaymentCredentialStorageBackend;
+  envelopeCiphertext: string;
+  secretManagerResourceRef?: string | null;
+  secretManagerVersionRef?: string | null;
+}): void {
+  if (input.storageBackend === 'google_secret_manager') {
+    if (
+      !GSM_SENTINEL_RE.test(input.envelopeCiphertext) ||
+      !input.secretManagerResourceRef ||
+      !GSM_SECRET_RESOURCE_RE.test(input.secretManagerResourceRef) ||
+      !input.secretManagerVersionRef ||
+      !GSM_SECRET_VERSION_RE.test(input.secretManagerVersionRef) ||
+      !input.secretManagerVersionRef.startsWith(`${input.secretManagerResourceRef}/versions/`)
+    ) {
+      throw new SchoolPaymentCredentialError(
+        'PLAINTEXT_STORAGE_FORBIDDEN',
+        500,
+        'SCME rejected persistence: Google Secret Manager record must carry a valid backend-generated secret reference and sentinel hash (never plaintext).'
+      );
+    }
+    return;
+  }
+
+  if (
+    typeof input.envelopeCiphertext !== 'string' ||
+    !CIPHERTEXT_ENVELOPE_RE.test(input.envelopeCiphertext) ||
+    input.envelopeCiphertext.length < 24
+  ) {
     throw new SchoolPaymentCredentialError(
       'PLAINTEXT_STORAGE_FORBIDDEN',
       500,
@@ -254,6 +425,9 @@ function buildCredentialAadContext(parts: {
 export interface SignedSchoolPaymentWorkloadAssertionPayload {
   readonly v: 1;
   readonly tokenKind: 'scme_school_payment_workload_assertion';
+  readonly iss: string;
+  readonly aud: string;
+  readonly jti: string;
   readonly bindingId: string;
   readonly workloadIdentity: string;
   readonly tenantId: string;
@@ -291,14 +465,21 @@ export function signSchoolPaymentWorkloadAssertion(input: {
   environment: PaymentProviderEnvironment;
   operation: string;
   signingSecret: string;
+  issuer?: string;
+  audience?: string;
+  jti?: string;
   ttlSeconds?: number;
   nowMs?: number;
 }): { token: string; payload: SignedSchoolPaymentWorkloadAssertionPayload } {
   const nowSec = Math.floor((input.nowMs ?? Date.now()) / 1000);
   const ttl = Math.max(5, Math.min(MAX_ASSERTION_TTL_SECONDS, Math.floor(input.ttlSeconds ?? 60)));
+  const jti = input.jti?.trim() || randomUUID();
   const payload: SignedSchoolPaymentWorkloadAssertionPayload = {
     v: 1,
     tokenKind: 'scme_school_payment_workload_assertion',
+    iss: input.issuer?.trim() || SCHOOL_PAYMENT_ASSERTION_ISSUER,
+    aud: input.audience?.trim() || SCHOOL_PAYMENT_ASSERTION_AUDIENCE,
+    jti,
     bindingId: input.bindingId.trim(),
     workloadIdentity: input.workloadIdentity.trim().toLowerCase(),
     tenantId: input.tenantId.trim().toLowerCase(),
@@ -331,6 +512,8 @@ export function verifySchoolPaymentWorkloadAssertion(
     provider: SchoolPaymentProvider;
     environment: PaymentProviderEnvironment;
     operation: string;
+    expectedIssuer?: string;
+    expectedAudience?: string;
   },
   signingSecret: string,
   nowMs = Date.now()
@@ -380,9 +563,15 @@ export function verifySchoolPaymentWorkloadAssertion(
   }
 
   const nowSec = Math.floor(nowMs / 1000);
+  const expectedIss = expected.expectedIssuer || SCHOOL_PAYMENT_ASSERTION_ISSUER;
+  const expectedAud = expected.expectedAudience || SCHOOL_PAYMENT_ASSERTION_AUDIENCE;
   if (
     payload.v !== 1 ||
     payload.tokenKind !== 'scme_school_payment_workload_assertion' ||
+    payload.iss !== expectedIss ||
+    payload.aud !== expectedAud ||
+    !payload.jti ||
+    payload.jti.trim().length < 8 ||
     !payload.bindingId ||
     payload.iat > nowSec + 10 ||
     payload.exp <= nowSec ||
@@ -391,7 +580,7 @@ export function verifySchoolPaymentWorkloadAssertion(
     throw new SchoolPaymentCredentialError(
       'RUNTIME_AUTHORIZATION_DENIED',
       403,
-      'SCME workload assertion is expired or outside permitted TTL.'
+      'SCME workload assertion is expired, missing issuer/audience/jti claims, or outside permitted TTL.'
     );
   }
 
@@ -423,6 +612,8 @@ export class InMemoryScmeSchoolPaymentCredentialRepository implements SchoolPaym
   private readonly versions = new Map<string, StoredSchoolPaymentCredentialVersion[]>();
   private readonly webhookSecrets = new Map<string, StoredSchoolPaymentWebhookSecret[]>();
   private readonly auditLog: SchoolPaymentCredentialAuditEntry[] = [];
+  private readonly policies = new Map<string, SchoolPaymentAccessPolicyRecord>();
+  private readonly consumedJtis = new Map<string, number>();
   public failAllOperationsWith: Error | null = null;
 
   private assertHealthy(): void {
@@ -561,7 +752,7 @@ export class InMemoryScmeSchoolPaymentCredentialRepository implements SchoolPaym
 
   async saveVersion(version: StoredSchoolPaymentCredentialVersion): Promise<void> {
     this.assertHealthy();
-    assertCiphertextEnvelope(version.envelopeCiphertext);
+    assertStoredSecretPayloadGuard(version);
     const list = this.versions.get(version.credentialId) ?? [];
     const idx = list.findIndex(v => v.id === version.id || v.versionNumber === version.versionNumber);
     if (idx >= 0) {
@@ -599,7 +790,7 @@ export class InMemoryScmeSchoolPaymentCredentialRepository implements SchoolPaym
 
   async saveWebhookSecret(secret: StoredSchoolPaymentWebhookSecret): Promise<void> {
     this.assertHealthy();
-    assertCiphertextEnvelope(secret.envelopeCiphertext);
+    assertStoredSecretPayloadGuard(secret);
     const list = this.webhookSecrets.get(secret.credentialId) ?? [];
     // Supersede previous active webhook secrets when adding a new active version
     if (secret.status === 'active') {
@@ -655,6 +846,45 @@ export class InMemoryScmeSchoolPaymentCredentialRepository implements SchoolPaym
       .slice(0, limit)
       .map(e => structuredClone(e));
   }
+
+  async getAccessPolicy(scope: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+  }): Promise<SchoolPaymentAccessPolicyRecord | null> {
+    this.assertHealthy();
+    const key = buildSchoolPaymentPolicyRef(scope);
+    const found = this.policies.get(key);
+    return found ? structuredClone(found) : null;
+  }
+
+  async saveAccessPolicy(policy: SchoolPaymentAccessPolicyRecord): Promise<void> {
+    this.assertHealthy();
+    const key = buildSchoolPaymentPolicyRef(policy);
+    this.policies.set(key, structuredClone(policy));
+  }
+
+  async consumeAssertionJti(input: {
+    jti: string;
+    bindingId: string;
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+    workloadIdentity: string;
+    expiresAt: string;
+  }): Promise<boolean> {
+    this.assertHealthy();
+    const now = Date.now();
+    // Prune expired entries opportunistically
+    for (const [key, exp] of this.consumedJtis.entries()) {
+      if (exp < now) this.consumedJtis.delete(key);
+    }
+    if (this.consumedJtis.has(input.jti)) {
+      return false;
+    }
+    this.consumedJtis.set(input.jti, Date.parse(input.expiresAt) || now + MAX_ASSERTION_TTL_SECONDS * 1000);
+    return true;
+  }
 }
 
 /**
@@ -679,8 +909,11 @@ export class PostgresScmeSchoolPaymentCredentialRepository
       activeVersionNumber: r.active_version_number === null ? null : Number(r.active_version_number),
       latestVersionNumber: Number(r.latest_version_number),
       providerAccountReference: r.provider_account_reference ? String(r.provider_account_reference) : null,
-      storageBackend: String(r.storage_backend) as 'cloud_kms_envelope' | 'server_secret_vault',
+      storageBackend: String(r.storage_backend) as SchoolPaymentCredentialStorageBackend,
       encryptionKeyVersionRef: String(r.encryption_key_version_ref),
+      secretManagerResourceRef: r.secret_manager_resource_ref ? String(r.secret_manager_resource_ref) : null,
+      secretManagerVersionRef: r.secret_manager_version_ref ? String(r.secret_manager_version_ref) : null,
+      scmePolicyRef: r.scme_policy_ref ? String(r.scme_policy_ref) : null,
       webhookSecretConfigured: Boolean(r.webhook_secret_configured),
       webhookSecretVersionNumber:
         r.webhook_secret_version_number === null ? null : Number(r.webhook_secret_version_number),
@@ -718,8 +951,10 @@ export class PostgresScmeSchoolPaymentCredentialRepository
       provider: String(r.provider) as SchoolPaymentProvider,
       environment: String(r.environment) as PaymentProviderEnvironment,
       versionNumber: Number(r.version_number),
-      storageBackend: String(r.storage_backend) as 'cloud_kms_envelope' | 'server_secret_vault',
+      storageBackend: String(r.storage_backend) as SchoolPaymentCredentialStorageBackend,
       encryptionKeyVersionRef: String(r.encryption_key_version_ref),
+      secretManagerResourceRef: r.secret_manager_resource_ref ? String(r.secret_manager_resource_ref) : null,
+      secretManagerVersionRef: r.secret_manager_version_ref ? String(r.secret_manager_version_ref) : null,
       envelopeCiphertext: String(r.envelope_ciphertext),
       aadContextSha256: String(r.aad_context_sha256),
       payloadSha256: String(r.payload_sha256),
@@ -830,12 +1065,13 @@ export class PostgresScmeSchoolPaymentCredentialRepository
            id, tenant_id, school_id, school_instance_id, provider, environment,
            lifecycle_state, active_version_number, latest_version_number,
            provider_account_reference, storage_backend, encryption_key_version_ref,
+           secret_manager_resource_ref, secret_manager_version_ref, scme_policy_ref,
            webhook_secret_configured, webhook_secret_version_number, masked_fields_jsonb,
            last_verification_status, last_verification_message, last_verified_at,
            last_audit_ref, installed_by, updated_by, installed_at, verified_at,
            activated_at, suspended_at, revoked_at, disconnected_at, created_at, updated_at
          ) VALUES (
-           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29
+           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32
          )
          ON CONFLICT (id) DO UPDATE SET
            lifecycle_state = EXCLUDED.lifecycle_state,
@@ -844,6 +1080,9 @@ export class PostgresScmeSchoolPaymentCredentialRepository
            provider_account_reference = EXCLUDED.provider_account_reference,
            storage_backend = EXCLUDED.storage_backend,
            encryption_key_version_ref = EXCLUDED.encryption_key_version_ref,
+           secret_manager_resource_ref = EXCLUDED.secret_manager_resource_ref,
+           secret_manager_version_ref = EXCLUDED.secret_manager_version_ref,
+           scme_policy_ref = EXCLUDED.scme_policy_ref,
            webhook_secret_configured = EXCLUDED.webhook_secret_configured,
            webhook_secret_version_number = EXCLUDED.webhook_secret_version_number,
            masked_fields_jsonb = EXCLUDED.masked_fields_jsonb,
@@ -871,6 +1110,9 @@ export class PostgresScmeSchoolPaymentCredentialRepository
           record.providerAccountReference,
           record.storageBackend,
           record.encryptionKeyVersionRef,
+          record.secretManagerResourceRef ?? null,
+          record.secretManagerVersionRef ?? null,
+          record.scmePolicyRef ?? null,
           record.webhookSecretConfigured,
           record.webhookSecretVersionNumber,
           JSON.stringify(record.maskedFields),
@@ -925,21 +1167,24 @@ export class PostgresScmeSchoolPaymentCredentialRepository
   }
 
   async saveVersion(version: StoredSchoolPaymentCredentialVersion): Promise<void> {
-    assertCiphertextEnvelope(version.envelopeCiphertext);
+    assertStoredSecretPayloadGuard(version);
     await this.runControlPlane(async client => {
       await client.query(
         `INSERT INTO control_plane.scme_school_payment_credential_versions (
            id, credential_id, tenant_id, school_id, school_instance_id, provider, environment,
-           version_number, storage_backend, encryption_key_version_ref, envelope_ciphertext,
+           version_number, storage_backend, encryption_key_version_ref,
+           secret_manager_resource_ref, secret_manager_version_ref, envelope_ciphertext,
            aad_context_sha256, payload_sha256, masked_fields_jsonb, version_status, compromised,
            verification_status, verification_summary, verified_at, activated_at, revoked_at,
            idempotency_key, created_by, created_at
          ) VALUES (
-           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24
+           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26
          )
          ON CONFLICT (credential_id, version_number) DO UPDATE SET
            storage_backend = EXCLUDED.storage_backend,
            encryption_key_version_ref = EXCLUDED.encryption_key_version_ref,
+           secret_manager_resource_ref = EXCLUDED.secret_manager_resource_ref,
+           secret_manager_version_ref = EXCLUDED.secret_manager_version_ref,
            envelope_ciphertext = EXCLUDED.envelope_ciphertext,
            version_status = EXCLUDED.version_status,
            compromised = EXCLUDED.compromised,
@@ -959,6 +1204,8 @@ export class PostgresScmeSchoolPaymentCredentialRepository
           version.versionNumber,
           version.storageBackend,
           version.encryptionKeyVersionRef,
+          version.secretManagerResourceRef ?? null,
+          version.secretManagerVersionRef ?? null,
           version.envelopeCiphertext,
           version.aadContextSha256,
           version.payloadSha256,
@@ -1005,8 +1252,10 @@ export class PostgresScmeSchoolPaymentCredentialRepository
         provider: String(r.provider) as SchoolPaymentProvider,
         environment: String(r.environment) as PaymentProviderEnvironment,
         versionNumber: Number(r.version_number),
-        storageBackend: String(r.storage_backend) as 'cloud_kms_envelope' | 'server_secret_vault',
+        storageBackend: String(r.storage_backend) as SchoolPaymentCredentialStorageBackend,
         encryptionKeyVersionRef: String(r.encryption_key_version_ref),
+        secretManagerResourceRef: r.secret_manager_resource_ref ? String(r.secret_manager_resource_ref) : null,
+        secretManagerVersionRef: r.secret_manager_version_ref ? String(r.secret_manager_version_ref) : null,
         envelopeCiphertext: String(r.envelope_ciphertext),
         aadContextSha256: String(r.aad_context_sha256),
         payloadSha256: String(r.payload_sha256),
@@ -1019,7 +1268,7 @@ export class PostgresScmeSchoolPaymentCredentialRepository
   }
 
   async saveWebhookSecret(secret: StoredSchoolPaymentWebhookSecret): Promise<void> {
-    assertCiphertextEnvelope(secret.envelopeCiphertext);
+    assertStoredSecretPayloadGuard(secret);
     await this.runControlPlane(async client => {
       if (secret.status === 'active') {
         await client.query(
@@ -1032,9 +1281,10 @@ export class PostgresScmeSchoolPaymentCredentialRepository
       await client.query(
         `INSERT INTO control_plane.scme_school_payment_webhook_secrets (
            id, credential_id, tenant_id, school_id, school_instance_id, provider, environment,
-           version_number, storage_backend, encryption_key_version_ref, envelope_ciphertext,
+           version_number, storage_backend, encryption_key_version_ref,
+           secret_manager_resource_ref, secret_manager_version_ref, envelope_ciphertext,
            aad_context_sha256, payload_sha256, status, created_by, created_at, revoked_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
         [
           secret.id,
           secret.credentialId,
@@ -1046,6 +1296,8 @@ export class PostgresScmeSchoolPaymentCredentialRepository
           secret.versionNumber,
           secret.storageBackend,
           secret.encryptionKeyVersionRef,
+          secret.secretManagerResourceRef ?? null,
+          secret.secretManagerVersionRef ?? null,
           secret.envelopeCiphertext,
           secret.aadContextSha256,
           secret.payloadSha256,
@@ -1144,6 +1396,104 @@ export class PostgresScmeSchoolPaymentCredentialRepository
       });
     });
   }
+
+  async getAccessPolicy(scope: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+  }): Promise<SchoolPaymentAccessPolicyRecord | null> {
+    return this.runControlPlane(async client => {
+      const res = await client.query(
+        `SELECT policy_ref, tenant_id, school_id, school_instance_id,
+                feature_installation_state, allowed_providers, revoked_admin_user_ids,
+                updated_by, updated_at
+           FROM control_plane.scme_school_payment_access_policies
+          WHERE tenant_id = $1 AND school_id = $2 AND school_instance_id = $3
+          LIMIT 1`,
+        [scope.tenantId, scope.schoolId, scope.schoolInstanceId]
+      );
+      const r = res.rows[0] as Record<string, unknown> | undefined;
+      if (!r) return null;
+      return {
+        policyRef: String(r.policy_ref),
+        tenantId: String(r.tenant_id),
+        schoolId: String(r.school_id),
+        schoolInstanceId: String(r.school_instance_id),
+        featureInstallationState: String(r.feature_installation_state) as SchoolPaymentFeatureInstallationState,
+        allowedProviders: Array.isArray(r.allowed_providers)
+          ? (r.allowed_providers as SchoolPaymentProvider[])
+          : ['paystack', 'flutterwave', 'opay', 'interswitch', 'bank_transfer'],
+        revokedAdminUserIds: Array.isArray(r.revoked_admin_user_ids)
+          ? (r.revoked_admin_user_ids as string[])
+          : [],
+        updatedBy: String(r.updated_by),
+        updatedAt: new Date(String(r.updated_at)).toISOString()
+      };
+    });
+  }
+
+  async saveAccessPolicy(policy: SchoolPaymentAccessPolicyRecord): Promise<void> {
+    await this.runControlPlane(async client => {
+      await client.query(
+        `INSERT INTO control_plane.scme_school_payment_access_policies (
+           policy_ref, tenant_id, school_id, school_instance_id,
+           feature_installation_state, allowed_providers, revoked_admin_user_ids,
+           updated_by, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7::text[],$8,$9)
+         ON CONFLICT (tenant_id, school_id, school_instance_id) DO UPDATE SET
+           feature_installation_state = EXCLUDED.feature_installation_state,
+           allowed_providers = EXCLUDED.allowed_providers,
+           revoked_admin_user_ids = EXCLUDED.revoked_admin_user_ids,
+           updated_by = EXCLUDED.updated_by,
+           updated_at = EXCLUDED.updated_at`,
+        [
+          policy.policyRef,
+          policy.tenantId,
+          policy.schoolId,
+          policy.schoolInstanceId,
+          policy.featureInstallationState,
+          policy.allowedProviders,
+          policy.revokedAdminUserIds,
+          policy.updatedBy,
+          policy.updatedAt
+        ]
+      );
+    });
+  }
+
+  async consumeAssertionJti(input: {
+    jti: string;
+    bindingId: string;
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+    workloadIdentity: string;
+    expiresAt: string;
+  }): Promise<boolean> {
+    return this.runControlPlane(async client => {
+      await client.query(
+        `DELETE FROM control_plane.scme_school_payment_assertion_jti_replay
+          WHERE expires_at < now()`
+      );
+      const res = await client.query(
+        `INSERT INTO control_plane.scme_school_payment_assertion_jti_replay (
+           jti, binding_id, tenant_id, school_id, school_instance_id, workload_identity, expires_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (jti) DO NOTHING
+         RETURNING jti`,
+        [
+          input.jti,
+          input.bindingId,
+          input.tenantId,
+          input.schoolId,
+          input.schoolInstanceId,
+          input.workloadIdentity,
+          input.expiresAt
+        ]
+      );
+      return res.rows.length > 0;
+    });
+  }
 }
 
 export interface ProviderConnectionVerificationResult {
@@ -1238,8 +1588,17 @@ export interface ScmeSchoolPaymentCredentialServiceOptions {
   readonly repository: SchoolPaymentCredentialRepository;
   readonly encryptionProvider: ScmeEncryptionProvider;
   /**
+   * Optional Google Secret Manager client brokered EXCLUSIVELY by SCME.
+   * When configured (with a valid projectId), SCME stores protected school PSP
+   * credential material in Google Secret Manager under backend-generated
+   * tenant/school/provider/environment secret names while retaining full
+   * ownership, policy, lifecycle, and audit authority in SCME Cloud SQL.
+   */
+  readonly secretManager?: ScmeSecretManagerClient;
+  readonly gcpProjectId?: string;
+  /**
    * When true (default in production), refuses fallback to ServerSecretVault
-   * and requires Cloud KMS envelope encryption; fails closed if KMS is unavailable.
+   * and requires Google Secret Manager or Cloud KMS envelope encryption; fails closed if unavailable.
    */
   readonly requireKmsEnvelope?: boolean;
   readonly connectionVerifier?: SchoolPaymentConnectionVerifier;
@@ -1253,11 +1612,21 @@ export interface AuthorizedRuntimeCredentialResult {
   readonly credentials: PaymentProviderCredentialBundle;
 }
 
+interface StoredSecretMaterialResult {
+  readonly envelopeCiphertext: string;
+  readonly storageBackend: SchoolPaymentCredentialStorageBackend;
+  readonly encryptionKeyVersionRef: string;
+  readonly secretManagerResourceRef: string | null;
+  readonly secretManagerVersionRef: string | null;
+}
+
 export class ScmeSchoolPaymentCredentialService {
   private readonly requireKmsEnvelope: boolean;
   private readonly connectionVerifier: SchoolPaymentConnectionVerifier;
   private readonly verificationTimeoutMs: number;
   private readonly runtimeBindings = new Map<string, SchoolPaymentRuntimeBindingSpec>();
+  private readonly localPolicies = new Map<string, SchoolPaymentAccessPolicyRecord>();
+  private readonly localConsumedJtis = new Map<string, number>();
 
   constructor(private readonly options: ScmeSchoolPaymentCredentialServiceOptions) {
     this.requireKmsEnvelope =
@@ -1265,6 +1634,43 @@ export class ScmeSchoolPaymentCredentialService {
     this.connectionVerifier =
       options.connectionVerifier ?? createDefaultSchoolPaymentConnectionVerifier();
     this.verificationTimeoutMs = options.verificationTimeoutMs ?? 10_000;
+  }
+
+  getStorageGovernanceMode(): {
+    storageBackend: SchoolPaymentCredentialStorageBackend;
+    secretManagerBrokeredByScme: boolean;
+    gcpProjectId: string | null;
+  } {
+    const projectId = this.resolveSecretManagerProjectId();
+    if (this.options.secretManager && projectId) {
+      return {
+        storageBackend: 'google_secret_manager',
+        secretManagerBrokeredByScme: true,
+        gcpProjectId: projectId
+      };
+    }
+    const kmsManager = this.options.encryptionProvider.getKmsManager();
+    if (kmsManager && kmsManager.isConfigured()) {
+      return {
+        storageBackend: 'cloud_kms_envelope',
+        secretManagerBrokeredByScme: false,
+        gcpProjectId: null
+      };
+    }
+    return {
+      storageBackend: 'server_secret_vault',
+      secretManagerBrokeredByScme: false,
+      gcpProjectId: null
+    };
+  }
+
+  private resolveSecretManagerProjectId(): string | null {
+    const candidate = (
+      this.options.gcpProjectId ||
+      this.options.secretManager?.projectId ||
+      ''
+    ).trim();
+    return candidate || null;
   }
 
   /**
@@ -1297,6 +1703,402 @@ export class ScmeSchoolPaymentCredentialService {
       .map(b => structuredClone(b));
   }
 
+  private async loadAccessPolicy(scope: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+  }): Promise<SchoolPaymentAccessPolicyRecord> {
+    const policyRef = buildSchoolPaymentPolicyRef(scope);
+    const persisted = this.options.repository.getAccessPolicy
+      ? await this.options.repository.getAccessPolicy(scope)
+      : this.localPolicies.get(policyRef) ?? null;
+    if (persisted) return persisted;
+    return {
+      policyRef,
+      tenantId: scope.tenantId,
+      schoolId: scope.schoolId,
+      schoolInstanceId: scope.schoolInstanceId,
+      featureInstallationState: 'active',
+      allowedProviders: ['paystack', 'flutterwave', 'opay', 'interswitch', 'bank_transfer'],
+      revokedAdminUserIds: [],
+      updatedBy: 'scme-default-policy',
+      updatedAt: new Date(0).toISOString()
+    };
+  }
+
+  private async persistAccessPolicy(policy: SchoolPaymentAccessPolicyRecord): Promise<void> {
+    this.localPolicies.set(policy.policyRef, structuredClone(policy));
+    if (this.options.repository.saveAccessPolicy) {
+      await this.options.repository.saveAccessPolicy(policy);
+    }
+  }
+
+  async getSchoolInstanceFeatureState(scope: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+  }): Promise<{
+    state: SchoolPaymentFeatureInstallationState;
+    enabled: boolean;
+    policyRef: string;
+    allowedProviders: readonly SchoolPaymentProvider[];
+  }> {
+    const policy = await this.loadAccessPolicy(scope);
+    const enabled =
+      policy.featureInstallationState === 'installed' ||
+      policy.featureInstallationState === 'active';
+    return {
+      state: policy.featureInstallationState,
+      enabled,
+      policyRef: policy.policyRef,
+      allowedProviders: [...policy.allowedProviders]
+    };
+  }
+
+  /**
+   * Synchronizes school-instance payment feature lifecycle state into SCME.
+   * Suspending or deprovisioning the feature immediately suspends/revokes all
+   * runtime workload bindings for that school instance and blocks further
+   * credential access through SCME.
+   */
+  async setSchoolInstanceFeatureState(input: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+    state: SchoolPaymentFeatureInstallationState;
+    allowedProviders?: readonly SchoolPaymentProvider[];
+    updatedBy: string;
+    reason?: string;
+    correlationId?: string;
+  }): Promise<{
+    policyRef: string;
+    state: SchoolPaymentFeatureInstallationState;
+    revokedBindingIds: string[];
+    auditEventId: string;
+  }> {
+    const existing = await this.loadAccessPolicy(input);
+    const nowIso = new Date().toISOString();
+    const updated: SchoolPaymentAccessPolicyRecord = {
+      ...existing,
+      featureInstallationState: input.state,
+      allowedProviders: input.allowedProviders
+        ? [...input.allowedProviders]
+        : existing.allowedProviders,
+      updatedBy: input.updatedBy,
+      updatedAt: nowIso
+    };
+    await this.persistAccessPolicy(updated);
+
+    const revokedBindingIds: string[] = [];
+    if (
+      input.state === 'suspended' ||
+      input.state === 'deprovisioned' ||
+      input.state === 'not_installed'
+    ) {
+      for (const [id, binding] of this.runtimeBindings.entries()) {
+        if (
+          binding.tenantId.toLowerCase() === input.tenantId.toLowerCase() &&
+          binding.schoolId.toLowerCase() === input.schoolId.toLowerCase() &&
+          binding.schoolInstanceId.toLowerCase() === input.schoolInstanceId.toLowerCase()
+        ) {
+          const nextStatus = input.state === 'suspended' ? 'suspended' : 'revoked';
+          this.runtimeBindings.set(id, { ...binding, status: nextStatus });
+          revokedBindingIds.push(id);
+        }
+      }
+    }
+
+    const auditEventId = await this.recordAudit({
+      credentialId: null,
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      schoolInstanceId: input.schoolInstanceId,
+      provider: null,
+      environment: null,
+      action: 'FEATURE_LIFECYCLE_SYNC',
+      outcome: 'ALLOWED',
+      actorIdentity: input.updatedBy,
+      reason:
+        input.reason ||
+        `School payment feature state updated to '${input.state}' (bindings affected: ${revokedBindingIds.length}).`,
+      correlationId: input.correlationId || randomUUID()
+    });
+
+    return {
+      policyRef: updated.policyRef,
+      state: updated.featureInstallationState,
+      revokedBindingIds,
+      auditEventId
+    };
+  }
+
+  /**
+   * Immediately revokes a school administrator's SCME payment credential
+   * management privileges for a school instance (e.g. role change or termination).
+   */
+  async revokeAdminAccess(input: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+    targetUserId: string;
+    revokedBy: string;
+    reason: string;
+    correlationId?: string;
+  }): Promise<{ policyRef: string; auditEventId: string }> {
+    const policy = await this.loadAccessPolicy(input);
+    const normalized = input.targetUserId.trim().toLowerCase();
+    const set = new Set(policy.revokedAdminUserIds.map(u => u.toLowerCase()));
+    set.add(normalized);
+    policy.revokedAdminUserIds = [...set];
+    policy.updatedBy = input.revokedBy;
+    policy.updatedAt = new Date().toISOString();
+    await this.persistAccessPolicy(policy);
+
+    const auditEventId = await this.recordAudit({
+      credentialId: null,
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      schoolInstanceId: input.schoolInstanceId,
+      provider: null,
+      environment: null,
+      action: 'PRINCIPAL_ACCESS_REVOKED',
+      outcome: 'ALLOWED',
+      actorIdentity: input.revokedBy,
+      reason: `Revoked payment credential admin access for '${input.targetUserId}': ${input.reason}`,
+      correlationId: input.correlationId || randomUUID()
+    });
+
+    return { policyRef: policy.policyRef, auditEventId };
+  }
+
+  async restoreAdminAccess(input: {
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+    targetUserId: string;
+    restoredBy: string;
+  }): Promise<void> {
+    const policy = await this.loadAccessPolicy(input);
+    const normalized = input.targetUserId.trim().toLowerCase();
+    policy.revokedAdminUserIds = policy.revokedAdminUserIds.filter(
+      u => u.toLowerCase() !== normalized
+    );
+    policy.updatedBy = input.restoredBy;
+    policy.updatedAt = new Date().toISOString();
+    await this.persistAccessPolicy(policy);
+  }
+
+  /**
+   * Authoritative 10-factor SCME credential access policy decision point (PDP).
+   * Evaluates school-instance ownership, tenant isolation, principal identity,
+   * role/permission & revocation state, provider/environment validity, purpose,
+   * credential lifecycle state, operation, workload identity/binding, and
+   * school-instance feature installation state BEFORE any Secret Manager read/write.
+   */
+  async evaluateCredentialAccessPolicy(input: {
+    principalKind: 'school_admin' | 'runtime_workload';
+    tenantId: string;
+    schoolId: string;
+    schoolInstanceId: string;
+    actor?: SchoolPaymentAdminActor;
+    workloadIdentity?: string;
+    binding?: SchoolPaymentRuntimeBindingSpec | null;
+    record?: StoredSchoolPaymentCredentialRecord | null;
+    provider?: SchoolPaymentProvider;
+    environment?: PaymentProviderEnvironment;
+    purpose: SchoolPaymentCredentialPurpose;
+    operation: string;
+  }): Promise<SchoolPaymentAccessPolicyDecision> {
+    const evaluatedAt = new Date().toISOString();
+    const policy = await this.loadAccessPolicy({
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      schoolInstanceId: input.schoolInstanceId
+    });
+
+    const deny = (
+      denialCode: string,
+      denialReason: string,
+      factors: SchoolPaymentAccessPolicyDecision['evaluatedFactors']
+    ): SchoolPaymentAccessPolicyDecision => ({
+      allowed: false,
+      policyRef: policy.policyRef,
+      denialCode,
+      denialReason,
+      evaluatedFactors: factors,
+      evaluatedAt
+    });
+
+    const tenantIsolated =
+      UUID_RE.test(input.tenantId) &&
+      UUID_RE.test(input.schoolId) &&
+      Boolean(input.schoolInstanceId?.trim()) &&
+      (!input.record ||
+        (input.record.tenantId.toLowerCase() === input.tenantId.toLowerCase() &&
+          input.record.schoolId.toLowerCase() === input.schoolId.toLowerCase() &&
+          input.record.schoolInstanceId.toLowerCase() === input.schoolInstanceId.toLowerCase()));
+
+    const schoolInstanceOwnershipVerified = tenantIsolated;
+    const featureEnabled =
+      policy.featureInstallationState === 'installed' ||
+      policy.featureInstallationState === 'active';
+
+    const providerAndEnvironmentValid =
+      (!input.provider ||
+        (isSupportedSchoolPaymentProvider(input.provider) &&
+          policy.allowedProviders.includes(input.provider))) &&
+      (!input.environment ||
+        input.environment === 'sandbox' ||
+        input.environment === 'live');
+
+    const purposeValid =
+      input.purpose === 'api_credentials' || input.purpose === 'webhook_signing_secret';
+
+    const baseFactors: SchoolPaymentAccessPolicyDecision['evaluatedFactors'] = {
+      schoolInstanceOwnershipVerified,
+      tenantIsolated,
+      principalIdentityVerified: false,
+      roleOrBindingAuthorized: false,
+      providerAndEnvironmentValid,
+      purposeValid,
+      credentialLifecyclePermitted: true,
+      operationAuthorized: Boolean(input.operation?.trim()),
+      runtimeWorkloadVerified: input.principalKind === 'school_admin',
+      featureInstalledAndActive: featureEnabled
+    };
+
+    if (!tenantIsolated) {
+      return deny(
+        'CROSS_SCHOOL_ACCESS_DENIED',
+        'Tenant or school-instance ownership verification failed.',
+        baseFactors
+      );
+    }
+
+    if (!featureEnabled) {
+      return deny(
+        'FEATURE_NOT_INSTALLED',
+        `School payment provider feature is '${policy.featureInstallationState}' for this school instance.`,
+        baseFactors
+      );
+    }
+
+    if (!providerAndEnvironmentValid) {
+      return deny(
+        'POLICY_DENIED',
+        'Requested payment provider or environment is not permitted by SCME school policy.',
+        baseFactors
+      );
+    }
+
+    if (!purposeValid) {
+      return deny('POLICY_DENIED', 'Invalid credential purpose.', baseFactors);
+    }
+
+    if (input.principalKind === 'school_admin') {
+      const actor = input.actor;
+      const actorId = actor?.userId?.trim() || '';
+      const roleNormalized = actor?.roleCode?.trim().toLowerCase() || '';
+      const isRevoked = policy.revokedAdminUserIds.some(
+        id => id.toLowerCase() === actorId.toLowerCase()
+      );
+      const principalIdentityVerified = Boolean(actorId) && !isRevoked;
+      const roleAuthorized =
+        Boolean(roleNormalized) && AUTHORIZED_SCHOOL_PAYMENT_ADMIN_ROLES.has(roleNormalized);
+
+      const factors = {
+        ...baseFactors,
+        principalIdentityVerified,
+        roleOrBindingAuthorized: roleAuthorized
+      };
+
+      if (!actorId) {
+        return deny('UNAUTHORIZED', 'Authenticated school administrator identity is required.', factors);
+      }
+      if (isRevoked) {
+        return deny(
+          'POLICY_DENIED',
+          'Administrator access to school payment credentials has been revoked in SCME.',
+          factors
+        );
+      }
+      if (!roleAuthorized) {
+        return deny(
+          'UNAUTHORIZED',
+          `Role '${actor?.roleCode || 'unknown'}' is not authorized to manage school payment provider credentials.`,
+          factors
+        );
+      }
+
+      return {
+        allowed: true,
+        policyRef: policy.policyRef,
+        denialCode: null,
+        denialReason: null,
+        evaluatedFactors: factors,
+        evaluatedAt
+      };
+    }
+
+    // Runtime workload evaluation
+    const binding = input.binding ?? null;
+    const workloadOk =
+      Boolean(input.workloadIdentity?.trim()) &&
+      Boolean(binding) &&
+      binding!.status === 'active' &&
+      binding!.runtimeServiceAccountEmail.toLowerCase() ===
+        input.workloadIdentity!.trim().toLowerCase() &&
+      binding!.tenantId.toLowerCase() === input.tenantId.toLowerCase() &&
+      binding!.schoolId.toLowerCase() === input.schoolId.toLowerCase() &&
+      binding!.schoolInstanceId.toLowerCase() === input.schoolInstanceId.toLowerCase();
+
+    const opOk =
+      Boolean(binding) &&
+      (!input.environment || binding!.environment === input.environment) &&
+      (!input.provider || binding!.allowedProviders.includes(input.provider)) &&
+      binding!.allowedOperations.includes(input.operation);
+
+    const lifecycleOk =
+      !input.record ||
+      ((input.record.lifecycleState === 'active' ||
+        input.record.lifecycleState === 'rotation_pending') &&
+        input.record.activeVersionNumber !== null);
+
+    const factors = {
+      ...baseFactors,
+      principalIdentityVerified: workloadOk,
+      roleOrBindingAuthorized: workloadOk && opOk,
+      credentialLifecyclePermitted: lifecycleOk,
+      operationAuthorized: opOk,
+      runtimeWorkloadVerified: workloadOk
+    };
+
+    if (!workloadOk || !opOk) {
+      return deny(
+        'RUNTIME_AUTHORIZATION_DENIED',
+        'SCME workload binding is missing, inactive, or does not authorize this school, provider, environment, or operation.',
+        factors
+      );
+    }
+
+    if (!lifecycleOk) {
+      return deny(
+        'CREDENTIAL_NOT_ACTIVE',
+        `SCME denied runtime credential access: configuration is in '${input.record?.lifecycleState ?? 'unknown'}' state.`,
+        factors
+      );
+    }
+
+    return {
+      allowed: true,
+      policyRef: policy.policyRef,
+      denialCode: null,
+      denialReason: null,
+      evaluatedFactors: factors,
+      evaluatedAt
+    };
+  }
+
   private assertValidActor(actor: SchoolPaymentAdminActor): void {
     if (
       !actor ||
@@ -1310,6 +2112,200 @@ export class ScmeSchoolPaymentCredentialService {
         401,
         'Authenticated school administrator identity with authoritative tenant and school scope is required.'
       );
+    }
+  }
+
+  private async enforceAdminAccessPolicy(
+    actor: SchoolPaymentAdminActor,
+    operation: string,
+    options?: {
+      provider?: SchoolPaymentProvider;
+      environment?: PaymentProviderEnvironment;
+      record?: StoredSchoolPaymentCredentialRecord | null;
+      allowWhenSuspendedFeature?: boolean;
+    }
+  ): Promise<SchoolPaymentAccessPolicyDecision> {
+    this.assertValidActor(actor);
+    const decision = await this.evaluateCredentialAccessPolicy({
+      principalKind: 'school_admin',
+      tenantId: actor.tenantId,
+      schoolId: actor.schoolId,
+      schoolInstanceId: actor.schoolInstanceId,
+      actor,
+      record: options?.record ?? null,
+      provider: options?.provider,
+      environment: options?.environment,
+      purpose: 'api_credentials',
+      operation
+    });
+
+    if (!decision.allowed) {
+      if (
+        options?.allowWhenSuspendedFeature &&
+        decision.denialCode === 'FEATURE_NOT_INSTALLED'
+      ) {
+        return decision;
+      }
+      await this.recordAudit({
+        credentialId: options?.record?.id ?? null,
+        tenantId: actor.tenantId,
+        schoolId: actor.schoolId,
+        schoolInstanceId: actor.schoolInstanceId,
+        provider: options?.provider ?? options?.record?.provider ?? null,
+        environment: options?.environment ?? options?.record?.environment ?? null,
+        action: 'POLICY_EVALUATION',
+        outcome: 'DENIED',
+        actorIdentity: actor.userId,
+        denialReason: decision.denialCode || 'POLICY_DENIED',
+        reason: decision.denialReason || 'SCME access policy denied admin operation.',
+        correlationId: actor.correlationId || randomUUID()
+      }).catch(() => {});
+
+      const code = (decision.denialCode || 'POLICY_DENIED') as SchoolPaymentCredentialErrorCode;
+      const status = code === 'UNAUTHORIZED' ? 401 : 403;
+      throw new SchoolPaymentCredentialError(
+        code,
+        status,
+        decision.denialReason || 'SCME access policy denied this operation.'
+      );
+    }
+    return decision;
+  }
+
+  private async storeSecretMaterial(
+    plaintext: string,
+    aadContext: string,
+    scope: {
+      tenantId: string;
+      schoolId: string;
+      schoolInstanceId: string;
+      provider: SchoolPaymentProvider;
+      environment: PaymentProviderEnvironment;
+      kind: 'credentials' | 'webhook_secret';
+    }
+  ): Promise<StoredSecretMaterialResult> {
+    const projectId = this.resolveSecretManagerProjectId();
+    if (this.options.secretManager && projectId) {
+      try {
+        const secretId = buildSchoolPaymentSecretId(scope);
+        const secretMeta = await this.options.secretManager.registerSecret(secretId, {
+          'managed-by': 'curriculum-scme',
+          'tenant-id': scope.tenantId.toLowerCase(),
+          'provider': scope.provider,
+          'environment': scope.environment,
+          'secret-kind': scope.kind
+        });
+        const versionName = await this.options.secretManager.addSecretVersion(
+          secretMeta.name,
+          plaintext
+        );
+        return {
+          envelopeCiphertext: `gsm-ref-v1.${sha256Hex(versionName)}`,
+          storageBackend: 'google_secret_manager',
+          encryptionKeyVersionRef: 'google-secret-manager:managed',
+          secretManagerResourceRef: secretMeta.name,
+          secretManagerVersionRef: versionName
+        };
+      } catch {
+        throw new SchoolPaymentCredentialError(
+          'STORAGE_UNAVAILABLE',
+          503,
+          'SCME Google Secret Manager broker failed to store secret material; failing closed.'
+        );
+      }
+    }
+
+    const encrypted = await this.encryptPayload(plaintext, aadContext);
+    return {
+      envelopeCiphertext: encrypted.envelopeCiphertext,
+      storageBackend: encrypted.storageBackend,
+      encryptionKeyVersionRef: encrypted.encryptionKeyVersionRef,
+      secretManagerResourceRef: null,
+      secretManagerVersionRef: null
+    };
+  }
+
+  private async retrieveSecretMaterial(
+    stored: {
+      storageBackend: SchoolPaymentCredentialStorageBackend;
+      envelopeCiphertext: string;
+      secretManagerResourceRef?: string | null;
+      secretManagerVersionRef?: string | null;
+      tenantId: string;
+      schoolId: string;
+      schoolInstanceId: string;
+      provider: SchoolPaymentProvider;
+      environment: PaymentProviderEnvironment;
+    },
+    aadContext: string,
+    kind: 'credentials' | 'webhook_secret'
+  ): Promise<{ plaintext: string; needsRewrap: boolean; kmsKeyVersionName?: string }> {
+    if (stored.storageBackend === 'google_secret_manager') {
+      const projectId = this.resolveSecretManagerProjectId();
+      if (!this.options.secretManager || !projectId) {
+        throw new SchoolPaymentCredentialError(
+          'STORAGE_UNAVAILABLE',
+          503,
+          'SCME Google Secret Manager broker is not configured for retrieving this credential; failing closed.'
+        );
+      }
+      const expectedResource = buildSchoolPaymentSecretResourceName(projectId, {
+        tenantId: stored.tenantId,
+        schoolId: stored.schoolId,
+        schoolInstanceId: stored.schoolInstanceId,
+        provider: stored.provider,
+        environment: stored.environment,
+        kind
+      });
+      if (
+        !stored.secretManagerVersionRef ||
+        !stored.secretManagerVersionRef.startsWith(`${expectedResource}/versions/`)
+      ) {
+        throw new SchoolPaymentCredentialError(
+          'CROSS_SCHOOL_ACCESS_DENIED',
+          403,
+          'SCME rejected Secret Manager retrieval: stored secret reference does not match authoritative school ownership.'
+        );
+      }
+      try {
+        const plaintext = await this.options.secretManager.readSecretVersion(
+          stored.secretManagerVersionRef
+        );
+        return { plaintext, needsRewrap: false };
+      } catch {
+        throw new SchoolPaymentCredentialError(
+          'STORAGE_UNAVAILABLE',
+          503,
+          'SCME Google Secret Manager broker could not retrieve active secret version (disabled, destroyed, or unavailable).'
+        );
+      }
+    }
+
+    return this.decryptPayload(stored.envelopeCiphertext, stored.storageBackend, aadContext);
+  }
+
+  private async syncSecretManagerVersionState(
+    versionRef: string | null | undefined,
+    action: 'enable' | 'disable' | 'destroy'
+  ): Promise<void> {
+    if (!versionRef || !this.options.secretManager) return;
+    try {
+      if (action === 'enable') {
+        await this.options.secretManager.enableSecretVersion(versionRef);
+      } else if (action === 'disable') {
+        await this.options.secretManager.disableSecretVersion(versionRef);
+      } else if (action === 'destroy') {
+        await this.options.secretManager.destroySecretVersion(versionRef);
+      }
+    } catch {
+      // Fail safe on disable/destroy if already disabled/destroyed; surface errors on enable
+      if (action === 'enable') {
+        throw new SchoolPaymentCredentialError(
+          'STORAGE_UNAVAILABLE',
+          503,
+          'SCME could not re-enable Secret Manager version during activation/rollback.'
+        );
+      }
     }
   }
 
@@ -1414,6 +2410,7 @@ export class ScmeSchoolPaymentCredentialService {
       status: v.versionStatus,
       storageBackend: v.storageBackend,
       encryptionKeyVersionRef: v.encryptionKeyVersionRef,
+      secretManagerVersionRef: v.secretManagerVersionRef ?? null,
       payloadSha256Prefix: v.payloadSha256.slice(0, 12),
       maskedFields: v.maskedFields.map(f => ({ ...f })),
       verificationStatus: v.verificationStatus,
@@ -1444,6 +2441,15 @@ export class ScmeSchoolPaymentCredentialService {
       providerAccountReference: rec.providerAccountReference,
       storageBackend: rec.storageBackend,
       encryptionKeyVersionRef: rec.encryptionKeyVersionRef,
+      secretManagerResourceRef: rec.secretManagerResourceRef ?? null,
+      secretManagerVersionRef: rec.secretManagerVersionRef ?? null,
+      scmePolicyRef:
+        rec.scmePolicyRef ??
+        buildSchoolPaymentPolicyRef({
+          tenantId: rec.tenantId,
+          schoolId: rec.schoolId,
+          schoolInstanceId: rec.schoolInstanceId
+        }),
       webhookSecretConfigured: rec.webhookSecretConfigured,
       webhookSecretVersionNumber: rec.webhookSecretVersionNumber,
       maskedFields: rec.maskedFields.map(f => ({ ...f })),
@@ -1556,6 +2562,16 @@ export class ScmeSchoolPaymentCredentialService {
         'Access denied: payment provider configuration belongs to another school.'
       );
     }
+    await this.enforceAdminAccessPolicy(actor, action, {
+      record: existing,
+      provider: existing.provider,
+      environment: existing.environment,
+      allowWhenSuspendedFeature:
+        action === 'ADMIN_LIST_CONFIGS' ||
+        action === 'ADMIN_VIEW_AUDIT' ||
+        action === 'REVOKE' ||
+        action === 'DISCONNECT'
+    });
     return existing;
   }
 
@@ -1566,6 +2582,40 @@ export class ScmeSchoolPaymentCredentialService {
     this.assertValidActor(actor);
     const correlationId = actor.correlationId || randomUUID();
     const idempotencyKey = request.idempotencyKey?.trim() || null;
+
+    // Reject any caller-supplied Secret Manager resource name or KMS reference
+    try {
+      assertNoCallerSuppliedSecretReference(request);
+    } catch (err) {
+      await this.recordAudit({
+        credentialId: null,
+        tenantId: actor.tenantId,
+        schoolId: actor.schoolId,
+        schoolInstanceId: actor.schoolInstanceId,
+        provider: isSupportedSchoolPaymentProvider(request.provider) ? request.provider : null,
+        environment: request.environment ?? null,
+        action: 'POLICY_EVALUATION',
+        outcome: 'DENIED',
+        actorIdentity: actor.userId,
+        denialReason: 'SECRET_REFERENCE_OVERRIDE_FORBIDDEN',
+        reason: err instanceof Error ? err.message : 'Caller supplied forbidden secret reference.',
+        correlationId
+      }).catch(() => {});
+      throw err;
+    }
+
+    if (!isSupportedSchoolPaymentProvider(request.provider)) {
+      throw new SchoolPaymentCredentialError(
+        'PROVIDER_UNIMPLEMENTED',
+        400,
+        `Payment provider '${String(request.provider)}' does not have an implemented runtime adapter in this release.`
+      );
+    }
+
+    const policyDecision = await this.enforceAdminAccessPolicy(actor, 'INSTALL', {
+      provider: request.provider,
+      environment: request.environment
+    });
 
     let validated;
     try {
@@ -1653,7 +2703,14 @@ export class ScmeSchoolPaymentCredentialService {
       kind: 'credentials'
     });
     const plaintextJson = JSON.stringify(validated.normalizedCredentials);
-    const encrypted = await this.encryptPayload(plaintextJson, aadContext);
+    const encrypted = await this.storeSecretMaterial(plaintextJson, aadContext, {
+      tenantId: actor.tenantId,
+      schoolId: actor.schoolId,
+      schoolInstanceId: actor.schoolInstanceId,
+      provider: request.provider,
+      environment: request.environment,
+      kind: 'credentials'
+    });
 
     let webhookVersion: StoredSchoolPaymentWebhookSecret | null = null;
     if (validated.normalizedWebhookSecret) {
@@ -1667,7 +2724,14 @@ export class ScmeSchoolPaymentCredentialService {
         versionNumber: 1,
         kind: 'webhook_secret'
       });
-      const whEncrypted = await this.encryptPayload(validated.normalizedWebhookSecret, whAad);
+      const whEncrypted = await this.storeSecretMaterial(validated.normalizedWebhookSecret, whAad, {
+        tenantId: actor.tenantId,
+        schoolId: actor.schoolId,
+        schoolInstanceId: actor.schoolInstanceId,
+        provider: request.provider,
+        environment: request.environment,
+        kind: 'webhook_secret'
+      });
       webhookVersion = {
         id: randomUUID(),
         credentialId,
@@ -1679,6 +2743,8 @@ export class ScmeSchoolPaymentCredentialService {
         versionNumber: 1,
         storageBackend: whEncrypted.storageBackend,
         encryptionKeyVersionRef: whEncrypted.encryptionKeyVersionRef,
+        secretManagerResourceRef: whEncrypted.secretManagerResourceRef,
+        secretManagerVersionRef: whEncrypted.secretManagerVersionRef,
         envelopeCiphertext: whEncrypted.envelopeCiphertext,
         aadContextSha256: sha256Hex(whAad),
         payloadSha256: sha256Hex(validated.normalizedWebhookSecret),
@@ -1700,6 +2766,8 @@ export class ScmeSchoolPaymentCredentialService {
       versionNumber,
       storageBackend: encrypted.storageBackend,
       encryptionKeyVersionRef: encrypted.encryptionKeyVersionRef,
+      secretManagerResourceRef: encrypted.secretManagerResourceRef,
+      secretManagerVersionRef: encrypted.secretManagerVersionRef,
       envelopeCiphertext: encrypted.envelopeCiphertext,
       aadContextSha256: sha256Hex(aadContext),
       payloadSha256: sha256Hex(plaintextJson),
@@ -1729,6 +2797,9 @@ export class ScmeSchoolPaymentCredentialService {
       providerAccountReference: validated.derivedAccountReference,
       storageBackend: encrypted.storageBackend,
       encryptionKeyVersionRef: encrypted.encryptionKeyVersionRef,
+      secretManagerResourceRef: encrypted.secretManagerResourceRef,
+      secretManagerVersionRef: encrypted.secretManagerVersionRef,
+      scmePolicyRef: policyDecision.policyRef,
       webhookSecretConfigured: Boolean(webhookVersion),
       webhookSecretVersionNumber: webhookVersion ? 1 : null,
       maskedFields: [...validated.maskedFields],
@@ -1819,10 +2890,10 @@ export class ScmeSchoolPaymentCredentialService {
       kind: 'credentials'
     });
 
-    const decrypted = await this.decryptPayload(
-      targetVersion.envelopeCiphertext,
-      targetVersion.storageBackend,
-      aadContext
+    const decrypted = await this.retrieveSecretMaterial(
+      targetVersion,
+      aadContext,
+      'credentials'
     );
     const bundle = JSON.parse(decrypted.plaintext) as PaymentProviderCredentialBundle;
     const knownSecrets = Object.values(bundle).filter(Boolean);
@@ -1948,6 +3019,9 @@ export class ScmeSchoolPaymentCredentialService {
     const nowIso = new Date().toISOString();
     for (const v of versions) {
       if (v.versionNumber === targetVersion.versionNumber) {
+        if (v.storageBackend === 'google_secret_manager' && v.versionStatus === 'suspended') {
+          await this.syncSecretManagerVersionState(v.secretManagerVersionRef, 'enable');
+        }
         v.versionStatus = 'active';
         v.activatedAt = nowIso;
         await this.options.repository.saveVersion(v);
@@ -1962,6 +3036,8 @@ export class ScmeSchoolPaymentCredentialService {
     rec.maskedFields = [...targetVersion.maskedFields];
     rec.encryptionKeyVersionRef = targetVersion.encryptionKeyVersionRef;
     rec.storageBackend = targetVersion.storageBackend;
+    rec.secretManagerResourceRef = targetVersion.secretManagerResourceRef ?? rec.secretManagerResourceRef ?? null;
+    rec.secretManagerVersionRef = targetVersion.secretManagerVersionRef ?? rec.secretManagerVersionRef ?? null;
     rec.activatedAt = nowIso;
     rec.suspendedAt = null;
     rec.updatedBy = actor.userId;
@@ -1999,6 +3075,8 @@ export class ScmeSchoolPaymentCredentialService {
     const rec = await this.loadOwnedCredentialOrDeny(actor, credentialId, 'ROTATE');
     const correlationId = actor.correlationId || randomUUID();
     const idempotencyKey = request.idempotencyKey?.trim() || null;
+
+    assertNoCallerSuppliedSecretReference(request);
 
     if (rec.lifecycleState === 'revoked' || rec.lifecycleState === 'disconnected') {
       throw new SchoolPaymentCredentialError(
@@ -2062,7 +3140,14 @@ export class ScmeSchoolPaymentCredentialService {
       kind: 'credentials'
     });
     const plaintextJson = JSON.stringify(validated.normalizedCredentials);
-    const encrypted = await this.encryptPayload(plaintextJson, aadContext);
+    const encrypted = await this.storeSecretMaterial(plaintextJson, aadContext, {
+      tenantId: rec.tenantId,
+      schoolId: rec.schoolId,
+      schoolInstanceId: rec.schoolInstanceId,
+      provider: rec.provider,
+      environment: rec.environment,
+      kind: 'credentials'
+    });
 
     const newVersion: StoredSchoolPaymentCredentialVersion = {
       id: randomUUID(),
@@ -2075,6 +3160,8 @@ export class ScmeSchoolPaymentCredentialService {
       versionNumber: nextVersionNumber,
       storageBackend: encrypted.storageBackend,
       encryptionKeyVersionRef: encrypted.encryptionKeyVersionRef,
+      secretManagerResourceRef: encrypted.secretManagerResourceRef,
+      secretManagerVersionRef: encrypted.secretManagerVersionRef,
       envelopeCiphertext: encrypted.envelopeCiphertext,
       aadContextSha256: sha256Hex(aadContext),
       payloadSha256: sha256Hex(plaintextJson),
@@ -2104,7 +3191,14 @@ export class ScmeSchoolPaymentCredentialService {
         versionNumber: nextWhVer,
         kind: 'webhook_secret'
       });
-      const whEnc = await this.encryptPayload(validated.normalizedWebhookSecret, whAad);
+      const whEnc = await this.storeSecretMaterial(validated.normalizedWebhookSecret, whAad, {
+        tenantId: rec.tenantId,
+        schoolId: rec.schoolId,
+        schoolInstanceId: rec.schoolInstanceId,
+        provider: rec.provider,
+        environment: rec.environment,
+        kind: 'webhook_secret'
+      });
       await this.options.repository.saveWebhookSecret({
         id: randomUUID(),
         credentialId: rec.id,
@@ -2116,6 +3210,8 @@ export class ScmeSchoolPaymentCredentialService {
         versionNumber: nextWhVer,
         storageBackend: whEnc.storageBackend,
         encryptionKeyVersionRef: whEnc.encryptionKeyVersionRef,
+        secretManagerResourceRef: whEnc.secretManagerResourceRef,
+        secretManagerVersionRef: whEnc.secretManagerVersionRef,
         envelopeCiphertext: whEnc.envelopeCiphertext,
         aadContextSha256: sha256Hex(whAad),
         payloadSha256: sha256Hex(validated.normalizedWebhookSecret),
@@ -2223,6 +3319,9 @@ export class ScmeSchoolPaymentCredentialService {
     const nowIso = new Date().toISOString();
     for (const v of versions) {
       if (v.versionNumber === target.versionNumber) {
+        if (v.storageBackend === 'google_secret_manager' && v.versionStatus === 'suspended') {
+          await this.syncSecretManagerVersionState(v.secretManagerVersionRef, 'enable');
+        }
         v.versionStatus = 'active';
         v.activatedAt = nowIso;
         await this.options.repository.saveVersion(v);
@@ -2237,6 +3336,8 @@ export class ScmeSchoolPaymentCredentialService {
     rec.maskedFields = [...target.maskedFields];
     rec.encryptionKeyVersionRef = target.encryptionKeyVersionRef;
     rec.storageBackend = target.storageBackend;
+    rec.secretManagerResourceRef = target.secretManagerResourceRef ?? rec.secretManagerResourceRef ?? null;
+    rec.secretManagerVersionRef = target.secretManagerVersionRef ?? rec.secretManagerVersionRef ?? null;
     rec.activatedAt = nowIso;
     rec.updatedBy = actor.userId;
     rec.updatedAt = nowIso;
@@ -2292,6 +3393,26 @@ export class ScmeSchoolPaymentCredentialService {
       versionNumber: target.versionNumber,
       kind: 'credentials'
     });
+    if (target.storageBackend === 'google_secret_manager') {
+      return {
+        rotated: false,
+        encryptionKeyVersionRef: target.encryptionKeyVersionRef,
+        auditEventId: await this.recordAudit({
+          credentialId: rec.id,
+          tenantId: rec.tenantId,
+          schoolId: rec.schoolId,
+          schoolInstanceId: rec.schoolInstanceId,
+          provider: rec.provider,
+          environment: rec.environment,
+          action: 'REENCRYPT_KEY_ROTATION',
+          outcome: 'ALLOWED',
+          actorIdentity: actor.userId,
+          versionNumber: target.versionNumber,
+          reason: 'Credential material is managed in Google Secret Manager; KMS envelope re-wrap not required.',
+          correlationId
+        })
+      };
+    }
     const decrypted = await this.decryptPayload(
       target.envelopeCiphertext,
       target.storageBackend,
@@ -2354,6 +3475,9 @@ export class ScmeSchoolPaymentCredentialService {
     const versions = await this.options.repository.listVersions(rec.id);
     for (const v of versions) {
       if (v.versionStatus === 'active') {
+        if (v.storageBackend === 'google_secret_manager') {
+          await this.syncSecretManagerVersionState(v.secretManagerVersionRef, 'disable');
+        }
         v.versionStatus = 'suspended';
         await this.options.repository.saveVersion(v);
       }
@@ -2406,10 +3530,29 @@ export class ScmeSchoolPaymentCredentialService {
     const nowIso = new Date().toISOString();
     const versions = await this.options.repository.listVersions(rec.id);
     for (const v of versions) {
+      if (v.storageBackend === 'google_secret_manager') {
+        await this.syncSecretManagerVersionState(
+          v.secretManagerVersionRef,
+          request.markCompromised ? 'destroy' : 'disable'
+        );
+      }
       v.versionStatus = request.markCompromised ? 'compromised' : 'revoked';
       v.compromised = v.compromised || Boolean(request.markCompromised);
       v.revokedAt = v.revokedAt || nowIso;
       await this.options.repository.saveVersion(v);
+    }
+    const activeWh = await this.options.repository.findActiveWebhookSecret({
+      tenantId: rec.tenantId,
+      schoolId: rec.schoolId,
+      schoolInstanceId: rec.schoolInstanceId,
+      provider: rec.provider,
+      environment: rec.environment
+    });
+    if (activeWh?.storageBackend === 'google_secret_manager') {
+      await this.syncSecretManagerVersionState(
+        activeWh.secretManagerVersionRef,
+        request.markCompromised ? 'destroy' : 'disable'
+      );
     }
     await this.options.repository.revokeWebhookSecretsForCredential(rec.id, nowIso);
 
@@ -2461,11 +3604,24 @@ export class ScmeSchoolPaymentCredentialService {
     const nowIso = new Date().toISOString();
     const versions = await this.options.repository.listVersions(rec.id);
     for (const v of versions) {
+      if (v.storageBackend === 'google_secret_manager') {
+        await this.syncSecretManagerVersionState(v.secretManagerVersionRef, 'disable');
+      }
       if (v.versionStatus !== 'revoked' && v.versionStatus !== 'compromised') {
         v.versionStatus = 'revoked';
         v.revokedAt = nowIso;
         await this.options.repository.saveVersion(v);
       }
+    }
+    const activeWh = await this.options.repository.findActiveWebhookSecret({
+      tenantId: rec.tenantId,
+      schoolId: rec.schoolId,
+      schoolInstanceId: rec.schoolInstanceId,
+      provider: rec.provider,
+      environment: rec.environment
+    });
+    if (activeWh?.storageBackend === 'google_secret_manager') {
+      await this.syncSecretManagerVersionState(activeWh.secretManagerVersionRef, 'disable');
     }
     await this.options.repository.revokeWebhookSecretsForCredential(rec.id, nowIso);
 
@@ -2512,7 +3668,9 @@ export class ScmeSchoolPaymentCredentialService {
       includeVersions?: boolean;
     }
   ): Promise<SchoolPaymentProviderConfigSummary[]> {
-    this.assertValidActor(actor);
+    await this.enforceAdminAccessPolicy(actor, 'ADMIN_LIST_CONFIGS', {
+      allowWhenSuspendedFeature: true
+    });
     const rows = await this.options.repository.listBySchool({
       tenantId: actor.tenantId,
       schoolId: actor.schoolId,
@@ -2542,7 +3700,9 @@ export class ScmeSchoolPaymentCredentialService {
     actor: SchoolPaymentAdminActor,
     options?: { credentialId?: string; limit?: number }
   ): Promise<SchoolPaymentCredentialAuditEntry[]> {
-    this.assertValidActor(actor);
+    await this.enforceAdminAccessPolicy(actor, 'ADMIN_VIEW_AUDIT', {
+      allowWhenSuspendedFeature: true
+    });
     if (options?.credentialId) {
       await this.loadOwnedCredentialOrDeny(actor, options.credentialId, 'ADMIN_VIEW_AUDIT');
     }
@@ -2556,7 +3716,7 @@ export class ScmeSchoolPaymentCredentialService {
 
   /**
    * Authenticates an incoming provider webhook using the school's independent
-   * encrypted webhook signing secret inside the SCME security boundary,
+   * webhook signing secret inside the SCME security boundary,
    * never exposing the secret outside SCME.
    */
   async verifyWebhookSignature(input: {
@@ -2604,10 +3764,10 @@ export class ScmeSchoolPaymentCredentialService {
       versionNumber: webhookSecretRec.versionNumber,
       kind: 'webhook_secret'
     });
-    const decrypted = await this.decryptPayload(
-      webhookSecretRec.envelopeCiphertext,
-      webhookSecretRec.storageBackend,
-      whAad
+    const decrypted = await this.retrieveSecretMaterial(
+      webhookSecretRec,
+      whAad,
+      'webhook_secret'
     );
     const secret = decrypted.plaintext;
     const supplied = (input.signatureHeader || '').trim();
@@ -2703,6 +3863,16 @@ export class ScmeSchoolPaymentCredentialService {
       );
     }
 
+    // Reject any caller-supplied Secret Manager reference override on runtime requests too
+    try {
+      assertNoCallerSuppliedSecretReference(request);
+    } catch (err) {
+      return denyAndThrow(
+        'SECRET_REFERENCE_OVERRIDE_FORBIDDEN',
+        err instanceof Error ? err.message : 'Caller-supplied secret reference is forbidden.'
+      );
+    }
+
     let assertionPayload: SignedSchoolPaymentWorkloadAssertionPayload;
     try {
       assertionPayload = verifySchoolPaymentWorkloadAssertion(
@@ -2725,21 +3895,56 @@ export class ScmeSchoolPaymentCredentialService {
       );
     }
 
-    const binding = this.runtimeBindings.get(assertionPayload.bindingId);
-    if (
-      !binding ||
-      binding.status !== 'active' ||
-      binding.runtimeServiceAccountEmail.toLowerCase() !== request.workloadIdentity.trim().toLowerCase() ||
-      binding.tenantId.toLowerCase() !== request.tenantId.toLowerCase() ||
-      binding.schoolId.toLowerCase() !== request.schoolId.toLowerCase() ||
-      binding.schoolInstanceId.toLowerCase() !== request.schoolInstanceId.toLowerCase() ||
-      binding.environment !== request.environment ||
-      !binding.allowedProviders.includes(request.provider) ||
-      !binding.allowedOperations.includes(request.operation)
-    ) {
+    // Strict JTI replay protection: each short-lived assertion may only be redeemed once
+    const expiresAtIso = new Date(assertionPayload.exp * 1000).toISOString();
+    let jtiAccepted = true;
+    if (this.options.repository.consumeAssertionJti) {
+      jtiAccepted = await this.options.repository.consumeAssertionJti({
+        jti: assertionPayload.jti,
+        bindingId: assertionPayload.bindingId,
+        tenantId: request.tenantId,
+        schoolId: request.schoolId,
+        schoolInstanceId: request.schoolInstanceId,
+        workloadIdentity: request.workloadIdentity,
+        expiresAt: expiresAtIso
+      });
+    } else {
+      const now = Date.now();
+      for (const [key, exp] of this.localConsumedJtis.entries()) {
+        if (exp < now) this.localConsumedJtis.delete(key);
+      }
+      if (this.localConsumedJtis.has(assertionPayload.jti)) {
+        jtiAccepted = false;
+      } else {
+        this.localConsumedJtis.set(assertionPayload.jti, assertionPayload.exp * 1000);
+      }
+    }
+    if (!jtiAccepted) {
       return denyAndThrow(
-        'RUNTIME_AUTHORIZATION_DENIED',
-        'SCME workload binding is missing, inactive, or does not authorize this school, provider, environment, or operation.'
+        'ASSERTION_REPLAYED',
+        'SCME workload assertion replay detected (jti already consumed).'
+      );
+    }
+
+    const binding = this.runtimeBindings.get(assertionPayload.bindingId);
+
+    // Evaluate SCME 10-factor policy (school feature state, tenant isolation, workload binding, provider/env, op)
+    const preDecision = await this.evaluateCredentialAccessPolicy({
+      principalKind: 'runtime_workload',
+      tenantId: request.tenantId,
+      schoolId: request.schoolId,
+      schoolInstanceId: request.schoolInstanceId,
+      workloadIdentity: request.workloadIdentity,
+      binding,
+      provider: request.provider,
+      environment: request.environment,
+      purpose: 'api_credentials',
+      operation: request.operation
+    });
+    if (!preDecision.allowed) {
+      return denyAndThrow(
+        (preDecision.denialCode as SchoolPaymentCredentialErrorCode) || 'RUNTIME_AUTHORIZATION_DENIED',
+        preDecision.denialReason || 'SCME access policy denied runtime workload access.'
       );
     }
 
@@ -2775,6 +3980,7 @@ export class ScmeSchoolPaymentCredentialService {
     }
 
     if (
+      binding &&
       binding.allowedCredentialIds.length > 0 &&
       !binding.allowedCredentialIds.includes(rec.id)
     ) {
@@ -2785,16 +3991,23 @@ export class ScmeSchoolPaymentCredentialService {
       );
     }
 
-    // Strict active check: revoked, suspended, disconnected, unverified, failed are ALL denied.
-    // Note: during 'rotation_pending', an activeVersionNumber from the previously verified active
-    // version may still serve traffic ONLY if activeVersionNumber is set and that version is active.
-    if (
-      (rec.lifecycleState !== 'active' && rec.lifecycleState !== 'rotation_pending') ||
-      rec.activeVersionNumber === null
-    ) {
+    const recordDecision = await this.evaluateCredentialAccessPolicy({
+      principalKind: 'runtime_workload',
+      tenantId: request.tenantId,
+      schoolId: request.schoolId,
+      schoolInstanceId: request.schoolInstanceId,
+      workloadIdentity: request.workloadIdentity,
+      binding,
+      record: rec,
+      provider: request.provider,
+      environment: request.environment,
+      purpose: 'api_credentials',
+      operation: request.operation
+    });
+    if (!recordDecision.allowed) {
       return denyAndThrow(
-        'CREDENTIAL_NOT_ACTIVE',
-        `SCME denied runtime credential access: configuration is in '${rec.lifecycleState}' state.`,
+        (recordDecision.denialCode as SchoolPaymentCredentialErrorCode) || 'CREDENTIAL_NOT_ACTIVE',
+        recordDecision.denialReason || `SCME denied runtime credential access: configuration is in '${rec.lifecycleState}' state.`,
         rec.id
       );
     }
@@ -2825,16 +4038,16 @@ export class ScmeSchoolPaymentCredentialService {
       kind: 'credentials'
     });
 
-    const decrypted = await this.decryptPayload(
-      activeVer.envelopeCiphertext,
-      activeVer.storageBackend,
-      aadContext
+    const decrypted = await this.retrieveSecretMaterial(
+      activeVer,
+      aadContext,
+      'credentials'
     );
     const bundle = JSON.parse(decrypted.plaintext) as PaymentProviderCredentialBundle;
     const knownSecrets = Object.values(bundle).filter(Boolean);
 
     const issuedAtMs = Date.now();
-    const leaseSeconds = Math.min(MAX_LEASE_SECONDS, Math.max(30, binding.maxLeaseSeconds));
+    const leaseSeconds = Math.min(MAX_LEASE_SECONDS, Math.max(30, binding!.maxLeaseSeconds));
     const issuedAt = new Date(issuedAtMs).toISOString();
     const expiresAt = new Date(issuedAtMs + leaseSeconds * 1000).toISOString();
 
@@ -2850,7 +4063,7 @@ export class ScmeSchoolPaymentCredentialService {
       actorIdentity: request.workloadIdentity,
       workloadIdentity: request.workloadIdentity,
       versionNumber: activeVer.versionNumber,
-      reason: `Authorized runtime lease for ${request.operation}`,
+      reason: `Authorized runtime lease for ${request.operation} via ${activeVer.storageBackend}`,
       correlationId,
       knownSecrets
     });
@@ -2860,7 +4073,9 @@ export class ScmeSchoolPaymentCredentialService {
         leaseId: randomUUID(),
         credentialId: rec.id,
         versionNumber: activeVer.versionNumber,
+        storageBackend: activeVer.storageBackend,
         encryptionKeyVersionRef: activeVer.encryptionKeyVersionRef,
+        secretManagerVersionRef: activeVer.secretManagerVersionRef ?? null,
         provider: rec.provider,
         environment: rec.environment,
         issuedAt,

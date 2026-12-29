@@ -427,11 +427,13 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
   {
     featureId: 'feat_bursary_billing',
     name: 'School Finance & Accounting',
-    description: 'Complete school finance accounting, Chart of Accounts, immutable double-entry ledger, expenses, payroll, disbursements, and financial statements; live PSP collection requires verified Payment Provider Connectivity.',
+    description: 'Complete school-instance financial management (F11): fee policies, SCME-governed school PSP credential management, settlement accounts, Chart of Accounts, immutable double-entry ledger, expenses, payroll, disbursements, and financial statements.',
     applicationAssociation: 'app_curriculum_flow',
     dependencies: ['feat_school_administration_identity'],
     requiredPermissions: [
       'school_finance.policies.read',
+      'school_finance.settlement.read',
+      'school_finance.settlement.manage',
       'school_finance.settlement.approve',
       'school_finance.accounting.read',
       'school_finance.accounting.post',
@@ -439,7 +441,12 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
       'school_finance.payroll.manage',
       'school_finance.statements.read'
     ],
-    apiDependencies: ['/api/v1/school-finance', '/api/v1/school-finance-accounting'],
+    apiDependencies: [
+      '/api/v1/school-finance',
+      '/api/v1/school-finance-accounting',
+      '/api/v1/school-finance/schools/:schoolId/payment-providers',
+      '/api/v1/school-finance/schools/:schoolId/payment-providers/readiness'
+    ],
     databaseRequirements: [
       'school_finance.fee_policies',
       'school_finance.settlement_account_requests',
@@ -448,14 +455,25 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
       'school_finance.journal_lines',
       'school_finance.expenses',
       'school_finance.payroll_runs',
-      'school_finance.disbursements'
+      'school_finance.disbursements',
+      'school_finance.payment_runtime_provisioning',
+      'school_finance.payment_runtime_idempotency',
+      'school_finance.payment_runtime_locks',
+      'school_finance.payment_runtime_transactions',
+      'school_finance.payment_runtime_checkpoints',
+      'school_finance.payment_runtime_audit_events'
     ],
-    storageRequirements: ['optional_financial_receipt_archival'],
-    configOptions: { templateId: 'school-finance-v1', templateVersion: '1.0.0', draftIntentTemplateVersion: '0.1.0' },
-    version: '2.0.0',
-    availabilityStatus: 'beta',
-    honestyStatus: 'partial_stub',
-    readiness: ['designed', 'implemented', 'database_migrated', 'api_operational', 'authorization_verified', 'acceptance_tested']
+    storageRequirements: ['optional_financial_receipt_archival', 'scme_governed_secret_manager_school_credentials'],
+    configOptions: {
+      templateId: 'school-finance-v1',
+      templateVersion: '1.1.0',
+      draftIntentTemplateVersion: '0.1.0',
+      schoolInstanceScopedPspManagement: true
+    },
+    version: '2.1.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: ['designed', 'implemented', 'database_migrated', 'api_operational', 'authorization_verified', 'acceptance_tested', 'provisionable']
   },
   {
     featureId: 'feat_biometric_attendance',
@@ -917,8 +935,8 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
   },
   {
     featureId: 'feat_payment_provider_connectivity',
-    name: 'Payment Provider Connectivity',
-    description: 'Centralized PIAM-governed payment provider onboarding, Secret Manager tenant credential lifecycle, CIPA signed contract dispatch, live provider adapters, and billing-payments synchronization.',
+    name: 'Payment Provider Connectivity (Central Control Plane)',
+    description: 'Centralized PIAM-governed control-plane payment provider onboarding, CIPA signed contract dispatch, and central provisioner operations ONLY. School-instance PSP credential management is owned by F11 (feat_bursary_billing / school_finance) in Curriculum Flow and governed by SCME.',
     applicationAssociation: 'app_curriculum_server',
     dependencies: ['feat_school_administration_identity'],
     requiredPermissions: ['payment_connectivity.read', 'payment_connectivity.provision', 'payment_connectivity.manage'],

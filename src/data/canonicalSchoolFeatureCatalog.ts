@@ -2116,9 +2116,21 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       'expenses_management',
       'payroll_financial_integration_with_cf_hr',
       'financial_reporting_and_analytics',
-      'payment_reconciliation'
+      'payment_reconciliation',
+      'school_payment_provider_management'
     ],
     optionalCapabilities: [
+      {
+        capabilityId: 'school_payment_provider_management',
+        name: 'School Payment Provider Management (SCME-Governed)',
+        description:
+          'School-instance-owned PSP credential installation, validation, activation, rotation, rollback, suspension, revocation, and audit review within School Finance & Administration. Governed by SCME as policy/ownership/audit authority with Google Secret Manager protected credential storage and dedicated per-school runtime workload identity.',
+        defaultEnabled: true,
+        requiresExternalCredentials: true,
+        requiredCentralServices: ['central_payment_connectivity'],
+        honestReadinessNote:
+          'Feature installation is automated for entitled school instances without blanket human approval. Live checkout and provider verification require the school administrator to install valid provider API credentials in SCME/Secret Manager; settlement bank accounts and payout destination changes require separate proprietor approval. Unimplemented catalogue adapters (Monnify, Remita, Stripe, PayPal) remain explicitly disabled.'
+      },
       {
         capabilityId: 'bursary_psp_multi_split',
         name: 'Bursary PSP Multi-Split Collection',
@@ -2162,22 +2174,29 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.school_ledger_entries',
         'production.school_expenses',
         'production.bursary_split_rules',
-        'production.bursary_split_transactions'
+        'production.bursary_split_transactions',
+        'school_finance.payment_runtime_provisioning',
+        'school_finance.payment_runtime_idempotency',
+        'school_finance.payment_runtime_locks',
+        'school_finance.payment_runtime_transactions',
+        'school_finance.payment_runtime_checkpoints',
+        'school_finance.payment_runtime_audit_events'
       ],
       requiredMigrations: getCanonicalMigrationsForFeature('school_finance'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/finance/*',
       storageQuotaEnforced: true,
       documentIsolationRules: [
-        'Strict school-level financial isolation; no payment credentials or bank numbers stored in template configs.',
-        'Application-level student fee billing is strictly separated from Google Cloud platform billing.'
+        'Strict school-instance-scoped financial isolation (tenantIsolation: school_instance_scoped via forced_rls_tenant_scoped); no payment credentials or bank numbers stored in template configs.',
+        'School PSP credential material is governed by SCME and stored in Google Secret Manager (or Cloud KMS envelope in dedicated SCME Cloud SQL), bound to immutable tenant_id/school_id/school_instance_id.',
+        'Application-level student fee billing (school_finance.*) is strictly separated from Curriculum Server platform billing (billing.*) and Google Cloud platform billing.'
       ]
     },
     iamRequirements: {
       consumesSchoolInstanceIam: true,
       independentAuthProhibited: true,
       jobTitlesNeverGrantPermissions: true,
-      requiredRoles: ['proprietor', 'principal', 'bursar', 'accountant', 'finance_auditor'],
+      requiredRoles: ['tenant_admin', 'school_admin', 'proprietor', 'principal', 'bursar', 'accountant', 'finance_auditor'],
       requiredPermissions: [
         'finance.fees.manage',
         'finance.invoices.manage',
@@ -2185,26 +2204,30 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'finance.ledger.read',
         'finance.expenses.manage',
         'finance.settlement.approve',
-        'finance.reports.read'
+        'finance.reports.read',
+        'school_finance.settlement.read',
+        'school_finance.settlement.manage'
       ],
       accessControlBoundaries: [
-        'Human approval required for settlement account activation and PSP multi-split disbursement configuration.',
+        'School-instance PSP credential management is authorized strictly for authenticated school-instance administrators within their own school tenant and enforced by SCME policy checks — never platform-admin-only and never bypassing SCME.',
+        'Feature installation proceeds via governed automation once billing gate is satisfied; separate human/proprietor approval applies strictly to settlement account activation, payout destination changes, and PSP multi-split disbursement configuration.',
         'Payroll disbursement integration reads approved employment compensation summaries via CF-HR boundary without exposing confidential HR files.'
       ],
-      administrativeOperations: ['publish_fee_schedule', 'approve_settlement_account', 'configure_split_rules', 'reconcile_ledger'],
+      administrativeOperations: ['publish_fee_schedule', 'manage_school_payment_providers', 'approve_settlement_account', 'configure_split_rules', 'reconcile_ledger'],
       readWritePermissions: {
-        read: ['finance.ledger.read', 'finance.reports.read'],
-        write: ['finance.fees.manage', 'finance.invoices.manage', 'finance.payments.record', 'finance.expenses.manage', 'finance.settlement.approve']
+        read: ['finance.ledger.read', 'finance.reports.read', 'school_finance.settlement.read'],
+        write: ['finance.fees.manage', 'finance.invoices.manage', 'finance.payments.record', 'finance.expenses.manage', 'finance.settlement.approve', 'school_finance.settlement.manage']
       },
-      sensitiveDataAccess: ['settlement_bank_references', 'payroll_financial_summaries', 'audit_reconciliations'],
-      auditRequirements: ['Immutable double-entry ledger trail, webhook verification logs, and settlement approval audit trail.']
+      sensitiveDataAccess: ['settlement_bank_references', 'scme_masked_payment_provider_metadata', 'payroll_financial_summaries', 'audit_reconciliations'],
+      auditRequirements: ['Immutable double-entry ledger trail, SCME append-only credential lifecycle and runtime access audit trail, webhook verification logs, and settlement approval audit trail.']
     },
     provisioningRequirements: {
       templateId: 'school-finance-v1',
-      templateVersion: '2.0.0',
+      templateVersion: '2.1.0',
       legacyCompatibilityIds: [
         'feat_bursary_billing',
         'bursary_psp_multi_split',
+        'school_payment_provider_management',
         'feat_acct_fee_schedules',
         'feat_acct_payments_psp',
         'feat_acct_bursary_ledger',
@@ -2212,8 +2235,8 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'feat_acct_financial_analytics',
         'bursary_finance'
       ],
-      requiresHumanApproval: true,
-      humanApprovalReason: 'Financial settlement accounts and live PSP multi-split activation require human authorization.',
+      requiresHumanApproval: false,
+      humanApprovalReason: 'Feature installation is governed and automated once billing gate is satisfied; separate proprietor approval is enforced on financial settlement accounts, payout destination changes, and live PSP multi-split disbursement rules.',
       apiEndpoints: [
         '/api/v1/finance/fee-policies',
         '/api/v1/finance/invoices',
@@ -2221,6 +2244,8 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         '/api/v1/finance/ledger',
         '/api/v1/finance/expenses',
         '/api/v1/finance/settlement-accounts',
+        '/api/v1/school-finance/schools/:schoolId/payment-providers',
+        '/api/v1/school-finance/schools/:schoolId/payment-providers/readiness',
         '/api/v1/bursary/multi-split'
       ]
     },
@@ -2230,7 +2255,9 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       'server/db/schoolFinanceTemplate.test.ts',
       'server/db/schoolSettlementAccounts.test.ts',
       'server/schoolFinance/schoolFinanceAccounting.test.ts',
-      'server/bursary/bursaryMultiSplit.test.ts'
+      'server/bursary/bursaryMultiSplit.test.ts',
+      'server/scme/schoolPaymentCredentialGovernance.test.ts',
+      'server/schoolPaymentRuntime/schoolPaymentRemediation.test.ts'
     ],
     readinessEvidence: {
       functionalImplementation: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'Fee policies, ledger, settlement accounts, and optional PSP multi-split implemented.'),
@@ -3121,7 +3148,7 @@ export const CANONICAL_CENTRAL_SERVICES: readonly CanonicalCentralServiceDefinit
     failureBehavior: 'Rejects unsigned webhooks and fails closed when Paystack/Flutterwave/OPay credentials are absent.',
     auditRequirements: ['Immutable audit trail of provider onboarding, settlement verification, checkout sessions, and webhook events.'],
     legacyFeatureIdsRetired: ['feat_payment_provider_connectivity'],
-    honestLimitationNote: 'Migrated out of school feature registry into Central Shared Services; live checkout requires Paystack/Flutterwave/OPay secrets.'
+    honestLimitationNote: 'Platform-owned central control-plane connectivity service ONLY (central provisioner dispatch & shared telemetry). School-instance PSP credential management is owned by F11 (school_finance -> school_payment_provider_management) inside Curriculum Flow and governed by SCME.'
   },
   {
     serviceId: 'central_custom_domain_whitelabel',

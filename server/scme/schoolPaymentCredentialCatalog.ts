@@ -1,4 +1,7 @@
-import type { SchoolPaymentProvider } from '../../packages/shared-types/src/apiContracts';
+import type {
+  SchoolPaymentCatalogProvider,
+  SchoolPaymentProvider
+} from '../../packages/shared-types/src/apiContracts';
 import type {
   MaskedCredentialFieldPreview,
   PaymentProviderEnvironment,
@@ -13,8 +16,18 @@ export const SUPPORTED_SCHOOL_PAYMENT_PROVIDERS: readonly SchoolPaymentProvider[
   'bank_transfer'
 ]);
 
+export const UNIMPLEMENTED_SCHOOL_PAYMENT_CATALOG_PROVIDERS: readonly Exclude<
+  SchoolPaymentCatalogProvider,
+  SchoolPaymentProvider
+>[] = Object.freeze(['monnify', 'remita', 'stripe', 'paypal']);
+
+export const ALL_SCHOOL_PAYMENT_CATALOG_PROVIDERS: readonly SchoolPaymentCatalogProvider[] = Object.freeze([
+  ...SUPPORTED_SCHOOL_PAYMENT_PROVIDERS,
+  ...UNIMPLEMENTED_SCHOOL_PAYMENT_CATALOG_PROVIDERS
+]);
+
 const LOCAL_ONLY_CONTROL_NOTICE =
-  'Suspending, revoking, or disconnecting stops credential use locally in SCME and Curriculum Server runtime workloads immediately. Provider-side key revocation is not performed automatically; revoke or rotate keys in your payment provider dashboard as well.';
+  'Suspending, revoking, or disconnecting stops credential use locally in SCME (and disables Secret Manager versions when brokered via Google Secret Manager) and blocks Curriculum Server runtime workloads immediately. Provider-side key revocation is not performed automatically; revoke or rotate keys in your payment provider dashboard as well.';
 
 export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
   Record<SchoolPaymentProvider, SchoolPaymentProviderCapabilityDeclaration>
@@ -22,14 +35,21 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
   paystack: {
     provider: 'paystack',
     displayName: 'Paystack',
+    adapterImplemented: true,
     supportedEnvironments: ['sandbox', 'live'],
+    supportsSandboxValidation: true,
+    supportsLivePaymentInitiation: true,
     supportsAutomatedConnectionVerification: true,
     supportsTransactionVerification: true,
     supportsSettlementVerification: true,
+    supportsReconciliation: true,
+    supportsRefunds: false,
     supportsWebhookSignatureVerification: true,
     supportsProviderSideSuspension: false,
     supportsProviderSideRevocation: false,
     localControlNotice: LOCAL_ONLY_CONTROL_NOTICE,
+    readinessNotice:
+      'Runtime adapter implemented for HTTPS health check, payment initiation, transaction/settlement verification, reconciliation, and HMAC-SHA512 webhook verification. Automated refunds are not implemented in the runtime adapter.',
     verificationMethodDescription:
       'Verifies API credentials against Paystack over HTTPS using the school secret key (test key for sandbox, live key for production).',
     fields: [
@@ -48,7 +68,7 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
         isSecret: true,
         required: true,
         placeholder: 'sk_test_... or sk_live_...',
-        helpText: 'Paystack secret API key. Encrypted with Cloud KMS envelope encryption in SCME.',
+        helpText: 'Paystack secret API key. Governed by SCME and stored via Google Secret Manager or Cloud KMS envelope encryption.',
         formatHint: 'Starts with sk_test_ (sandbox) or sk_live_ (live)'
       },
       {
@@ -66,20 +86,27 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
       isSecret: true,
       required: false,
       placeholder: 'Separate webhook signing secret',
-      helpText: 'Stored independently in SCME for HMAC-SHA512 x-paystack-signature verification.'
+      helpText: 'Stored independently under SCME governance for HMAC-SHA512 x-paystack-signature verification.'
     }
   },
   flutterwave: {
     provider: 'flutterwave',
     displayName: 'Flutterwave',
+    adapterImplemented: true,
     supportedEnvironments: ['sandbox', 'live'],
+    supportsSandboxValidation: true,
+    supportsLivePaymentInitiation: true,
     supportsAutomatedConnectionVerification: true,
     supportsTransactionVerification: true,
     supportsSettlementVerification: true,
+    supportsReconciliation: true,
+    supportsRefunds: false,
     supportsWebhookSignatureVerification: true,
     supportsProviderSideSuspension: false,
     supportsProviderSideRevocation: false,
     localControlNotice: LOCAL_ONLY_CONTROL_NOTICE,
+    readinessNotice:
+      'Runtime adapter implemented for HTTPS health check, payment initiation, transaction/settlement verification, reconciliation, and verif-hash webhook verification. Automated refunds are not implemented in the runtime adapter.',
     verificationMethodDescription:
       'Verifies API credentials against Flutterwave over HTTPS using the school secret key (test key for sandbox, live key for production).',
     fields: [
@@ -98,7 +125,7 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
         isSecret: true,
         required: true,
         placeholder: 'FLWSECK_TEST-... or FLWSECK-...',
-        helpText: 'Flutterwave secret API key. Encrypted with Cloud KMS envelope encryption in SCME.',
+        helpText: 'Flutterwave secret API key. Governed by SCME and stored via Google Secret Manager or Cloud KMS envelope encryption.',
         formatHint: 'Starts with FLWSECK_TEST- (sandbox) or FLWSECK- (live)'
       },
       {
@@ -124,20 +151,27 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
       isSecret: true,
       required: false,
       placeholder: 'Configured Flutterwave secret hash',
-      helpText: 'Stored independently in SCME to verify the verif-hash webhook header.'
+      helpText: 'Stored independently under SCME governance to verify the verif-hash webhook header.'
     }
   },
   opay: {
     provider: 'opay',
     displayName: 'OPay',
+    adapterImplemented: true,
     supportedEnvironments: ['sandbox', 'live'],
+    supportsSandboxValidation: true,
+    supportsLivePaymentInitiation: true,
     supportsAutomatedConnectionVerification: true,
     supportsTransactionVerification: true,
     supportsSettlementVerification: false,
+    supportsReconciliation: true,
+    supportsRefunds: false,
     supportsWebhookSignatureVerification: true,
     supportsProviderSideSuspension: false,
     supportsProviderSideRevocation: false,
     localControlNotice: LOCAL_ONLY_CONTROL_NOTICE,
+    readinessNotice:
+      'Runtime adapter implemented for HTTPS health check, transaction verification, reconciliation, and HMAC-SHA512 webhook verification. Automated settlement lookup and refunds are not implemented.',
     verificationMethodDescription:
       'Verifies OPay merchant credentials over HTTPS using merchantId, publicKey, and HMAC-SHA512 privateKey signing.',
     fields: [
@@ -163,7 +197,7 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
         isSecret: true,
         required: true,
         placeholder: 'OPAYPRV...',
-        helpText: 'OPay API private key for HMAC-SHA512 request signing. Encrypted in SCME.'
+        helpText: 'OPay API private key for HMAC-SHA512 request signing. Governed by SCME.'
       }
     ],
     webhookSecretField: {
@@ -172,20 +206,27 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
       isSecret: true,
       required: false,
       placeholder: 'OPay webhook secret',
-      helpText: 'Stored independently in SCME for OPay webhook signature verification.'
+      helpText: 'Stored independently under SCME governance for OPay webhook signature verification.'
     }
   },
   interswitch: {
     provider: 'interswitch',
     displayName: 'Interswitch',
+    adapterImplemented: true,
     supportedEnvironments: ['sandbox', 'live'],
+    supportsSandboxValidation: true,
+    supportsLivePaymentInitiation: true,
     supportsAutomatedConnectionVerification: true,
     supportsTransactionVerification: true,
     supportsSettlementVerification: false,
+    supportsReconciliation: true,
+    supportsRefunds: false,
     supportsWebhookSignatureVerification: true,
     supportsProviderSideSuspension: false,
     supportsProviderSideRevocation: false,
     localControlNotice: LOCAL_ONLY_CONTROL_NOTICE,
+    readinessNotice:
+      'Runtime adapter implemented for OAuth2 passport health check, transaction query, reconciliation, and HMAC-SHA512 webhook verification. Automated settlement lookup and refunds are not implemented.',
     verificationMethodDescription:
       'Verifies Interswitch OAuth2 client credentials over HTTPS (sandbox or live passport endpoint) with merchant code and pay item ID.',
     fields: [
@@ -219,7 +260,7 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
         isSecret: true,
         required: true,
         placeholder: 'Interswitch OAuth2 client secret',
-        helpText: 'Interswitch OAuth2 client secret. Encrypted with Cloud KMS envelope encryption in SCME.'
+        helpText: 'Interswitch OAuth2 client secret. Governed by SCME.'
       }
     ],
     webhookSecretField: {
@@ -228,21 +269,28 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
       isSecret: true,
       required: false,
       placeholder: 'Interswitch webhook signing secret',
-      helpText: 'Stored independently in SCME for HMAC-SHA512 webhook authentication.'
+      helpText: 'Stored independently under SCME governance for HMAC-SHA512 webhook authentication.'
     }
   },
   bank_transfer: {
     provider: 'bank_transfer',
     displayName: 'Bank Transfer (Settlement Account Reference)',
+    adapterImplemented: false,
     supportedEnvironments: ['sandbox', 'live'],
+    supportsSandboxValidation: false,
+    supportsLivePaymentInitiation: false,
     supportsAutomatedConnectionVerification: false,
     supportsTransactionVerification: false,
     supportsSettlementVerification: false,
+    supportsReconciliation: false,
+    supportsRefunds: false,
     supportsWebhookSignatureVerification: false,
     supportsProviderSideSuspension: false,
     supportsProviderSideRevocation: false,
     localControlNotice:
       'Bank transfer does not have a single universal automated bank verification API in this runtime. Automated provider verification is honestly marked unsupported; use manual/reconciled settlement workflows.',
+    readinessNotice:
+      'Reference-only settlement record. No automated provider verification, webhook, refund, or live payment initiation adapter exists for direct bank transfers.',
     verificationMethodDescription:
       'Automated provider API verification is not supported for direct bank transfers. Stored bank settlement details require out-of-band confirmation.',
     fields: [
@@ -282,18 +330,70 @@ export const SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
   }
 });
 
+function createUnimplementedProviderDeclaration(
+  provider: Exclude<SchoolPaymentCatalogProvider, SchoolPaymentProvider>,
+  displayName: string
+): SchoolPaymentProviderCapabilityDeclaration {
+  return {
+    provider,
+    displayName,
+    adapterImplemented: false,
+    supportedEnvironments: ['sandbox', 'live'],
+    supportsSandboxValidation: false,
+    supportsLivePaymentInitiation: false,
+    supportsAutomatedConnectionVerification: false,
+    supportsTransactionVerification: false,
+    supportsSettlementVerification: false,
+    supportsReconciliation: false,
+    supportsRefunds: false,
+    supportsWebhookSignatureVerification: false,
+    supportsProviderSideSuspension: false,
+    supportsProviderSideRevocation: false,
+    localControlNotice:
+      `${displayName} runtime adapter is not yet implemented in Curriculum Server. Credential installation and runtime activation are disabled until a verified provider adapter is shipped.`,
+    readinessNotice:
+      `Adapter not implemented. ${displayName} cannot be validated, activated, or used for live payments, webhooks, refunds, or reconciliation in this release.`,
+    verificationMethodDescription:
+      `No ${displayName} provider verification adapter is implemented in this release.`,
+    fields: []
+  };
+}
+
+export const FULL_SCHOOL_PAYMENT_PROVIDER_CATALOG: Readonly<
+  Record<SchoolPaymentCatalogProvider, SchoolPaymentProviderCapabilityDeclaration>
+> = Object.freeze({
+  ...SCHOOL_PAYMENT_PROVIDER_CATALOG,
+  monnify: createUnimplementedProviderDeclaration('monnify', 'Monnify'),
+  remita: createUnimplementedProviderDeclaration('remita', 'Remita'),
+  stripe: createUnimplementedProviderDeclaration('stripe', 'Stripe'),
+  paypal: createUnimplementedProviderDeclaration('paypal', 'PayPal')
+});
+
 export function listSchoolPaymentProviderCapabilities(): readonly SchoolPaymentProviderCapabilityDeclaration[] {
   return SUPPORTED_SCHOOL_PAYMENT_PROVIDERS.map(provider => SCHOOL_PAYMENT_PROVIDER_CATALOG[provider]);
 }
 
+export function listAllSchoolPaymentCatalogCapabilities(): readonly SchoolPaymentProviderCapabilityDeclaration[] {
+  return ALL_SCHOOL_PAYMENT_CATALOG_PROVIDERS.map(
+    provider => FULL_SCHOOL_PAYMENT_PROVIDER_CATALOG[provider]
+  );
+}
+
 export function getSchoolPaymentProviderCapability(
-  provider: SchoolPaymentProvider
+  provider: SchoolPaymentCatalogProvider
 ): SchoolPaymentProviderCapabilityDeclaration {
-  const entry = SCHOOL_PAYMENT_PROVIDER_CATALOG[provider];
+  const entry = FULL_SCHOOL_PAYMENT_PROVIDER_CATALOG[provider];
   if (!entry) {
     throw new Error(`Unsupported school payment provider '${String(provider)}'.`);
   }
   return entry;
+}
+
+export function isSupportedSchoolPaymentProvider(value: unknown): value is SchoolPaymentProvider {
+  return (
+    typeof value === 'string' &&
+    (SUPPORTED_SCHOOL_PAYMENT_PROVIDERS as readonly string[]).includes(value)
+  );
 }
 
 export interface ValidatedProviderCredentialPayload {

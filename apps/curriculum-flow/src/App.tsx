@@ -19,6 +19,7 @@ import { StudentRegistersTab } from '../../../src/components/StudentRegistersTab
 import { BiometricAttendanceTab } from '../../../src/components/BiometricAttendanceTab';
 import { AsamAdminDashboard } from '../../../src/components/AsamAdminDashboard';
 import { AccountManagementTab } from '../../../src/components/AccountManagementTab';
+import { SchoolPaymentProvidersPanel } from '../../../src/components/SchoolPaymentProvidersPanel';
 import { TeacherDashboardTab } from '../../../src/components/TeacherDashboardTab';
 import { TeacherPoolTab } from '../../../src/components/TeacherPoolTab';
 import { ClassGroupsTab } from '../../../src/components/ClassGroupsTab';
@@ -159,7 +160,7 @@ export const CurriculumFlowApp: React.FC<CurriculumFlowAppProps> = ({
   const [instanceFeatures, setInstanceFeatures] = useState<InstanceFeatureRecord[]>([]);
   const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>(INITIAL_TIMETABLE_SLOTS);
   const [remedialViewMode, setRemedialViewMode] = useState<'auto' | 'evidence' | 'engine'>('auto');
-  const [bursaryViewMode, setBursaryViewMode] = useState<'auto' | 'policies' | 'multi_split'>('auto');
+  const [bursaryViewMode, setBursaryViewMode] = useState<'auto' | 'policies' | 'multi_split' | 'payment_providers'>('auto');
   const [attendanceViewMode, setAttendanceViewMode] = useState<'asam_tdaa' | 'biometric_hardware'>('asam_tdaa');
 
   const authenticatedUser: AuthenticatedSessionClaims | null = authenticatedSchool?.authenticatedUser
@@ -893,44 +894,93 @@ const handleHash = () => {
               </div>
             )}
 
-            {activeTab === 'account_management' && (
-              <div className="space-y-4">
-                {instanceId && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setBursaryViewMode('multi_split')}
-                      className={`px-3 py-1.5 rounded-lg font-semibold ${
-                        (bursaryViewMode === 'multi_split' || (bursaryViewMode === 'auto' && isReusableFeatureActive('bursary_psp_multi_split')))
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      Bursary PSP Multi-Split Ledger
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBursaryViewMode('policies')}
-                      className={`px-3 py-1.5 rounded-lg font-semibold ${
-                        (bursaryViewMode === 'policies' || (bursaryViewMode === 'auto' && !isReusableFeatureActive('bursary_psp_multi_split')))
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      Fee Policies & Settlement Accounts
-                    </button>
-                  </div>
-                )}
-                {instanceId && (bursaryViewMode === 'multi_split' || (bursaryViewMode === 'auto' && isReusableFeatureActive('bursary_psp_multi_split'))) ? (
-                  <BursaryMultiSplitWorkspace
-                    instanceId={instanceId}
-                    schoolId={schoolId}
-                  />
-                ) : (
-                  <AccountManagementTab />
-                )}
-              </div>
-            )}
+            {activeTab === 'account_management' && (() => {
+              const canManagePaymentProviders =
+                currentUser.role === 'proprietor' ||
+                currentUser.role === 'principal' ||
+                currentUser.role === 'bursar_finance' ||
+                currentUser.role === 'ict_system_admin';
+              const paymentProviderFeature = instanceFeatures.find(
+                f => f.featureId === ('school_payment_provider_management' as ReusableFeatureId)
+              );
+              const paymentProviderFeatureState = paymentProviderFeature
+                ? paymentProviderFeature.entitled &&
+                  ['enabled', 'operational', 'degraded'].includes(paymentProviderFeature.lifecycleState)
+                  ? 'active'
+                  : paymentProviderFeature.lifecycleState === 'suspended'
+                    ? 'suspended'
+                    : 'not_installed'
+                : undefined;
+
+              const isMultiSplitActive =
+                bursaryViewMode === 'multi_split' ||
+                (bursaryViewMode === 'auto' && isReusableFeatureActive('bursary_psp_multi_split'));
+              const isPoliciesActive =
+                bursaryViewMode === 'policies' ||
+                (bursaryViewMode === 'auto' && !isReusableFeatureActive('bursary_psp_multi_split'));
+              const isProvidersActive = bursaryViewMode === 'payment_providers';
+
+              return (
+                <div className="space-y-4">
+                  {(instanceId || schoolId) && (
+                    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 text-xs">
+                      {instanceId && (
+                        <button
+                          type="button"
+                          onClick={() => setBursaryViewMode('multi_split')}
+                          className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                            isMultiSplitActive
+                              ? 'bg-emerald-700 text-white'
+                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          Bursary PSP Multi-Split Ledger
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setBursaryViewMode('policies')}
+                        className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                          isPoliciesActive
+                            ? 'bg-indigo-700 text-white'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        Fee Policies &amp; Settlement Accounts
+                      </button>
+                      {canManagePaymentProviders && schoolId && (
+                        <button
+                          type="button"
+                          onClick={() => setBursaryViewMode('payment_providers')}
+                          className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                            isProvidersActive
+                              ? 'bg-sky-700 text-white'
+                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          Payment Providers (SCME)
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {isProvidersActive && canManagePaymentProviders && schoolId ? (
+                    <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-slate-100">
+                      <SchoolPaymentProvidersPanel
+                        schoolId={schoolId}
+                        featureState={paymentProviderFeatureState}
+                      />
+                    </div>
+                  ) : instanceId && isMultiSplitActive ? (
+                    <BursaryMultiSplitWorkspace
+                      instanceId={instanceId}
+                      schoolId={schoolId}
+                    />
+                  ) : (
+                    <AccountManagementTab />
+                  )}
+                </div>
+              );
+            })()}
 
             {activeTab === 'teacher_dashboard' && (
               <TeacherDashboardTab

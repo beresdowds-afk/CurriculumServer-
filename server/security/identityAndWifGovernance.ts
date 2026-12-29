@@ -267,7 +267,7 @@ export const SCHOOL_PAYMENT_RUNTIME_LOGICAL_WORKLOAD_PATTERN = {
     'curriculum-payment-intake-*'
   ],
   leastPrivilegeBoundary:
-    'Resource-scoped secretmanager.versions.access on that school instance destination payment secret(s) only, logging.logWriter, and scoped invocation/persistence access for that school instance only. Zero infrastructure provisioning, IAM mutation, or cross-school access.'
+    'SCME-brokered credential retrieval only via short-lived signed workload assertions (<=120s, JTI replay-protected). Zero direct Google Secret Manager permissions on PSP secrets (SCME runtime is the sole Secret Manager broker), zero project-wide Secret Manager roles, logging.logWriter, and tenant-isolated school_finance.payment_runtime_* persistence only. Zero infrastructure provisioning, IAM mutation, or cross-school access.'
 } as const;
 
 export interface WifProviderPolicyInput {

@@ -1585,6 +1585,38 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     state: 'ready'
   },
   {
+    id: 'school_payment_provider_credentials',
+    description: 'School-instance-owned PSP credential installation, verification, activation, rotation, rollback, suspension, revocation, disconnection, and audit visibility governed by SCME with Google Secret Manager / Cloud KMS backend and dedicated per-school runtime workload isolation.',
+    routes: [
+      { method: 'GET', path: /^\/school-payment-credentials\/catalog$/i },
+      { method: 'GET', path: new RegExp(`^/school-payment-credentials/schools/${uuid}(?:/readiness|/audit|/${uuid})?$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/school-payment-credentials/schools/${uuid}$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/school-payment-credentials/schools/${uuid}/${uuid}/(?:verify|activate|rotate|rollback|suspend|revoke|disconnect)$`, 'i') },
+      { method: 'GET', path: new RegExp(`^/school-finance/schools/${uuid}/payment-providers(?:/readiness|/audit)?$`, 'i') }
+    ],
+    requiredRepositories: ['ScmeSchoolPaymentCredentialService', 'PostgresSchoolPaymentRuntimeStore', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 49, 109],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'school_admin_role_database_permission_and_scme_policy',
+      permissions: [
+        'school_finance.settlement.read',
+        'school_finance.settlement.manage'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/scme/schoolPaymentCredentialGovernance.test.ts',
+      'server/schoolPaymentRuntime/schoolPaymentRemediation.test.ts'
+    ],
+    readinessEvidence: [
+      'scme_policy_decision_point_and_secret_manager_broker',
+      'cross_tenant_and_arbitrary_secret_ref_denial_verified',
+      'durable_school_finance_runtime_store_pg_migration_109'
+    ],
+    state: 'ready'
+  },
+  {
     id: 'independent_logistics_extensions',
     description: 'Independent provisioning extensions for Gate Security handoff, Digital Library Central Storage quota, Boarding House night curfew roll-calls, and School Transport HMAC replay-protected telemetry & geofencing.',
     routes: [

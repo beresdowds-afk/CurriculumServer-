@@ -20,8 +20,10 @@ import path from 'node:path';
 import type { DatabasePool } from '../db/postgres';
 import { inTransaction } from '../db/postgres';
 
+import { STANDALONE_SCME_MIGRATION_MANIFEST } from '../../packages/shared-types/src/canonicalMigrationRegistry';
+
 export const SCME_MIGRATION_LEDGER_TABLE = 'control_plane.scme_schema_migrations';
-export const REQUIRED_STANDALONE_SCME_MIGRATIONS: readonly number[] = Object.freeze([1, 2, 3, 4, 5, 6]);
+export const REQUIRED_STANDALONE_SCME_MIGRATIONS: readonly number[] = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
 
 export interface ScmeMigrationFile {
   readonly version: number;
@@ -206,12 +208,29 @@ export function validateScmeMigrationChainStatic(
     'control_plane.scme_school_payment_credentials',
     'control_plane.scme_school_payment_credential_versions',
     'control_plane.scme_school_payment_webhook_secrets',
-    'control_plane.scme_school_payment_credential_audit'
+    'control_plane.scme_school_payment_credential_audit',
+    'control_plane.scme_school_payment_access_policies',
+    'control_plane.scme_school_payment_assertion_jti_replay'
   ];
   for (const table of requiredTables) {
     if (!combinedSql.includes(table)) {
       errors.push(`SCME standalone migration chain is missing table definition for '${table}'.`);
     }
+  }
+
+  // Reconcile disk SCME migrations against STANDALONE_SCME_MIGRATION_MANIFEST
+  for (const entry of STANDALONE_SCME_MIGRATION_MANIFEST) {
+    const matched = files.find((f) => f.version === entry.version);
+    if (!matched) {
+      errors.push(`Standalone SCME manifest entry v${entry.version} (${entry.filename}) is missing on disk.`);
+    } else if (matched.filename !== entry.filename) {
+      errors.push(`Standalone SCME manifest filename mismatch at v${entry.version}: expected '${entry.filename}', found '${matched.filename}'.`);
+    }
+  }
+  if (files.length !== STANDALONE_SCME_MIGRATION_MANIFEST.length) {
+    errors.push(
+      `Standalone SCME migration count (${files.length}) diverges from STANDALONE_SCME_MIGRATION_MANIFEST (${STANDALONE_SCME_MIGRATION_MANIFEST.length}).`
+    );
   }
 
   return {

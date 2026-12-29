@@ -56,7 +56,8 @@ const CAPABILITY_BY_FEATURE: Readonly<Record<RemediatedFeatureId, string[]>> = {
   feat_bursary_billing: [
     'school_finance_fee_policies',
     'school_finance_settlement_account_requests',
-    'school_finance_accounting'
+    'school_finance_accounting',
+    'school_payment_provider_credentials'
   ],
   feat_logistics_gate_security: ['campus_logistics', 'independent_logistics_extensions'],
   feat_logistics_elibrary: ['campus_logistics', 'independent_logistics_extensions'],

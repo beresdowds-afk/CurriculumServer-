@@ -940,15 +940,15 @@ test('Scenario 45: HTTP POST /api/v1/cfipre/readiness/suites/evaluate validates 
   assert.equal(dbQueryCount, 0);
 });
 
-test('Scenario 46: Historical migrations 001–090 plus additive 091–108 are 100% present on disk and registered with zero gaps', () => {
+test('Scenario 46: Historical migrations 001–090 plus additive 091–109 are 100% present on disk and registered with zero gaps', () => {
   const migrationsDir = path.resolve(process.cwd(), 'src/db/migrations');
   const files = fs
     .readdirSync(migrationsDir)
     .filter(f => /^\d{3}_.*\.sql$/.test(f))
     .sort();
-  assert.equal(files.length, 108);
-  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 108);
-  for (let v = 1; v <= 108; v += 1) {
+  assert.equal(files.length, 109);
+  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 109);
+  for (let v = 1; v <= 109; v += 1) {
     const entry = CANONICAL_MIGRATION_REGISTRY.find(m => m.version === v);
     assert.ok(entry, `Missing registry entry for migration ${v}`);
     assert.ok(files.includes(entry.filename), `Missing disk SQL file ${entry.filename}`);

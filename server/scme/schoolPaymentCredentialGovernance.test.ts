@@ -871,7 +871,15 @@ test('12-16: Reusable runtime Job fetches credentials ONLY via SCME; fails close
   await scmeService.revokeConfiguration(actorA, installed.config.credentialId, {
     reason: 'Post-incident revocation'
   });
-  const afterRevokeReq = buildRequest({ scmeWorkloadAssertion: assertion.assertionToken });
+  const freshAfterRevokeAssertion = runtimeProvisioning.issueRuntimeWorkloadAssertion({
+    schoolInstanceId: INSTANCE_A,
+    environment: 'live',
+    provider: 'paystack',
+    operation: 'verify_transaction'
+  });
+  const afterRevokeReq = buildRequest({
+    scmeWorkloadAssertion: freshAfterRevokeAssertion.assertionToken
+  });
   await assert.rejects(
     () =>
       runSchoolPaymentRuntimeJob(

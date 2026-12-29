@@ -2,14 +2,21 @@
 # Logical Workload: school-payment-provider-runtime
 # Build Source:     apps/school-payment-provider-runtime/Dockerfile (npm run build:school-payment-runtime)
 #
-# IMPORTANT ISOLATION RULES:
+# IMPORTANT ISOLATION & SCME CREDENTIAL BROKER RULES:
 #   1. Deploy ONE dedicated Cloud Run Job and ONE dedicated runtime service account
 #      per school instance. NEVER reuse a single service account across schools.
 #   2. NEVER use payment-prov-job-runtime, payment-prov-deployer, backend-runtime,
 #      curriculum-ci-deployer, or legacy vertex-express.
 #   3. NEVER mount or inject PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY into this job.
-#   4. Grant secretmanager.versions.access ONLY on that school's exact destination
-#      secret (curriculum-payment-<TENANT_UUID>-<PROVIDER>-<HASH>), NEVER intake secrets.
+#   4. PREFERRED SCME-BROKERED SECRET ACCESS MODEL:
+#      - Google Secret Manager stores protected school PSP credentials (`curriculum-payment-*`).
+#      - ONLY SCME runtime (`scme-runtime@...`) holds Secret Manager access on school PSP
+#        secrets and mediates every read/write/rotate/disable after 10-factor policy evaluation.
+#      - This per-school runtime job holds ZERO direct Google Secret Manager IAM permissions
+#        on PSP payment secrets (and ZERO project-wide Secret Manager roles); it authenticates
+#        to SCME using short-lived signed workload assertions (<= 120s, JTI replay-protected).
+#      - Runtime persistence targets `school_finance.payment_runtime_*` (Migration 109) on the
+#        shared/central PostgreSQL database with FORCE RLS (no dedicated Cloud SQL DB per school).
 #   5. Pin an immutable @sha256: digest built via governed Cloud Build before deployment.
 apiVersion: run.googleapis.com/v2
 kind: Job

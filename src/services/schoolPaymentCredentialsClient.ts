@@ -4,6 +4,7 @@ import type {
   PaymentProviderEnvironment,
   RollbackSchoolPaymentCredentialRequest,
   RotateSchoolPaymentCredentialRequest,
+  SchoolPaymentFeatureInstallationState,
   SchoolPaymentCredentialAuditEntry,
   SchoolPaymentLifecycleActionResult,
   SchoolPaymentProviderCapabilityDeclaration,
@@ -12,17 +13,49 @@ import type {
 } from '../../packages/shared-types/src/schoolPaymentCredentials';
 import { unifiedApiClient } from './unifiedApiClient';
 
+export interface SchoolPaymentStorageGovernanceInfo {
+  readonly storageBackend: string;
+  readonly secretManagerBrokeredByScme: boolean;
+  readonly gcpProjectId: string | null;
+}
+
+export interface SchoolPaymentProviderReadinessResponse {
+  readonly featureKey: 'school_payment_provider_management';
+  readonly parentFeatureKey: 'school_finance';
+  readonly ownerApplicationId: 'app_curriculum_flow';
+  readonly schoolId: string;
+  readonly schoolInstanceId: string;
+  readonly featureState: SchoolPaymentFeatureInstallationState;
+  readonly enabled: boolean;
+  readonly reason: string | null;
+  readonly storageGovernance: SchoolPaymentStorageGovernanceInfo;
+  readonly supportedProviders: SchoolPaymentProviderCapabilityDeclaration[];
+  readonly allProviders: SchoolPaymentProviderCapabilityDeclaration[];
+  readonly separationNotice: string;
+}
+
 function schoolBase(schoolId: string): string {
   return `/api/v1/school-payment-credentials/schools/${encodeURIComponent(schoolId)}`;
 }
 
 export const schoolPaymentCredentialsClient = {
+  async getReadiness(schoolId: string): Promise<SchoolPaymentProviderReadinessResponse> {
+    const response = await unifiedApiClient.requestAuthenticatedSchoolFlow<{
+      data: SchoolPaymentProviderReadinessResponse;
+    }>(`${schoolBase(schoolId)}/readiness`);
+    return response.data;
+  },
+
   async listSchoolConfigs(
     schoolId: string,
     options?: { environment?: PaymentProviderEnvironment; includeDisconnected?: boolean }
   ): Promise<{
     data: SchoolPaymentProviderConfigSummary[];
     providers: SchoolPaymentProviderCapabilityDeclaration[];
+    allProviders?: SchoolPaymentProviderCapabilityDeclaration[];
+    featureState?: SchoolPaymentFeatureInstallationState;
+    featureEnabled?: boolean;
+    storageGovernance?: SchoolPaymentStorageGovernanceInfo;
   }> {
     const query = new URLSearchParams();
     if (options?.environment) query.set('environment', options.environment);
@@ -31,6 +64,10 @@ export const schoolPaymentCredentialsClient = {
     return unifiedApiClient.requestAuthenticatedSchoolFlow<{
       data: SchoolPaymentProviderConfigSummary[];
       providers: SchoolPaymentProviderCapabilityDeclaration[];
+      allProviders?: SchoolPaymentProviderCapabilityDeclaration[];
+      featureState?: SchoolPaymentFeatureInstallationState;
+      featureEnabled?: boolean;
+      storageGovernance?: SchoolPaymentStorageGovernanceInfo;
     }>(`${schoolBase(schoolId)}${qs ? `?${qs}` : ''}`);
   },
 
