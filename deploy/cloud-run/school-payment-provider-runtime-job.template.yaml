@@ -1,0 +1,56 @@
+# STATUS: TEMPLATE ONLY — UNPROVISIONED — DO NOT APPLY AS-IS
+# Logical Workload: school-payment-provider-runtime
+# Build Source:     apps/school-payment-provider-runtime/Dockerfile (npm run build:school-payment-runtime)
+#
+# IMPORTANT ISOLATION RULES:
+#   1. Deploy ONE dedicated Cloud Run Job and ONE dedicated runtime service account
+#      per school instance. NEVER reuse a single service account across schools.
+#   2. NEVER use payment-prov-job-runtime, payment-prov-deployer, backend-runtime,
+#      curriculum-ci-deployer, or legacy vertex-express.
+#   3. NEVER mount or inject PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY into this job.
+#   4. Grant secretmanager.versions.access ONLY on that school's exact destination
+#      secret (curriculum-payment-<TENANT_UUID>-<PROVIDER>-<HASH>), NEVER intake secrets.
+#   5. Pin an immutable @sha256: digest built via governed Cloud Build before deployment.
+apiVersion: run.googleapis.com/v2
+kind: Job
+metadata:
+  name: school-pay-rt-<SCHOOL_SLUG>
+  labels:
+    app: curriculum-flow-school-instance
+    component: school-payment-provider-runtime
+    school-instance: <SCHOOL_INSTANCE_ID>
+    managed-by: cs-iime
+spec:
+  template:
+    template:
+      serviceAccount: <SCHOOL_RUNTIME_SA_EMAIL>
+      maxRetries: 2
+      timeout: 300s
+      containers:
+        - image: europe-west1-docker.pkg.dev/<PROJECT_ID>/curriculum-registry/school-payment-provider-runtime@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+          env:
+            - name: GCP_PROJECT_ID
+              value: <PROJECT_ID>
+            - name: GCP_REGION
+              value: europe-west1
+            - name: SCHOOL_TENANT_ID
+              value: <SCHOOL_TENANT_UUID>
+            - name: SCHOOL_ID
+              value: <SCHOOL_UUID>
+            - name: SCHOOL_INSTANCE_ID
+              value: <SCHOOL_INSTANCE_ID>
+            - name: SCHOOL_RUNTIME_SA_EMAIL
+              value: <SCHOOL_RUNTIME_SA_EMAIL>
+            - name: TIMEOUT_MS
+              value: "10000"
+            - name: BATCH_SIZE
+              value: "25"
+            - name: SCHOOL_PAYMENT_RUNTIME_AUTH_SECRET
+              valueSource:
+                secretKeyRef:
+                  secret: school-pay-auth-<SCHOOL_SLUG>
+                  version: latest
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi

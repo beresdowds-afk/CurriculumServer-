@@ -435,6 +435,53 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
   }
 ];
 
+/**
+ * Parameterized least-privilege IAM template for future per-school provisioning
+ * of the reusable `school-payment-provider-runtime` Cloud Run Job.
+ *
+ * Intentionally NOT instantiated inside `IAM_GRANT_SPECIFICATIONS` because no
+ * live per-school service account is provisioned by this repository change and
+ * a single shared service account across schools is prohibited.
+ */
+export const SCHOOL_PAYMENT_RUNTIME_PER_SCHOOL_IAM_TEMPLATE = {
+  logicalWorkload: 'school-payment-provider-runtime',
+  status: 'TEMPLATE_ONLY_UNPROVISIONED',
+  serviceAccountPattern: `pay-rt-<school-slug>@<school-or-platform-project-id>.iam.gserviceaccount.com`,
+  requiredResourceScopedGrants: [
+    {
+      role: 'roles/secretmanager.secretAccessor',
+      resourceScope: 'projects/<PROJECT_ID>/secrets/curriculum-payment-<TENANT_UUID>-<PROVIDER>-<HASH>',
+      note: 'Destination secret ONLY. Never grant on curriculum-payment-intake-* or PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY, and never project-wide.'
+    },
+    {
+      role: 'roles/secretmanager.secretAccessor',
+      resourceScope: 'projects/<PROJECT_ID>/secrets/school-pay-auth-<SCHOOL_SLUG>',
+      note: 'Dedicated short-lived runtime execution authorization secret for this school instance only.'
+    },
+    {
+      role: 'roles/logging.logWriter',
+      resourceScope: 'projects/<PROJECT_ID>',
+      note: 'Structured secret-redacted operational audit logging.'
+    }
+  ],
+  prohibitedRoles: [
+    'roles/owner',
+    'roles/editor',
+    'roles/iam.securityAdmin',
+    'roles/iam.serviceAccountUser',
+    'roles/run.admin',
+    'roles/secretmanager.admin',
+    'roles/cloudsql.admin',
+    'roles/cloudkms.cryptoKeyEncrypterDecrypter'
+  ],
+  prohibitedSharedIdentities: [
+    `payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    `payment-prov-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    `curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    `backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`
+  ]
+} as const;
+
 export function getIamGrantsForPrincipal(
   principalEmailOrMember: string,
   grants: readonly IamGrantSpecification[] = IAM_GRANT_SPECIFICATIONS

@@ -120,6 +120,11 @@ import {
 import { createProductionPrivilegedMfaVerifier } from './server/security/privilegedMfaAssurance';
 import { AuthorizationRepository } from './server/authorization/authorizationRepository';
 import { createSchoolFinanceRouter } from './server/db/schoolFinanceRoutes';
+import { createSchoolPaymentCredentialsRouter } from './server/schoolPaymentRuntime/schoolPaymentCredentialsRoutes';
+import {
+  PostgresScmeSchoolPaymentCredentialRepository,
+  ScmeSchoolPaymentCredentialService
+} from './server/scme/schoolPaymentCredentialService';
 import { createAuthorizationMiddleware, resolveRequestClientIp } from './server/authorization/middleware';
 import { PERMISSIONS, PLATFORM_ADMIN_ROLE } from './server/authorization/permissions';
 import {
@@ -10173,6 +10178,26 @@ app.use(
     getPool: () => getOptionalPool() ?? null,
     authorizationMiddleware,
     scmeService: embeddedScmeService
+  })
+);
+
+let cachedSchoolPaymentCredentialService: ScmeSchoolPaymentCredentialService | null = null;
+app.use(
+  '/api/v1',
+  createSchoolPaymentCredentialsRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    getCredentialService: () => {
+      if (cachedSchoolPaymentCredentialService) return cachedSchoolPaymentCredentialService;
+      const pool = getOptionalPool();
+      if (!embeddedScmeService || !pool) return null;
+      cachedSchoolPaymentCredentialService = new ScmeSchoolPaymentCredentialService({
+        repository: new PostgresScmeSchoolPaymentCredentialRepository(pool),
+        encryptionProvider: embeddedScmeService.encryptionProvider,
+        requireKmsEnvelope: process.env.NODE_ENV === 'production'
+      });
+      return cachedSchoolPaymentCredentialService;
+    }
   })
 );
 

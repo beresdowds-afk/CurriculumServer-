@@ -21,7 +21,7 @@ import type { DatabasePool } from '../db/postgres';
 import { inTransaction } from '../db/postgres';
 
 export const SCME_MIGRATION_LEDGER_TABLE = 'control_plane.scme_schema_migrations';
-export const REQUIRED_STANDALONE_SCME_MIGRATIONS: readonly number[] = Object.freeze([1, 2, 3, 4, 5]);
+export const REQUIRED_STANDALONE_SCME_MIGRATIONS: readonly number[] = Object.freeze([1, 2, 3, 4, 5, 6]);
 
 export interface ScmeMigrationFile {
   readonly version: number;
@@ -202,7 +202,11 @@ export function validateScmeMigrationChainStatic(
     'control_plane.scme_access_events',
     'control_plane.scme_encrypted_envelopes',
     'control_plane.scme_persistence_outbox',
-    'control_plane.scme_dependency_access_dedup'
+    'control_plane.scme_dependency_access_dedup',
+    'control_plane.scme_school_payment_credentials',
+    'control_plane.scme_school_payment_credential_versions',
+    'control_plane.scme_school_payment_webhook_secrets',
+    'control_plane.scme_school_payment_credential_audit'
   ];
   for (const table of requiredTables) {
     if (!combinedSql.includes(table)) {

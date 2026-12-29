@@ -6,6 +6,7 @@ import type {
   FeePolicyRecord
 } from '../../packages/shared-types/src/schoolFinance';
 import { SchoolSettlementAccounts } from './SchoolSettlementAccounts';
+import { SchoolPaymentProvidersPanel } from './SchoolPaymentProvidersPanel';
 
 const schoolsEndpoint = '/api/v1/school-finance/schools';
 
@@ -368,6 +369,7 @@ export const AccountManagementTab: React.FC = () => {
         </div>
       </form>
       <SchoolSettlementAccounts key={schoolId} schoolId={schoolId} />
+      <SchoolPaymentProvidersPanel key={`providers-${schoolId}`} schoolId={schoolId} />
       </>}
     </section>
   );

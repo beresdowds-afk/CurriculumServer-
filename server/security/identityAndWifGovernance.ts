@@ -232,6 +232,44 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
   }
 ];
 
+/**
+ * Logical workload identity specification for the reusable per-school payment
+ * provider runtime job.
+ *
+ * Intentionally NOT listed as a single shared service account inside
+ * `PRODUCTION_IDENTITY_OWNERSHIP_MATRIX`: every school instance MUST receive
+ * its own dedicated runtime service account implementing this logical role.
+ */
+export const SCHOOL_PAYMENT_RUNTIME_LOGICAL_WORKLOAD_PATTERN = {
+  logicalWorkload: 'school-payment-provider-runtime',
+  identityModel: 'one_dedicated_service_account_per_school_instance',
+  sharedAcrossSchoolsAllowed: false,
+  templateManifestPath: 'deploy/cloud-run/school-payment-provider-runtime-job.template.yaml',
+  buildDockerfilePath: 'apps/school-payment-provider-runtime/Dockerfile',
+  distinctFromWorkloads: [
+    'curriculum-billing-payments',
+    'curriculum-payment-provider-provisioner'
+  ],
+  forbiddenServiceAccounts: [
+    `payment-prov-job-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+    `payment-prov-deployer@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+    `payment-provider-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+    CANONICAL_DEPLOYER_SA,
+    CANONICAL_VALIDATION_SA,
+    CANONICAL_BACKEND_SA,
+    CANONICAL_CS_FRONTEND_SA,
+    CANONICAL_CF_FRONTEND_SA,
+    CANONICAL_SCME_RUNTIME_SA,
+    LEGACY_VERTEX_EXPRESS_SA
+  ],
+  forbiddenSecrets: [
+    'PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY',
+    'curriculum-payment-intake-*'
+  ],
+  leastPrivilegeBoundary:
+    'Resource-scoped secretmanager.versions.access on that school instance destination payment secret(s) only, logging.logWriter, and scoped invocation/persistence access for that school instance only. Zero infrastructure provisioning, IAM mutation, or cross-school access.'
+} as const;
+
 export interface WifProviderPolicyInput {
   poolState: string;
   providerState: string;
