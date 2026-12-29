@@ -1,12 +1,15 @@
 # School Payment Provider Provisioning
 
+> **Phase 4 Retirement Notice:** The legacy Phase 4 files (`server/paymentProviderProvisioning.ts`, `server/paymentProviderProvisioning.test.ts`, and `deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml`) have been retired.
+> - Shared keyless GCP Workload Identity and tenant-scoped Secret Manager helpers now live in `server/security/googleRuntimeAuth.ts`.
+> - Central provider onboarding contract types and verification orchestration now live in `server/paymentConnectivity/providerOnboardingContract.ts` (tested in `server/paymentConnectivity/paymentConnectivity.test.ts`).
+> - Per-school payment runtime Cloud Run Job lifecycle management is now owned by the dedicated `school-instance-payment-provisioning` service (`docs/architecture/SCHOOL_INSTANCE_PAYMENT_PROVISIONING_SERVICE.md`), while SCME governs school PSP credentials.
+
 ## Trust boundaries
 
-CIPA coordinates this job only after PIAM has approved the provider operation.
-The job runtime is `payment-provider-provisioner-runtime`; infrastructure
-deployment remains the responsibility of `infrastructure-deployer`. The
-Cloud Run Job specification is
-`deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml`.
+CIPA coordinates central provider onboarding only after PIAM has approved the provider operation.
+The protected central job runtime identity is `payment-prov-job-runtime` (its legacy Phase 4 YAML manifest `deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml` has been retired); infrastructure
+deployment remains governed through Google Cloud Build and CS-IIME.
 
 The shared `SchoolPaymentProviderProvisioningContract` binds a request to one
 tenant, school, provider, operation, PIAM approval, and tenant-specific Secret
@@ -51,13 +54,14 @@ settlement are not implemented. School collection must remain disabled until
 those controls and the remaining acceptance requirements are independently
 verified.
 
-The orchestration, contract validation, tenant-scoped Secret Manager access,
-authenticated billing client, and adapter interface are implemented in
-`server/paymentProviderProvisioning.ts`. The five provider choices are
+The shared GCP Workload Identity token provider and tenant-scoped Secret Manager client live in
+`server/security/googleRuntimeAuth.ts`, and the provider onboarding contract validation,
+authenticated billing client, and adapter interface live in
+`server/paymentConnectivity/providerOnboardingContract.ts` (replacing the retired Phase 4
+`server/paymentProviderProvisioning.ts`). The five provider choices are
 Paystack, Flutterwave, OPay, Interswitch, and approved bank-transfer providers.
-The CIPA dispatch/signing path and the production job image entrypoint are not
-wired in this repository yet; the Cloud Run YAML is a deployment specification,
-not a ready-to-deploy image.
+Per-school payment runtime Cloud Run Job lifecycle provisioning is handled separately by
+`apps/school-instance-payment-provisioning/server.ts` (`server/schoolPaymentProvisioning/*`).
 
 Live provider connectors are **not configured**. Merchant registration and
 linking APIs, required KYC/PIAM evidence, settlement verification, webhook
@@ -179,7 +183,9 @@ merchant actions in the authoritative PIAM workflow.
 
 ## Acceptance and rollout gate
 
-The tests in `server/paymentProviderProvisioning.test.ts` cover signature
+The tests in `server/paymentConnectivity/paymentConnectivity.test.ts` and
+`server/schoolPaymentProvisioning/schoolInstancePaymentProvisioning.test.ts` (replacing the retired
+Phase 4 `server/paymentProviderProvisioning.test.ts`) cover signature
 rejection, tenant isolation, missing-adapter fail-closed behavior,
 tenant-specific secret naming, and Secret Manager request encoding through a
 test transport. They do not simulate provider success or exercise a live GCP

@@ -141,7 +141,7 @@ gcloud builds triggers create github \
   --branch-pattern="^main$" \
   --build-config="deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml" \
   --service-account="${DEPLOYER_SA}" \
-  --included-files="apps/scme/**,server/scme/**,server/authorization/**,server/db/**,server/paymentProviderProvisioning.ts,server/storageAndDatabaseManager.ts,server/tenantTokenService.ts,packages/**,src/db/migrations/**,src/services/tamperEvidentAuditService.ts,scripts/verify-migrations-static.ts,scripts/cloudbuild/validationHelpers.ts,scripts/cloudbuild/deploymentHelpers.ts,package.json,package-lock.json,tsconfig.json,.dockerignore,deploy/cloud-run/curriculum-scme-service.yaml,deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml" \
+  --included-files="apps/scme/**,server/scme/**,server/authorization/**,server/db/**,server/security/googleRuntimeAuth.ts,server/storageAndDatabaseManager.ts,server/tenantTokenService.ts,packages/**,src/db/migrations/**,src/services/tamperEvidentAuditService.ts,scripts/verify-migrations-static.ts,scripts/cloudbuild/validationHelpers.ts,scripts/cloudbuild/deploymentHelpers.ts,package.json,package-lock.json,tsconfig.json,.dockerignore,deploy/cloud-run/curriculum-scme-service.yaml,deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml" \
   --ignored-files="docs/**" \
   --substitutions="_EXECUTE_DEPLOY=true,_TRIGGER_CONTEXT=main_branch"
 ```

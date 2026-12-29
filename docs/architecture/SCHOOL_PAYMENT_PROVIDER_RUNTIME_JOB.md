@@ -14,7 +14,8 @@ Curriculum Server maintains three strictly separated payment workloads:
 | Workload | Purpose | Code / Build Artifact | Runtime Identity |
 | --- | --- | --- | --- |
 | **Curriculum Billing Payments** | Platform-level subscriptions, invoices, and payments from schools to Curriculum Server | `server/billingPaymentsServer.ts`, `server/billingPaymentsProviders.ts`, `dist/billing-payments.cjs` | `billing-payments-runtime` |
-| **Curriculum Payment Provider Provisioner Job** | Central control-plane onboarding, credential rotation, suspension, revocation, and health verification of school provider accounts | `server/paymentProviderProvisionerJob.ts`, `server/paymentProviderProvisioning.ts`, `apps/payment-provider-provisioner/Dockerfile`, `dist/payment-provisioner.mjs` | Deployer: `payment-prov-deployer`<br>Runtime: `payment-prov-job-runtime` |
+| **Curriculum Payment Provider Provisioner Job** | Central control-plane onboarding, credential rotation, suspension, revocation, and health verification of school provider accounts | `server/paymentProviderProvisionerJob.ts`, `server/paymentConnectivity/providerOnboardingContract.ts`, `apps/payment-provider-provisioner/Dockerfile`, `dist/payment-provisioner.mjs` | Deployer: `payment-prov-deployer`<br>Runtime: `payment-prov-job-runtime` |
+| **School Instance Payment Provisioning Service** | Creates, configures, updates, suspends, resumes, and manages per-school payment runtime Cloud Run Jobs | `apps/school-instance-payment-provisioning/server.ts`, `server/schoolPaymentProvisioning/*`, `deploy/cloud-run/school-instance-payment-provisioning-service.yaml` | Deployer: `school-payment-deployer`<br>Runtime: `school-payment-provisioner` |
 | **School Payment Provider Runtime Job** *(this module)* | Reusable ongoing per-school payment operations (verification, status sync, safe retry check, reconciliation, health check) | `server/schoolPaymentRuntime/*`, `apps/school-payment-provider-runtime/Dockerfile`, `dist/school-payment-runtime.mjs` | Logical role: `school-payment-provider-runtime`<br>**Unique dedicated Google service account per school instance** |
 
 The School Payment Provider Runtime Job MUST NOT:
@@ -107,7 +108,7 @@ The existing `payment-provider-runtime` / `payment-prov-job-runtime` identities 
 
 ## 7. Secret Access Model
 
-- Reuses `GoogleRuntimeTokenProvider` and `GoogleSecretManager` from `server/paymentProviderProvisioning.ts` (zero duplicate Secret Manager client).
+- Reuses `GoogleRuntimeTokenProvider` and `GoogleSecretManager` from `server/security/googleRuntimeAuth.ts` (zero duplicate Secret Manager client; extracted during Phase 4 retirement of `server/paymentProviderProvisioning.ts`).
 - Reads destination secrets strictly by pinned version reference on every execution.
 - Rotated credentials take effect on the next job execution without code changes or redeployment.
 - All logs, audit events, and error messages pass through `redactSecrets()` to remove raw credential values, Bearer/Basic headers, and known provider secret key prefixes.

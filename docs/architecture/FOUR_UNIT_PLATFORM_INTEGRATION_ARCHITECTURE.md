@@ -57,7 +57,7 @@ Every component below is classified strictly by verified repository evidence (no
 | 14 | Project Factory (`server/csiime/projectProvisioningWorkflow.ts`) | **CS-IIME governed project creation workflow** | **Retain under CS-IIME + PIAM human approval gate** — never triggered for shared instances. |
 | 15 | Infrastructure Deployer | **Cloud Build + CS-IIME adapters** | **Authoritative via Cloud Build & CS-IIME** — GitHub Actions is NOT a production deployment authority. |
 | 16 | Domain Manager (`server/domains/customDomainService.ts`) | **Authoritative Custom Domain Service** | **Retain & verified during activation**. |
-| 17 | Payment Provider Provisioner (`server/paymentProviderProvisioning.ts`) | **Privileged PSP onboarding service** | **Retain under PIAM human approval gate**. |
+| 17 | Payment Provider Provisioning (`server/paymentConnectivity/providerOnboardingContract.ts`, `apps/school-instance-payment-provisioning/server.ts`, `server/security/googleRuntimeAuth.ts`) | **Separated PSP onboarding & per-school payment runtime provisioning** (legacy Phase 4 `server/paymentProviderProvisioning.ts`, `server/paymentProviderProvisioning.test.ts`, and `deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml` retired) | **Retain under PIAM human approval gate & strict 5-workload separation** (`school-instance-payment-provisioning`, `school-payment-provider-runtime`, central `curriculum-payment-provider-provisioner`, `curriculum-billing-payments`, and `curriculum-scme`). |
 
 ---
 
