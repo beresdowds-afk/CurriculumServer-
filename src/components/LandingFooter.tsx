@@ -224,6 +224,11 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                   )}
                 </li>
                 <li>
+                  <a href="#teachers-suite" className="hover:text-white">
+                    Teachers Suite
+                  </a>
+                </li>
+                <li>
                   <a href="#products" className="hover:text-white">
                     CBT Exam Engine
                   </a>
@@ -435,6 +440,11 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                 <li>
                   <a href="#features" className="hover:text-white">
                     Features
+                  </a>
+                </li>
+                <li>
+                  <a href="#teachers-suite" className="hover:text-white">
+                    Teachers Suite
                   </a>
                 </li>
                 <li>

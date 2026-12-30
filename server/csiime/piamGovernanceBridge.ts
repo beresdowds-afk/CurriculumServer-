@@ -78,6 +78,7 @@ export interface PiamAuthorizationEvaluationInput {
   readonly planHash: string;
   readonly policyVersion: string;
   readonly destructive?: boolean;
+  readonly recoveryStrategy?: string | null;
   readonly cloudRunIsolation?: CloudRunIsolation | null;
   readonly databaseIsolation?: DatabaseIsolation | null;
   readonly ownershipScope?: 'shared_platform' | 'tenant_dedicated' | null;
@@ -290,29 +291,39 @@ export class CsIimePiamGovernanceAdapter {
       }
     }
 
-    // 7. Risk-based authorization via existing PIAM_OPERATION_RISK_POLICY
+    // 7. Scope-first risk-based authorization via existing PIAM_OPERATION_RISK_POLICY.
+    //    Verified shared-platform operations (including governed privileged/IAM/WIF and
+    //    destructive operations with an explicit recoveryStrategy) may execute under
+    //    independent automated PIAM + governed Cloud Build safeguards; standalone school
+    //    provisioning and unknown/ambiguous scopes ALWAYS require independent human approval.
+    const destructiveHasRecovery = !input.destructive || Boolean((input.recoveryStrategy ?? '').trim());
+    if (input.destructive && !destructiveHasRecovery && input.ownershipScope === 'shared_platform') {
+      reasons.push(
+        'RECOVERY_STRATEGY_REQUIRED: Destructive shared-platform operations must declare a recoveryStrategy before automated PIAM authorization.'
+      );
+    }
+
     const isAuthoritativeSharedPlatformAutomated = Boolean(
       input.sharedPlatformAutomationEligible === true &&
       input.ownershipScope === 'shared_platform' &&
       input.cloudRunIsolation === 'shared' &&
       input.databaseIsolation === 'central_supabase' &&
       !input.standaloneSchoolProvisioning &&
-      !input.destructive &&
-      !input.privilegedIamModification
+      destructiveHasRecovery
     );
 
     const riskDecision = evaluatePiamApprovalRequirement({
       action: isAuthoritativeSharedPlatformAutomated ? 'read_only_inspection' : input.action,
-      destructive: Boolean(input.destructive),
+      destructive: isAuthoritativeSharedPlatformAutomated ? false : Boolean(input.destructive),
       escalatedToPrivileged: Boolean(
         input.standaloneSchoolProvisioning ||
-        input.privilegedIamModification ||
         (!isAuthoritativeSharedPlatformAutomated &&
-          input.targetEnvironment === 'production' &&
-          input.action !== 'read_only_inspection' &&
-          input.action !== 'health_check' &&
-          input.action !== 'compatibility_evaluation' &&
-          input.action !== 'schema_migration_check')
+          (input.privilegedIamModification ||
+            (input.targetEnvironment === 'production' &&
+              input.action !== 'read_only_inspection' &&
+              input.action !== 'health_check' &&
+              input.action !== 'compatibility_evaluation' &&
+              input.action !== 'schema_migration_check')))
       )
     });
 

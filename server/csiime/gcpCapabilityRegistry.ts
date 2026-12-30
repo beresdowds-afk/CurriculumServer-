@@ -17,6 +17,8 @@
  *    and NEVER grant raw secret payload reads or SCME master key material access.
  */
 
+import type { AuthoritativeOwnershipVerificationResult } from './resourceOwnershipVerifier';
+
 export const GCP_INFRASTRUCTURE_DOMAINS = [
   'iam_and_service_accounts',
   'cloud_build',
@@ -369,6 +371,8 @@ const DEFAULT_GCP_INFRASTRUCTURE_CAPABILITIES: readonly GcpInfrastructureCapabil
     verificationProcedure: 'Verify Cloud Build acceptance, monitor build terminal state, then invoke target domain post-execution reconciliation.',
     requiredPreconditions: ['piam_authorization_valid', 'approved_cloud_build_config', 'plan_hash_bound'],
     requiredExecutionIdentity: CURRICULUM_INFRA_PROVISIONER_IDENTITY,
+    executionCategory: 'shared_platform_automated',
+    supportsSharedPlatformAutomation: true,
     description: 'Controlled submission of CS-IIME-authorized infrastructure execution jobs to Google Cloud Build.'
   },
   {
@@ -392,13 +396,13 @@ const DEFAULT_GCP_INFRASTRUCTURE_CAPABILITIES: readonly GcpInfrastructureCapabil
     verificationProcedure: 'Read back IAM policy etag/bindings and verify least-privilege constraints with zero owner/editor roles.',
     requiredPreconditions: [
       'piam_authorization_valid',
-      'independent_human_approval',
       'least_privilege_policy_verified',
       'cloud_build_controlled_execution',
       'recovery_strategy_declared'
     ],
     requiredExecutionIdentity: CURRICULUM_INFRA_PROVISIONER_IDENTITY,
-    description: 'Governed service account creation, least-privilege IAM binding, or WIF configuration via Cloud Build.'
+    supportsSharedPlatformAutomation: true,
+    description: 'Governed service account creation, least-privilege IAM binding, or WIF configuration via Cloud Build (verified shared-platform scope eligible for governed automated PIAM with least-privilege & SoD safeguards; standalone school or unverified scope requires mandatory independent human approval).'
   },
   {
     capabilityId: 'gcp.cloudrun.service.deploy',
@@ -660,12 +664,18 @@ export class GcpInfrastructureCapabilityRegistry {
       readonly targetResource?: string;
       readonly destructive?: boolean;
       readonly privilegedIamModification?: boolean;
+      readonly recoveryStrategy?: string | null;
+      readonly verifiedOwnership?: AuthoritativeOwnershipVerificationResult | null;
+      readonly requireHumanApprovalOverride?: boolean;
     }
   ): {
     readonly authoritativeScope: 'read_only' | 'shared_platform' | 'standalone_school' | 'unspecified_fail_closed';
     readonly requiresHumanApproval: boolean;
     readonly authorizationMode: 'read_only' | 'automated_piam' | 'human_approval_piam';
     readonly scopeSpoofDetected: boolean;
+    readonly deniedOrFailClosed: boolean;
+    readonly requiresRecoveryStrategy: boolean;
+    readonly requiredSafeguards: readonly string[];
     readonly reason: string;
   } {
     const cap = this.require(capabilityId);
@@ -678,93 +688,218 @@ export class GcpInfrastructureCapabilityRegistry {
         requiresHumanApproval: false,
         authorizationMode: 'read_only',
         scopeSpoofDetected: false,
+        deniedOrFailClosed: false,
+        requiresRecoveryStrategy: false,
+        requiredSafeguards: ['authenticated_principal'],
         reason: 'Read-only inspection capability.'
       };
     }
 
-    // 2. Establish authoritative ownership scope FIRST (never blindly trust caller-declared shared_platform)
-    const targetLower = (scope?.targetResource || '').trim().toLowerCase();
-    const resourceIndicatesStandalone =
-      /(?:^|[/:_-])(school|standalone|tenant)[-_][a-z0-9]/i.test(targetLower) ||
-      targetLower.startsWith('school-') ||
-      targetLower.startsWith('tenant-');
-
-    const isolationIndicatesStandalone = Boolean(
-      scope?.architectureClassification === 'standalone_level_1' ||
-      scope?.architectureClassification === 'standalone_level_2' ||
-      scope?.cloudRunIsolation === 'dedicated' ||
-      scope?.databaseIsolation === 'dedicated_cloudsql' ||
-      scope?.databaseIsolation === 'shared_cloudsql' ||
-      scope?.ownershipScope === 'tenant_dedicated' ||
-      cap.executionCategory === 'standalone_school'
+    const isDestructive = Boolean(
+      scope?.destructive === true || op === 'delete' || op === 'decommission'
     );
-
-    const callerClaimedSharedPlatform = Boolean(
-      scope?.architectureClassification === 'shared_platform' ||
-      scope?.ownershipScope === 'shared_platform'
-    );
-
-    const scopeSpoofDetected = callerClaimedSharedPlatform && (isolationIndicatesStandalone || resourceIndicatesStandalone);
-    const isStandaloneAuthoritative = isolationIndicatesStandalone || resourceIndicatesStandalone;
-
-    // 3. Destructive & privileged IAM/WIF safeguards always require independent human approval
-    if (
-      scope?.destructive === true ||
+    const isPrivilegedIamOrWif = Boolean(
       scope?.privilegedIamModification === true ||
-      ['delete', 'decommission', 'bind_iam', 'configure_wif'].includes(op) ||
+      op === 'bind_iam' ||
+      op === 'configure_wif' ||
       cap.domain === 'iam_and_service_accounts'
-    ) {
-      return {
-        authoritativeScope: isStandaloneAuthoritative
-          ? 'standalone_school'
-          : callerClaimedSharedPlatform && !scopeSpoofDetected
-            ? 'shared_platform'
-            : 'unspecified_fail_closed',
-        requiresHumanApproval: true,
-        authorizationMode: 'human_approval_piam',
-        scopeSpoofDetected,
-        reason: 'Destructive or privileged IAM/WIF operations require mandatory independent human approval and recovery safeguards.'
-      };
+    );
+
+    // 2. Establish authoritative ownership scope FIRST.
+    //    Verified control-plane / GCP metadata ALWAYS supersedes string heuristics.
+    const verified = scope?.verifiedOwnership ?? null;
+    let resolvedScope: 'shared_platform' | 'standalone_school' | 'unspecified_fail_closed' =
+      'unspecified_fail_closed';
+    let scopeSpoofDetected = false;
+    let ownershipFailClosedReason: string | null = null;
+
+    if (verified) {
+      scopeSpoofDetected = verified.scopeSpoofDetected;
+      if (verified.scopeSpoofDetected) {
+        resolvedScope = 'standalone_school';
+        ownershipFailClosedReason =
+          verified.reasons.join(' | ') ||
+          'Caller-declared shared_platform rejected by authoritative ownership verification.';
+      } else if (
+        !verified.verified ||
+        verified.ownershipConflict ||
+        verified.authoritativeScope === 'unspecified_fail_closed'
+      ) {
+        resolvedScope = 'unspecified_fail_closed';
+        ownershipFailClosedReason =
+          verified.reasons.join(' | ') ||
+          'Authoritative ownership verification failed closed (unresolved or conflicting ownership).';
+      } else if (
+        verified.authoritativeScope === 'standalone_school' ||
+        cap.executionCategory === 'standalone_school'
+      ) {
+        resolvedScope = 'standalone_school';
+      } else {
+        resolvedScope = 'shared_platform';
+      }
+    } else {
+      // Fallback when caller has not yet attached a ledger/GCP verification result:
+      // never blindly trust caller-declared shared_platform against standalone hints.
+      const targetLower = (scope?.targetResource || '').trim().toLowerCase();
+      const secondaryResourceLooksStandalone =
+        /(?:^|[/:_-])(school|standalone|tenant)[-_][a-z0-9]/i.test(targetLower) ||
+        targetLower.startsWith('school-') ||
+        targetLower.startsWith('tenant-');
+
+      const isolationIndicatesStandalone = Boolean(
+        scope?.architectureClassification === 'standalone_level_1' ||
+        scope?.architectureClassification === 'standalone_level_2' ||
+        scope?.cloudRunIsolation === 'dedicated' ||
+        scope?.databaseIsolation === 'dedicated_cloudsql' ||
+        scope?.databaseIsolation === 'shared_cloudsql' ||
+        scope?.ownershipScope === 'tenant_dedicated' ||
+        cap.executionCategory === 'standalone_school'
+      );
+
+      const callerClaimedSharedPlatform = Boolean(
+        scope?.architectureClassification === 'shared_platform' ||
+        scope?.ownershipScope === 'shared_platform'
+      );
+
+      scopeSpoofDetected =
+        callerClaimedSharedPlatform &&
+        (isolationIndicatesStandalone || secondaryResourceLooksStandalone);
+
+      if (isolationIndicatesStandalone || secondaryResourceLooksStandalone) {
+        resolvedScope = 'standalone_school';
+      } else if (
+        scope?.architectureClassification === 'shared_platform' &&
+        scope?.cloudRunIsolation === 'shared' &&
+        scope?.databaseIsolation === 'central_supabase'
+      ) {
+        resolvedScope = 'shared_platform';
+      } else {
+        resolvedScope = 'unspecified_fail_closed';
+      }
     }
 
-    // 4. Standalone school provisioning is the explicit mandatory human-approval exception
-    if (isStandaloneAuthoritative) {
+    // 3. Standalone school-instance infrastructure is the explicit mandatory human-approval exception
+    if (resolvedScope === 'standalone_school') {
       return {
         authoritativeScope: 'standalone_school',
         requiresHumanApproval: true,
         authorizationMode: 'human_approval_piam',
         scopeSpoofDetected,
+        deniedOrFailClosed: scopeSpoofDetected,
+        requiresRecoveryStrategy: isDestructive || isPrivilegedIamOrWif,
+        requiredSafeguards: [
+          'mandatory_independent_human_approval',
+          'separation_of_duties',
+          'single_use_piam_approval',
+          'governed_cloud_build_pipeline',
+          ...(isDestructive || isPrivilegedIamOrWif ? ['declared_recovery_strategy'] : []),
+          'audit_evidence'
+        ],
         reason: scopeSpoofDetected
-          ? 'Caller-declared shared_platform rejected: target resource or isolation metadata indicates standalone school infrastructure.'
-          : 'Standalone school-instance infrastructure requires mandatory independent human approval.'
+          ? (ownershipFailClosedReason ??
+            'Caller-declared shared_platform rejected: authoritative ownership or isolation metadata indicates standalone school infrastructure.')
+          : 'Standalone school-instance infrastructure requires mandatory independent human approval and single-use PIAM verification.'
       };
     }
 
-    // 5. Eligible shared-platform infrastructure executes via governed Cloud Build + automated PIAM
-    if (
-      cap.supportsSharedPlatformAutomation === true &&
-      scope?.architectureClassification === 'shared_platform' &&
-      scope?.cloudRunIsolation === 'shared' &&
-      scope?.databaseIsolation === 'central_supabase'
-    ) {
+    // 4. Unknown, unresolved, or conflicting ownership ALWAYS fails closed
+    if (resolvedScope === 'unspecified_fail_closed') {
+      return {
+        authoritativeScope: 'unspecified_fail_closed',
+        requiresHumanApproval: true,
+        authorizationMode: 'human_approval_piam',
+        scopeSpoofDetected,
+        deniedOrFailClosed: true,
+        requiresRecoveryStrategy: isDestructive || isPrivilegedIamOrWif,
+        requiredSafeguards: [
+          'authoritative_ownership_resolution_required',
+          'mandatory_independent_human_approval',
+          'audit_evidence'
+        ],
+        reason:
+          ownershipFailClosedReason ??
+          'Ownership scope was not authoritatively verified as shared_platform; failing closed.'
+      };
+    }
+
+    // 5. Authoritatively verified SHARED-PLATFORM operations (scope-first, capability-aware)
+    //    Eligible shared-platform operations — including governed privileged, IAM/WIF, and
+    //    destructive operations with mandatory recovery/compensation strategy — execute via
+    //    governed Cloud Build + independent automated PIAM without blanket human approval.
+    const capabilitySupportsSharedAutomation =
+      cap.supportsSharedPlatformAutomation === true ||
+      cap.approvalClassification === 'PIAM_AUTHORIZED_CONTROLLED';
+
+    const safeguards: string[] = [
+      'authoritative_shared_platform_ownership_verified',
+      'independent_automated_piam',
+      'governed_cloud_build_pipeline',
+      'immutable_source_provenance',
+      'audit_evidence'
+    ];
+    if (isPrivilegedIamOrWif) {
+      safeguards.push('least_privilege_iam_policy', 'separation_of_duties');
+    }
+    if (isDestructive) {
+      safeguards.push('declared_recovery_strategy');
+    }
+
+    // Destructive shared-platform operations MUST declare a compensating/recovery strategy; fail closed if missing.
+    if (isDestructive && !(scope?.recoveryStrategy ?? '').trim()) {
+      return {
+        authoritativeScope: 'shared_platform',
+        requiresHumanApproval: true,
+        authorizationMode: 'human_approval_piam',
+        scopeSpoofDetected: false,
+        deniedOrFailClosed: true,
+        requiresRecoveryStrategy: true,
+        requiredSafeguards: safeguards,
+        reason:
+          'RECOVERY_STRATEGY_REQUIRED: Destructive shared-platform operation cannot execute without a declared recovery/compensation strategy and independent PIAM authorization.'
+      };
+    }
+
+    if (scope?.requireHumanApprovalOverride === true) {
+      return {
+        authoritativeScope: 'shared_platform',
+        requiresHumanApproval: true,
+        authorizationMode: 'human_approval_piam',
+        scopeSpoofDetected: false,
+        deniedOrFailClosed: false,
+        requiresRecoveryStrategy: isDestructive || isPrivilegedIamOrWif,
+        requiredSafeguards: [...safeguards, 'explicit_human_approval_policy_override'],
+        reason:
+          'Explicit risk-policy override requested independent human approval for this shared-platform operation.'
+      };
+    }
+
+    if (capabilitySupportsSharedAutomation) {
       return {
         authoritativeScope: 'shared_platform',
         requiresHumanApproval: false,
         authorizationMode: 'automated_piam',
         scopeSpoofDetected: false,
-        reason: 'Authoritatively validated non-destructive shared-platform capability eligible for governed Cloud Build + automated PIAM execution.'
+        deniedOrFailClosed: false,
+        requiresRecoveryStrategy: isDestructive || isPrivilegedIamOrWif,
+        requiredSafeguards: safeguards,
+        reason: isDestructive
+          ? 'Authoritatively verified shared-platform destructive operation with declared recovery strategy eligible for governed Cloud Build + independent automated PIAM.'
+          : isPrivilegedIamOrWif
+            ? 'Authoritatively verified shared-platform privileged IAM/WIF operation eligible for governed Cloud Build + independent automated PIAM with least-privilege and SoD safeguards.'
+            : 'Authoritatively verified shared-platform capability eligible for governed Cloud Build + independent automated PIAM execution.'
       };
     }
 
-    // 6. Ambiguous / unspecified scope fails closed to human approval
+    // Capability is not marked eligible for shared-platform automation -> fail closed
     return {
-      authoritativeScope: 'unspecified_fail_closed',
-      requiresHumanApproval:
-        cap.approvalClassification === 'MANDATORY_HUMAN_APPROVAL' ||
-        ['create', 'delete', 'decommission', 'bind_iam', 'configure_wif', 'deploy'].includes(op),
+      authoritativeScope: 'shared_platform',
+      requiresHumanApproval: true,
       authorizationMode: 'human_approval_piam',
       scopeSpoofDetected: false,
-      reason: 'Ownership scope was not authoritatively validated as shared_platform; failing closed to mandatory human approval.'
+      deniedOrFailClosed: true,
+      requiresRecoveryStrategy: isDestructive || isPrivilegedIamOrWif,
+      requiredSafeguards: [...safeguards, 'mandatory_independent_human_approval'],
+      reason: `Capability '${cap.capabilityId}' is not eligible for automated shared-platform execution; failing closed to mandatory independent human approval.`
     };
   }
 
@@ -779,6 +914,9 @@ export class GcpInfrastructureCapabilityRegistry {
       readonly targetResource?: string;
       readonly destructive?: boolean;
       readonly privilegedIamModification?: boolean;
+      readonly recoveryStrategy?: string | null;
+      readonly verifiedOwnership?: AuthoritativeOwnershipVerificationResult | null;
+      readonly requireHumanApprovalOverride?: boolean;
     }
   ): boolean {
     return this.evaluateApprovalPolicy(capabilityId, operation, scope).requiresHumanApproval;

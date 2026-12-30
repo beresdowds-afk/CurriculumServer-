@@ -52,6 +52,7 @@ test('Test A: Every Curriculum Server -> Curriculum Flow public landing control 
 
   // All Server -> Flow landing page controls must carry the canonical Flow landing URL
   const expectedControls = [
+    'Curriculum Flow',
     'Explore Curriculum Flow',
     'Curriculum Flow ERP'
   ];
@@ -67,12 +68,13 @@ test('Test A: Every Curriculum Server -> Curriculum Flow public landing control 
     );
   }
 
-  // Count all Server -> Flow controls on the page (Product Suite card + Footer = 2)
+  // Count all Server -> Flow controls on the page:
+  // Header Curriculum Flow (1) + Product card arrow button (1) + Product card Explore CTA (1) + Footer (1) = 4
   const flowDestinationMatches = serverHtml.match(/data-canonical-destination="https:\/\/curriculumflow\.com\.ng\/"/g) || [];
   assert.equal(
     flowDestinationMatches.length,
-    2,
-    `Expected both Server -> Flow navigation controls to target ${CANONICAL_LANDING_URLS.FLOW}, found ${flowDestinationMatches.length}`
+    4,
+    `Expected all 4 Server -> Flow navigation controls to target ${CANONICAL_LANDING_URLS.FLOW}, found ${flowDestinationMatches.length}`
   );
 
   // Even when LandingFooter is rendered without onExploreFlow callback, fallback must be canonical HTTPS link (not #ecosystem)

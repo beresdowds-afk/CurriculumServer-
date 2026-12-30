@@ -225,6 +225,10 @@ import { SchoolIntelligenceLayerService } from './server/sil/silService';
 import { InMemorySilStore, PostgresSilStore } from './server/sil/silRepository';
 import { createSilRouter } from './server/sil/routes';
 import { createCsIimeRouter, createSharedCsIimeEngineResolver } from './server/csiime/routes';
+import {
+  createInternalProvisioningOrchestrationRouter,
+  InMemoryProvisioningOrchestrationStore
+} from './server/csiime/internalProvisioningOrchestrationRoutes';
 import { ShellScriptGovernanceService } from './server/csiime/shellScriptGovernanceService';
 import {
   createAuthoritativeCsTameGatewayMiddleware,
@@ -10032,6 +10036,16 @@ app.use(
     authorizationMiddleware,
     getEngine: getSharedCsIimeEngine,
     shellScriptGovernance: sharedShellScriptGovernance
+  })
+);
+
+const sharedInternalProvisioningOrchestrationStore = new InMemoryProvisioningOrchestrationStore();
+app.use(
+  '/api/v1/internal/provisioning',
+  createInternalProvisioningOrchestrationRouter({
+    authorizationMiddleware,
+    store: sharedInternalProvisioningOrchestrationStore,
+    getLedger: () => getSharedCsIimeEngine()?.ledger
   })
 );
 

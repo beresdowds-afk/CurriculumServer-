@@ -56,12 +56,18 @@ import { PWAInstallButton } from './PWAInstallButton';
 type WorkspaceSection = 'overview' | 'lesson_notes' | 'f16' | 'f17' | 'library_f18' | 'account';
 
 interface TeachersSuiteWorkspaceProps {
+  initialBootstrap?: TeachersSuiteWorkspaceBootstrap | null;
   onExitToPlatform?: () => void;
+  onSignedOut?: () => void;
 }
 
-export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ onExitToPlatform }) => {
+export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
+  initialBootstrap = null,
+  onExitToPlatform,
+  onSignedOut
+}) => {
   const [plans, setPlans] = useState<TeacherSuitePriceBookPlan[]>([]);
-  const [bootstrap, setBootstrap] = useState<TeachersSuiteWorkspaceBootstrap | null>(null);
+  const [bootstrap, setBootstrap] = useState<TeachersSuiteWorkspaceBootstrap | null>(initialBootstrap);
   const [unsubscribedAuth, setUnsubscribedAuth] = useState<{
     email: string;
     fullName: string;
@@ -341,12 +347,12 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
       .catch(() => {
         // Keep empty until network recovers
       });
-    if (getStoredSessionToken()) {
+    if (initialBootstrap || getStoredSessionToken() || typeof document !== 'undefined') {
       void loadWorkspaceData().catch(() => {
-        // Unsubscribed or expired session stays on entry gate
+        // Unsubscribed, unauthenticated, or expired session stays on entry gate
       });
     }
-  }, [loadWorkspaceData]);
+  }, [initialBootstrap, loadWorkspaceData]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -421,6 +427,7 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({ 
     setSessions([]);
     setBusy(false);
     flashNotice('Signed out and cleared local session data from this device.');
+    onSignedOut?.();
   };
 
   const handleCreateLessonNote = async (e: React.FormEvent) => {

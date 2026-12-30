@@ -56,6 +56,14 @@ import {
 import {
   CsIimePiamGovernanceAdapter
 } from '../../../server/csiime/piamGovernanceBridge';
+import {
+  verifyAuthoritativeResourceOwnership,
+  type AuthoritativeOwnershipVerificationResult,
+  type AuthoritativeResourceMetadata
+} from '../../../server/csiime/resourceOwnershipVerifier';
+import {
+  verifyOrchestrationPayloadBinding
+} from '../../../server/csiime/jobOrchestrationContracts';
 import type { PiamVerificationAdapter } from '../../../server/piamVerificationAdapter';
 import type { VerifiedTenantPrincipal } from '../../../server/db/tenantContext';
 import {
@@ -87,9 +95,15 @@ const STANDALONE_DB_ISOLATIONS = new Set([
 
 export interface InfrastructureDeployerJobRequest {
   readonly workload?: string;
+  readonly expectedServiceAccount?: string;
   readonly provisioningRequestId?: string;
   readonly correlationId?: string;
   readonly ownershipScope?: 'shared_platform' | 'tenant_dedicated';
+  readonly gcpResourceMetadata?: AuthoritativeResourceMetadata | null;
+  readonly requireAuthoritativeOwnershipVerification?: boolean;
+  readonly piamDecisionId?: string | null;
+  readonly piamEvidenceHash?: string | null;
+  readonly payloadBindingDigest?: string | null;
   readonly operationRequest: GcpInfrastructureOperationRequest;
   readonly humanApprovalRecorded?: boolean;
   /** Must NEVER be set true on this shared-platform workload. */
@@ -134,7 +148,8 @@ function isStandaloneResourceIdentifier(targetResource: string): boolean {
 
 export function validateInfrastructureDeployerRequest(
   req: InfrastructureDeployerJobRequest,
-  expectedServiceAccount: string
+  expectedServiceAccount: string,
+  verifiedOwnership?: AuthoritativeOwnershipVerificationResult | null
 ): {
   readonly authoritativeScope: 'read_only' | 'shared_platform' | 'standalone_school' | 'unspecified_fail_closed';
   readonly requiresHumanApproval: boolean;
@@ -146,6 +161,41 @@ export function validateInfrastructureDeployerRequest(
       'Infrastructure Deployer request must include a valid operationRequest object.',
       2
     );
+  }
+
+  // Prevent cross-job payload substitution
+  if (req.workload && req.workload.trim() !== 'curriculum-infrastructure-deployer') {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      `Cross-job payload substitution blocked: payload workload '${req.workload}' does not match 'curriculum-infrastructure-deployer'.`,
+      3
+    );
+  }
+  if (
+    req.expectedServiceAccount &&
+    req.expectedServiceAccount.trim().toLowerCase() !== expectedServiceAccount.trim().toLowerCase()
+  ) {
+    throw new InfraJobRuntimeError(
+      'JOB_IDENTITY_MISMATCH',
+      `Payload expectedServiceAccount '${req.expectedServiceAccount}' does not match runtime service account '${expectedServiceAccount}'.`,
+      2
+    );
+  }
+  if (req.payloadBindingDigest) {
+    try {
+      verifyOrchestrationPayloadBinding({
+        expectedWorkload: 'curriculum-infrastructure-deployer',
+        expectedServiceAccount,
+        payload: req,
+        targetBinding: `${req.operationRequest.targetProjectId}/${req.operationRequest.targetResource}`
+      });
+    } catch (err: unknown) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        err instanceof Error ? err.message : 'Orchestration payload binding verification failed.',
+        3
+      );
+    }
   }
 
   // Explicitly block legacy/untrusted bypass flags
@@ -178,24 +228,47 @@ export function validateInfrastructureDeployerRequest(
     );
   }
 
-  // 1. Authoritative Ownership Scope check FIRST — reject ANY standalone school scope on shared-platform job
+  // 1. Authoritative Ownership Scope check FIRST — reject ANY standalone school scope on shared-platform job.
+  //    When authoritative control-plane / GCP ownership verification is present, it ALWAYS supersedes
+  //    string/name heuristics (so verified shared-platform resources with "school" in their name are NOT
+  //    misclassified, while verified standalone resources with shared-looking names ARE rejected).
   const cloudRunIso = String(op.cloudRunIsolation ?? '').trim().toLowerCase();
   const dbIso = String(op.databaseIsolation ?? '').trim().toLowerCase();
   const declaredScope = (req.ownershipScope ?? op.ownershipScope ?? '').trim().toLowerCase();
-  const resourceLooksStandalone = isStandaloneResourceIdentifier(op.targetResource);
 
-  if (
-    op.standaloneSchoolProvisioning === true ||
-    declaredScope === 'tenant_dedicated' ||
-    STANDALONE_CLOUD_RUN_ISOLATIONS.has(cloudRunIso) ||
-    STANDALONE_DB_ISOLATIONS.has(dbIso) ||
-    resourceLooksStandalone
-  ) {
-    throw new InfraJobRuntimeError(
-      'JOB_AUTHORIZATION_DENIED',
-      `Standalone school-instance provisioning scope (resource='${op.targetResource}', cloudRunIsolation='${cloudRunIso || 'unset'}', databaseIsolation='${dbIso || 'unset'}') is prohibited on shared-platform curriculum-infrastructure-deployer; route standalone school provisioning through curriculum-project-factory with mandatory human approval.`,
-      3
-    );
+  if (verifiedOwnership) {
+    if (
+      verifiedOwnership.scopeSpoofDetected ||
+      verifiedOwnership.authoritativeScope === 'standalone_school'
+    ) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        `Authoritative ownership verification rejected standalone/spoofed scope for '${op.targetResource}': ${verifiedOwnership.reasons.join(' | ') || 'Standalone school infrastructure must execute via curriculum-project-factory with mandatory human approval.'}`,
+        3
+      );
+    }
+    if (!verifiedOwnership.verified || verifiedOwnership.authoritativeScope !== 'shared_platform') {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        `Authoritative ownership verification failed closed (${verifiedOwnership.failClosedCode}): ${verifiedOwnership.reasons.join(' | ') || 'Ownership could not be verified as shared_platform.'}`,
+        3
+      );
+    }
+  } else {
+    const resourceLooksStandalone = isStandaloneResourceIdentifier(op.targetResource);
+    if (
+      op.standaloneSchoolProvisioning === true ||
+      declaredScope === 'tenant_dedicated' ||
+      STANDALONE_CLOUD_RUN_ISOLATIONS.has(cloudRunIso) ||
+      STANDALONE_DB_ISOLATIONS.has(dbIso) ||
+      resourceLooksStandalone
+    ) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        `Standalone school-instance provisioning scope (resource='${op.targetResource}', cloudRunIsolation='${cloudRunIso || 'unset'}', databaseIsolation='${dbIso || 'unset'}') is prohibited on shared-platform curriculum-infrastructure-deployer; route standalone school provisioning through curriculum-project-factory with mandatory human approval.`,
+        3
+      );
+    }
   }
 
   if (!op.idempotencyKey?.trim()) {
@@ -223,9 +296,13 @@ export function validateInfrastructureDeployerRequest(
 
   // 2. Scope-first approval policy evaluation via authoritative Capability Registry
   const isValidatedSharedPlatform =
-    cloudRunIso === 'shared' &&
-    dbIso === 'central_supabase' &&
-    (declaredScope === '' || declaredScope === 'shared_platform');
+    verifiedOwnership?.verified === true
+      ? verifiedOwnership.authoritativeScope === 'shared_platform'
+      : cloudRunIso === 'shared' &&
+        dbIso === 'central_supabase' &&
+        (declaredScope === '' || declaredScope === 'shared_platform');
+
+  const declaredRecoveryStrategy = (op.recoveryStrategy ?? op.plan?.recoveryStrategy ?? '').trim();
 
   const policyDecision = defaultGcpCapabilityRegistry.evaluateApprovalPolicy(
     capabilityId,
@@ -237,7 +314,9 @@ export function validateInfrastructureDeployerRequest(
       ownershipScope: isValidatedSharedPlatform ? 'shared_platform' : undefined,
       targetResource: op.targetResource,
       destructive: Boolean(op.destructive),
-      privilegedIamModification: Boolean(op.privilegedIamModification)
+      privilegedIamModification: Boolean(op.privilegedIamModification),
+      recoveryStrategy: declaredRecoveryStrategy || null,
+      verifiedOwnership: verifiedOwnership ?? null
     }
   );
 
@@ -249,7 +328,15 @@ export function validateInfrastructureDeployerRequest(
     );
   }
 
-  // 3. Enforce human approval ONLY when policy requires it (destructive, privileged IAM, or unvalidated scope)
+  if (policyDecision.deniedOrFailClosed && policyDecision.requiresRecoveryStrategy && !declaredRecoveryStrategy) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      policyDecision.reason,
+      3
+    );
+  }
+
+  // 3. Enforce human approval ONLY when policy requires it (standalone, unverified scope, or explicit override)
   if (policyDecision.requiresHumanApproval) {
     if (req.humanApprovalRecorded !== true) {
       throw new InfraJobRuntimeError(
@@ -305,8 +392,6 @@ export async function executeInfrastructureDeployerJob(
     validateSpecialistJobExecutionEnvelope(envelope);
   }
 
-  const policyDecision = validateInfrastructureDeployerRequest(req, config.serviceAccount);
-
   let closePostgres: (() => Promise<void>) | null = null;
   let ledger: CsIimeLedgerStore;
   let principal: VerifiedTenantPrincipal | undefined = deps.principal;
@@ -321,6 +406,46 @@ export async function executeInfrastructureDeployerJob(
   }
 
   try {
+    // Resolve authoritative ownership against control-plane ledger and/or verified GCP metadata
+    const gcpMetadata = req.gcpResourceMetadata ?? req.operationRequest?.gcpResourceMetadata ?? null;
+    const requireAuthOwnership = Boolean(
+      req.requireAuthoritativeOwnershipVerification ||
+        req.operationRequest?.requireAuthoritativeOwnershipVerification
+    );
+
+    const hasLedgerRecordsForProject =
+      Boolean(req.operationRequest?.targetProjectId) &&
+      ((await ledger.listDiscoveredResources({ projectId: req.operationRequest.targetProjectId }, principal)).length > 0 ||
+        (await ledger.listWorkloadPlacements({ projectId: req.operationRequest.targetProjectId }, principal)).length > 0 ||
+        (await ledger.listProjectAuthorizations({ projectId: req.operationRequest.targetProjectId, activeOnly: true }, principal)).length > 0);
+
+    const verifiedOwnership =
+      gcpMetadata || requireAuthOwnership || hasLedgerRecordsForProject
+        ? await verifyAuthoritativeResourceOwnership(
+            {
+              targetProjectId: req.operationRequest.targetProjectId,
+              targetProjectNumber: req.operationRequest.targetProjectNumber ?? null,
+              targetResource: req.operationRequest.targetResource,
+              declaredOwnershipScope: req.ownershipScope ?? req.operationRequest.ownershipScope ?? null,
+              declaredCloudRunIsolation: req.operationRequest.cloudRunIsolation ?? null,
+              declaredDatabaseIsolation: req.operationRequest.databaseIsolation ?? null,
+              declaredTenantId: req.operationRequest.tenantId ?? null,
+              declaredSchoolId: req.operationRequest.schoolId ?? null,
+              expectedWorkloadOwnership: 'shared_platform',
+              gcpMetadata,
+              requireAuthoritativeEvidence: requireAuthOwnership
+            },
+            ledger,
+            principal
+          )
+        : null;
+
+    const policyDecision = validateInfrastructureDeployerRequest(
+      req,
+      config.serviceAccount,
+      verifiedOwnership
+    );
+
     let executionService = deps.executionService;
     if (!executionService) {
       const piamVerificationAdapter = resolveJobPiamAdapter(
@@ -356,12 +481,15 @@ export async function executeInfrastructureDeployerJob(
       targetProjectId: req.operationRequest.targetProjectId,
       targetResource: req.operationRequest.targetResource,
       authoritativeScope: policyDecision.authoritativeScope,
-      authorizationMode: policyDecision.authorizationMode
+      authorizationMode: policyDecision.authorizationMode,
+      ownershipVerified: verifiedOwnership?.verified ?? false
     });
 
     const record = await executionService.submitOperation(
       {
         ...req.operationRequest,
+        gcpResourceMetadata: gcpMetadata,
+        requireAuthoritativeOwnershipVerification: requireAuthOwnership,
         ownershipScope:
           policyDecision.authoritativeScope === 'shared_platform'
             ? 'shared_platform'

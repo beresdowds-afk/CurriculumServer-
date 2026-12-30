@@ -120,14 +120,15 @@ test('2. Both apps default unauthenticated root "/" to their canonical public la
   // Curriculum Flow defaults unauthenticated root to public_homepage -> CurriculumFlowPublicHome
   assert.match(
     flowAppSrc,
-    /useState<'public_homepage' \| 'school_auth' \| 'school_workspace' \| 'flow_admin'>\(\(\) =>\s*initialAuthenticatedSchool \? 'school_workspace' : 'public_homepage'\s*\)/
+    /useState<[\s\S]*?'public_homepage'[\s\S]*?'school_auth'[\s\S]*?'school_workspace'[\s\S]*?'flow_admin'[\s\S]*?'teachers_suite_auth'[\s\S]*?'teachers_suite_workspace'[\s\S]*?>\(\(\) =>\s*initialAuthenticatedSchool \? 'school_workspace' : 'public_homepage'\s*\)/
   );
   assert.match(flowAppSrc, /if \(viewMode === 'public_homepage'\)[\s\S]*?<CurriculumFlowPublicHome\b/);
   assert.doesNotMatch(flowAppSrc, /CurriculumServerPublicHome/);
 
-  // Curriculum Flow preserves auth guards on protected workspace and admin routes
+  // Curriculum Flow preserves auth guards on protected workspace, admin, and independent Teachers Suite routes
   assert.match(flowAppSrc, /if \(!authenticatedSchool \|\| !currentUser\) \{[\s\S]*?<SchoolAdminAccessPage/);
   assert.match(flowAppSrc, /if \(!isAuthorizedFlowAdmin\) \{[\s\S]*?<CurriculumFlowAdminLoginGate/);
+  assert.match(flowAppSrc, /if \(!teachersSuiteBootstrap\) \{[\s\S]*?<IndependentTeachersSuiteAuthPage/);
 
   // Curriculum Server defaults unauthenticated root to public_homepage -> CurriculumServerPublicHome
   assert.match(

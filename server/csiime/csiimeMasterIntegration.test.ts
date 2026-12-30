@@ -1053,7 +1053,12 @@ test('Master 9: /api/v1/csiime/orchestrations/* enforces admin auth, defaults to
           authenticated: true,
           userId: 'api-test-admin',
           role,
-          isPlatformAdmin: role === 'super_admin'
+          isPlatformAdmin: role === 'super_admin',
+          mfaVerified: true,
+          grantedPermissions:
+            role === 'super_admin'
+              ? ['platform.infrastructure.execute', 'platform.projects.provision', 'platform.domains.manage']
+              : []
         };
       }
     })

@@ -79,7 +79,7 @@ export const PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX: readonly ProvisioningIamMa
   {
     roleTitle: 'Infrastructure Deployer',
     serviceAccountEmail: 'infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
-    responsibility: 'Executes governed shared-platform infrastructure operations via Cloud Build + automated PIAM (non-destructive) or human-approved PIAM (destructive/IAM); strictly excluded from standalone school provisioning.',
+    responsibility: 'Executes governed shared-platform infrastructure operations via Cloud Build + automated PIAM (including eligible privileged, IAM/WIF, and destructive operations with declared recoveryStrategy & SoD safeguards); strictly excluded from standalone school provisioning.',
     allowedPermissions: [
       'run.services.create',
       'run.services.update',
@@ -204,6 +204,7 @@ export interface SpecialistJobExecutionEnvelope {
    */
   readonly executionScope?: 'shared_platform' | 'tenant_dedicated';
   readonly destructive?: boolean;
+  readonly recoveryStrategy?: string | null;
   readonly serverVerifiedGates: {
     readonly provisioningRequestApproved: boolean;
     readonly commercialPaymentEligible: boolean;
@@ -263,10 +264,10 @@ export function validateSpecialistJobExecutionEnvelope(
   }
 
   const g = envelope.serverVerifiedGates;
+  const destructiveHasRecovery = !envelope.destructive || Boolean((envelope.recoveryStrategy ?? '').trim());
   const isSharedPlatformAutomatedEligible = Boolean(
     envelope.jobKind === 'infrastructure-deployer' &&
     envelope.executionScope === 'shared_platform' &&
-    !envelope.destructive &&
     g.automatedPiamAuthorized === true
   );
 
@@ -275,6 +276,12 @@ export function validateSpecialistJobExecutionEnvelope(
       throw new SpecialistJobContractError(
         'JOB_SOD_VIOLATION',
         'Authenticated requesterSubject is required for shared-platform governed execution.'
+      );
+    }
+    if (!destructiveHasRecovery) {
+      throw new SpecialistJobContractError(
+        'JOB_GATE_NOT_VERIFIED',
+        'RECOVERY_STRATEGY_REQUIRED: Destructive shared-platform operations require an explicit recoveryStrategy.'
       );
     }
     if (!g.provisioningRequestApproved || !g.cfiprePassed || !g.piamVerified) {

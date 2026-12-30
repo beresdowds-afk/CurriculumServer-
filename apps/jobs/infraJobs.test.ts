@@ -544,7 +544,8 @@ test('[PERSISTENCE] Domain Manager fails closed without durable DB/repo and pers
             workload: 'curriculum-domain-manager',
             operation: 'verify_domain',
             tenantId: 'tenant-1',
-            hostname: 'school.example.edu.ng'
+            hostname: 'school.example.edu.ng',
+            authorizationDecision: 'SERVER_VERIFIED_GATE'
           })
         },
         {
@@ -743,8 +744,8 @@ test('[GOVERNANCE] Shared-platform non-destructive ops execute via automated PIA
   assert.equal(spoofDecision.authoritativeScope, 'standalone_school');
   assert.equal(spoofDecision.requiresHumanApproval, true);
 
-  // Destructive shared-platform op ALWAYS requires human approval
-  const destructiveDecision = defaultGcpCapabilityRegistry.evaluateApprovalPolicy(
+  // Destructive shared-platform op WITHOUT recoveryStrategy MUST FAIL CLOSED (Remediation A)
+  const destructiveNoRecovery = defaultGcpCapabilityRegistry.evaluateApprovalPolicy(
     'gcp.storage.bucket.manage',
     'delete',
     {
@@ -753,10 +754,30 @@ test('[GOVERNANCE] Shared-platform non-destructive ops execute via automated PIA
       databaseIsolation: 'central_supabase',
       ownershipScope: 'shared_platform',
       targetResource: 'curriculum-shared-platform-assets',
-      destructive: true
+      destructive: true,
+      recoveryStrategy: ''
     }
   );
-  assert.equal(destructiveDecision.requiresHumanApproval, true);
+  assert.equal(destructiveNoRecovery.deniedOrFailClosed, true);
+  assert.equal(destructiveNoRecovery.requiresRecoveryStrategy, true);
+
+  // Destructive shared-platform op WITH declared recoveryStrategy executes via governed automated PIAM (NO blanket human approval)
+  const destructiveWithRecovery = defaultGcpCapabilityRegistry.evaluateApprovalPolicy(
+    'gcp.storage.bucket.manage',
+    'delete',
+    {
+      architectureClassification: 'shared_platform',
+      cloudRunIsolation: 'shared',
+      databaseIsolation: 'central_supabase',
+      ownershipScope: 'shared_platform',
+      targetResource: 'curriculum-shared-platform-assets',
+      destructive: true,
+      recoveryStrategy: 'Restore bucket from versioned archive snapshot.'
+    }
+  );
+  assert.equal(destructiveWithRecovery.deniedOrFailClosed, false);
+  assert.equal(destructiveWithRecovery.requiresHumanApproval, false);
+  assert.equal(destructiveWithRecovery.authorizationMode, 'automated_piam');
 
   // 4B. End-to-end Infrastructure Deployer Job executes non-destructive shared_platform WITHOUT humanApprovalRecorded=true!
   const { logger } = createSilentLogger();
@@ -902,7 +923,7 @@ test('[GOVERNANCE] Shared-platform non-destructive ops execute via automated PIA
     (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_AUTHORIZATION_DENIED'
   );
 
-  // 4D. Destructive shared-platform operation WITHOUT human approval MUST FAIL CLOSED
+  // 4D. Destructive shared-platform operation WITHOUT recoveryStrategy MUST FAIL CLOSED (Remediation A)
   await assert.rejects(
     () =>
       runInfrastructureDeployerJobFromEnv(
@@ -923,7 +944,8 @@ test('[GOVERNANCE] Shared-platform non-destructive ops execute via automated PIA
                 role: 'super_admin',
                 status: 'active',
                 authenticated: true,
-                mfaVerified: true
+                mfaVerified: true,
+                grantedPermissions: ['platform.infrastructure.execute']
               },
               targetProjectId: PROJECT_ID,
               targetRegion: REGION,
@@ -932,7 +954,7 @@ test('[GOVERNANCE] Shared-platform non-destructive ops execute via automated PIA
               executionIdentity: INFRA_SA,
               cloudRunIsolation: 'shared',
               databaseIsolation: 'central_supabase',
-              plan: { ...sharedPlan, operation: 'delete' }
+              plan: { ...sharedPlan, operation: 'delete', recoveryStrategy: '' }
             }
           })
         },
@@ -1058,13 +1080,54 @@ test('[GOVERNANCE] Project Factory enforces mandatory human approval + SoD for t
 // 5. ORCHESTRATION & INTEGRATION CONTRACT TESTS (Section 4)
 // =============================================================================
 test('[ORCHESTRATION] Standalone school orchestration builds server-authorized Project Factory + Domain Manager payloads and NEVER invokes Infrastructure Deployer', () => {
+  const nowIso = new Date().toISOString();
+  const futureExpiry = new Date(Date.now() + 15 * 60_000).toISOString();
+  const verifiedOpsPrincipal = {
+    userId: 'ops@curriculum.edu',
+    email: 'ops@curriculum.edu',
+    role: 'super_admin',
+    status: 'active' as const,
+    authenticated: true,
+    mfaVerified: true,
+    authMethod: 'google_oidc_identity_token' as const,
+    grantedPermissions: [
+      'platform.infrastructure.execute',
+      'platform.projects.provision',
+      'platform.domains.manage'
+    ]
+  };
+  const verifiedHumanPiamDecision = {
+    authorized: true,
+    authorizationMode: 'human_approval_piam' as const,
+    decisionId: 'piam-standalone-100',
+    approvalId: 'piam-standalone-100',
+    approverIdentity: 'director@curriculum.edu',
+    evaluatedAt: nowIso,
+    evidenceReference: 'piam-evidence-standalone-100',
+    evidenceHash: sha256Hex({ decisionId: 'piam-standalone-100', scope: 'standalone_school' }),
+    policyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION,
+    expiresAt: futureExpiry
+  };
+  const verifiedAutomatedPiamDecision = {
+    authorized: true,
+    authorizationMode: 'automated_piam' as const,
+    decisionId: 'piam-shared-auto-200',
+    approvalId: null,
+    approverIdentity: null,
+    evaluatedAt: nowIso,
+    evidenceReference: 'piam-evidence-shared-200',
+    evidenceHash: sha256Hex({ decisionId: 'piam-shared-auto-200', scope: 'shared_platform' }),
+    policyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION,
+    expiresAt: futureExpiry
+  };
+
   const standalonePlan = buildAuthorizedOrchestrationPlan({
     provisioningRequestId: 'prov-req-100',
     correlationId: 'corr-orch-100',
     tenantId: 'tenant-beta',
     schoolId: 'school-beta',
-    requesterSubject: 'ops@curriculum.edu',
-    humanApproverSubject: 'director@curriculum.edu',
+    verifiedPrincipal: verifiedOpsPrincipal,
+    piamDecision: verifiedHumanPiamDecision,
     cloudRunIsolation: 'dedicated',
     databaseIsolation: 'dedicated_cloudsql',
     gates: {
@@ -1112,8 +1175,8 @@ test('[ORCHESTRATION] Standalone school orchestration builds server-authorized P
         correlationId: 'corr-orch-101',
         tenantId: 'tenant-beta',
         schoolId: 'school-beta',
-        requesterSubject: 'ops@curriculum.edu',
-        humanApproverSubject: 'director@curriculum.edu',
+        verifiedPrincipal: verifiedOpsPrincipal,
+        piamDecision: { ...verifiedHumanPiamDecision, decisionId: 'piam-standalone-101', approvalId: 'piam-standalone-101' },
         cloudRunIsolation: 'dedicated',
         databaseIsolation: 'shared_cloudsql',
         gates: {
@@ -1135,13 +1198,19 @@ test('[ORCHESTRATION] Standalone school orchestration builds server-authorized P
     (err: unknown) => err instanceof JobOrchestrationContractError && err.code === 'ORCHESTRATION_SCOPE_BOUNDARY_VIOLATION'
   );
 
-  // Shared-platform orchestration authorizes curriculum-infrastructure-deployer without requiring human approval on non-destructive ops
+  // Shared-platform orchestration authorizes curriculum-infrastructure-deployer without requiring human approval
   const sharedPlan = buildAuthorizedOrchestrationPlan({
     provisioningRequestId: 'prov-req-200',
     correlationId: 'corr-orch-200',
     tenantId: 'platform',
     schoolId: 'platform',
-    requesterSubject: 'release-bot@curriculum.edu',
+    verifiedPrincipal: {
+      ...verifiedOpsPrincipal,
+      userId: 'release-bot@curriculum.edu',
+      email: 'release-bot@curriculum.edu',
+      role: 'infrastructure_operator'
+    },
+    piamDecision: verifiedAutomatedPiamDecision,
     cloudRunIsolation: 'shared',
     databaseIsolation: 'central_supabase',
     gates: {

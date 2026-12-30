@@ -1,52 +1,100 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BarChart3,
+  BookOpenCheck,
+  CheckCircle2,
+  ClipboardCheck,
+  FileText,
+  GraduationCap,
+  Handshake,
+  KeyRound,
+  Landmark,
+  Layers,
+  Lock,
+  Menu,
+  Mic,
+  NotebookPen,
+  Send,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  X,
+  Zap
+} from 'lucide-react';
+import { LandingFooter } from './LandingFooter';
+import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
+import {
+  createDefaultCentralWebsiteConfig,
+  DEFAULT_CENTRAL_HERO_IMAGES
+} from '../data/centralWebsiteDefaults';
+import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
+import { homepageClient } from '../services/homepageClient';
+import { commercialBillingClient } from '../services/commercialBillingClient';
+import type {
+  CentralWebsiteConfiguration,
+  FooterEditableFields
+} from '../types/homepageEngine';
 import type {
   PublicCommercialBillingCycle,
   PublicCommercialCatalog,
   PublicCommercialPlan,
   PublicPlanSelectionPayload
 } from '../../packages/shared-types/src/commercialBillingArchitecture';
-import type {
-  CentralWebsiteConfiguration,
-  LandingFooterConfig
-} from '../types/homepageEngine';
-import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
-import { createDefaultCentralWebsiteConfig } from '../data/centralWebsiteDefaults';
-import { homepageClient } from '../services/homepageClient';
-import {
-  commercialBillingClient,
-  subscribePriceBookUpdates
-} from '../services/commercialBillingClient';
-import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
-import { LandingFooter } from './LandingFooter';
 
-export type ServerControlPlaneTabId =
-  | 'dashboard'
-  | 'storage_db'
-  | 'apps_registry'
-  | 'iam_audit'
-  | 'cbt_engine'
-  | 'research_policy';
-
-interface CurriculumServerPublicHomeProps {
-  onGetStarted: (selectedPlan?: PublicPlanSelectionPayload) => void;
+export interface CurriculumServerPublicHomeProps {
+  onGetStarted: (selection?: PublicPlanSelectionPayload | null) => void;
   onExploreFlow: () => void;
   onOpenControlPlaneLogin?: () => void;
   onOpenCustomerPortalLogin?: () => void;
   onNavigateToConsole?: () => void;
-  onNavigateToControlPlaneTab?: (tab: ServerControlPlaneTabId) => void;
-  initialFooter?: LandingFooterConfig;
+  onNavigateToControlPlaneTab?: (tab: string) => void;
   initialCatalog?: PublicCommercialCatalog | null;
-  websiteConfigOverride?: CentralWebsiteConfiguration;
+  initialFooter?: FooterEditableFields;
+  websiteConfigOverride?: CentralWebsiteConfiguration | null;
+  overrideConfig?: CentralWebsiteConfiguration | null;
 }
 
-const BILLING_CYCLES: { id: PublicCommercialBillingCycle; label: string }[] = [
-  { id: 'monthly', label: 'Monthly' },
-  { id: 'yearly', label: 'Annual' },
-  { id: 'lease_to_own', label: 'Lease-to-Own' }
-];
+function getProductIcon(id: string, title: string) {
+  const lower = `${id} ${title}`.toLowerCase();
+  if (lower.includes('flow')) return <GraduationCap className="h-6 w-6 text-white" />;
+  if (lower.includes('teacher')) return <NotebookPen className="h-6 w-6 text-white" />;
+  if (lower.includes('scme') || lower.includes('credential') || lower.includes('key')) {
+    return <KeyRound className="h-6 w-6 text-white" />;
+  }
+  if (lower.includes('cbt') || lower.includes('exam') || lower.includes('assessment')) {
+    return <ClipboardCheck className="h-6 w-6 text-white" />;
+  }
+  if (lower.includes('policy') || lower.includes('analytics')) {
+    return <BarChart3 className="h-6 w-6 text-white" />;
+  }
+  return <Landmark className="h-6 w-6 text-white" />;
+}
 
-function formatNgn(amount: number): string {
-  return `₦${Math.round(amount).toLocaleString('en-NG')}`;
+function getTrustIcon(idx: number) {
+  if (idx === 0) return <Zap className="h-6 w-6 text-[#a855f7]" />;
+  if (idx === 1) return <Lock className="h-6 w-6 text-[#a855f7]" />;
+  return <Handshake className="h-6 w-6 text-[#a855f7]" />;
+}
+
+function renderHeadlineWithAccent(headline: string) {
+  const accentPhrase = 'one secure platform.';
+  const idx = headline.toLowerCase().indexOf(accentPhrase);
+  if (idx === -1) {
+    return <>{headline}</>;
+  }
+  const before = headline.slice(0, idx);
+  const match = headline.slice(idx, idx + accentPhrase.length);
+  const after = headline.slice(idx + accentPhrase.length);
+  return (
+    <>
+      {before}
+      <span className="bg-gradient-to-r from-[#a855f7] via-[#9333ea] to-[#c084fc] bg-clip-text text-transparent">
+        {match}
+      </span>
+      {after}
+    </>
+  );
 }
 
 export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProps> = ({
@@ -54,868 +102,1028 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
   onExploreFlow,
   onOpenControlPlaneLogin,
   onNavigateToConsole,
-  initialFooter,
   initialCatalog,
-  websiteConfigOverride
+  initialFooter,
+  websiteConfigOverride = null,
+  overrideConfig = null
 }) => {
-  const [studentCount, setStudentCount] = useState<number>(800);
-  const [billingCycle, setBillingCycle] = useState<PublicCommercialBillingCycle>('yearly');
+  const effectiveOverride = websiteConfigOverride ?? overrideConfig;
+  const defaultConfig = useMemo(() => createDefaultCentralWebsiteConfig('curriculum_server'), []);
   const [centralConfig, setCentralConfig] = useState<CentralWebsiteConfiguration>(
-    websiteConfigOverride || createDefaultCentralWebsiteConfig('curriculum_server')
+    effectiveOverride || defaultConfig
   );
-  const [footer, setFooter] = useState<LandingFooterConfig>(
-    websiteConfigOverride?.footer || initialFooter || createDefaultLandingFooter('curriculum_server')
+  const [footer, setFooter] = useState<FooterEditableFields>(
+    initialFooter || effectiveOverride?.footer || createDefaultLandingFooter('curriculum_server')
   );
-  const [publishedCatalog, setPublishedCatalog] = useState<PublicCommercialCatalog | null>(
+  const [pricingCatalog, setPricingCatalog] = useState<PublicCommercialCatalog | null>(
     initialCatalog ?? null
   );
+  const [billingCycle, setBillingCycle] = useState<PublicCommercialBillingCycle>('yearly');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [heroImageError, setHeroImageError] = useState(false);
+
+  // Interactive Smart Sizing Estimator state
+  const [studentCount, setStudentCount] = useState(450);
+  const [selectedAddons, setSelectedAddons] = useState<string[]>(['Teachers Suite']);
+  const [ownershipModel, setOwnershipModel] = useState<'subscription' | 'lease_to_own'>('subscription');
 
   useEffect(() => {
-    let active = true;
+    if (initialCatalog !== undefined) {
+      setPricingCatalog(initialCatalog);
+    }
+  }, [initialCatalog]);
 
-    const loadPublishedCatalog = async () => {
+  useEffect(() => {
+    if (effectiveOverride) {
+      setCentralConfig(effectiveOverride);
+      setFooter(initialFooter || effectiveOverride.footer || createDefaultLandingFooter('curriculum_server'));
+      setHeroImageError(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
       try {
-        const res = await commercialBillingClient.getActiveCatalog();
-        if (active) {
-          setPublishedCatalog(res.catalog);
+        const cfg = await homepageClient.getPublicCentralWebsite('curriculum_server');
+        if (!cancelled && cfg) {
+          setCentralConfig(cfg);
+          if (cfg.footer && !initialFooter) {
+            setFooter(cfg.footer);
+          }
+          setHeroImageError(false);
         }
       } catch {
-        if (active) {
-          setPublishedCatalog(null);
-        }
+        // Fallback cleanly to default central config
       }
-    };
-
-    if (websiteConfigOverride) {
-      setCentralConfig(websiteConfigOverride);
-      if (websiteConfigOverride.footer) setFooter(websiteConfigOverride.footer);
-    } else {
-      void homepageClient
-        .getPublicCentralWebsite('curriculum_server')
-        .then(cfg => {
-          if (active && cfg) {
-            setCentralConfig(cfg);
-            if (!initialFooter && cfg.footer) setFooter(cfg.footer);
-          }
-        })
-        .catch(() => {
-          // Retain default canonical configuration when offline
-        });
-    }
-
-    if (!initialFooter && !websiteConfigOverride) {
-      setFooter(homepageClient.getCachedPlatformFooter('curriculum_server'));
-      void homepageClient
-        .getPlatformFooter('curriculum_server')
-        .then(res => {
-          if (active && res) setFooter(res);
-        })
-        .catch(() => {
-          // Retain cached/default platform footer when offline
-        });
-    }
-
-    const unsubCentral = homepageClient.subscribeCentralWebsite('curriculum_server', next => {
-      if (active && !websiteConfigOverride) {
-        setCentralConfig(next);
-        if (next.footer) setFooter(next.footer);
-      }
-    });
-
-    const unsubFooter = homepageClient.subscribePlatformFooter('curriculum_server', next => {
-      if (active && !websiteConfigOverride) setFooter(next);
-    });
+    })();
 
     if (initialCatalog === undefined) {
-      void loadPublishedCatalog();
+      (async () => {
+        try {
+          const active = await commercialBillingClient.getActiveCatalog();
+          if (!cancelled && active?.catalog) {
+            setPricingCatalog(active.catalog);
+          }
+        } catch {
+          // Keep clean quote fallback card when catalog isn't configured
+        }
+      })();
     }
 
-    const unsubscribePricing = subscribePriceBookUpdates(() => {
-      void loadPublishedCatalog();
-    });
-
     return () => {
-      active = false;
-      unsubCentral();
-      unsubFooter();
-      unsubscribePricing();
+      cancelled = true;
     };
-  }, [initialFooter, initialCatalog, websiteConfigOverride]);
-
-  const isDedicatedRecommended = studentCount >= 3000;
-
-  const publishedPlans = useMemo(
-    () => (publishedCatalog?.available ? publishedCatalog.publicPlans || [] : []),
-    [publishedCatalog]
-  );
-  const hasPublishedCatalog = publishedPlans.length > 0;
+  }, [effectiveOverride, initialFooter, initialCatalog]);
 
   const openControlPlaneLogin = () => {
     if (onOpenControlPlaneLogin) {
       onOpenControlPlaneLogin();
       return;
     }
-    onNavigateToConsole?.();
+    if (onNavigateToConsole) {
+      onNavigateToConsole();
+    }
   };
 
-  const getCycleQuoteAmount = (
-    plan: PublicCommercialPlan,
-    cycle: PublicCommercialBillingCycle
-  ): number | null => {
+  const toggleAddon = (addon: string) => {
+    setSelectedAddons((prev) =>
+      prev.includes(addon) ? prev.filter((item) => item !== addon) : [...prev, addon]
+    );
+  };
+
+  const recommendedSetup = useMemo(() => {
+    if (studentCount <= 350) {
+      return {
+        tier: 'Starter Campus',
+        hosting: 'Shared Cloud Workspace',
+        description:
+          'Fast setup for growing nurseries, primary schools, and single-campus secondary academies.'
+      };
+    }
+    if (studentCount <= 1200) {
+      return {
+        tier: 'Standard Institutional',
+        hosting: 'High-Priority Managed Cloud',
+        description:
+          'Ideal for established schools running full academics, Teachers Suite, bursary, and CBT exams.'
+      };
+    }
+    return {
+      tier: 'Dedicated District & Group',
+      hosting: 'Dedicated Private Server',
+      description:
+        'Isolated private infrastructure built for multi-campus groups, large colleges, and education boards.'
+    };
+  }, [studentCount]);
+
+  const headerConfig = centralConfig.header || defaultConfig.header;
+  const heroConfig = centralConfig.hero || defaultConfig.hero;
+  const navLinks =
+    headerConfig.navLinks && headerConfig.navLinks.length > 0
+      ? headerConfig.navLinks
+      : defaultConfig.header.navLinks;
+  const trustHighlights =
+    heroConfig.trustHighlights && heroConfig.trustHighlights.length > 0
+      ? heroConfig.trustHighlights
+      : defaultConfig.hero.trustHighlights;
+
+  const productSection =
+    centralConfig.sections.find((s) => s.type === 'product_intro' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.type === 'product_intro')!;
+  const teachersSection =
+    centralConfig.sections.find((s) => s.id === 'cs-teachers-suite' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.id === 'cs-teachers-suite')!;
+  const securitySection =
+    centralConfig.sections.find((s) => s.id === 'cs-security-value' && s.enabled) ||
+    centralConfig.sections.find((s) => s.type === 'value_propositions' && s.id !== 'cs-teachers-suite' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.id === 'cs-security-value')!;
+  const faqSection =
+    centralConfig.sections.find((s) => s.type === 'faq' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.type === 'faq')!;
+  const closingSection =
+    centralConfig.sections.find((s) => s.type === 'subscription_cta' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.type === 'subscription_cta')!;
+
+  const productItems =
+    productSection.items && productSection.items.length > 0
+      ? productSection.items
+      : defaultConfig.sections.find((s) => s.type === 'product_intro')!.items;
+  const teachersItems =
+    teachersSection.items && teachersSection.items.length > 0
+      ? teachersSection.items
+      : defaultConfig.sections.find((s) => s.id === 'cs-teachers-suite')!.items;
+  const securityItems =
+    securitySection.items && securitySection.items.length > 0
+      ? securitySection.items
+      : defaultConfig.sections.find((s) => s.id === 'cs-security-value')!.items;
+  const faqItems =
+    faqSection.items && faqSection.items.length > 0
+      ? faqSection.items
+      : defaultConfig.sections.find((s) => s.type === 'faq')!.items;
+
+  const activeHeroImage =
+    !heroImageError && (heroConfig.heroImageUrl || DEFAULT_CENTRAL_HERO_IMAGES.curriculum_server)
+      ? heroConfig.heroImageUrl || DEFAULT_CENTRAL_HERO_IMAGES.curriculum_server
+      : null;
+
+  const hasPublishedCatalog = Boolean(
+    pricingCatalog?.available &&
+      Array.isArray(pricingCatalog.publicPlans) &&
+      pricingCatalog.publicPlans.length > 0
+  );
+  const publishedPlans: PublicCommercialPlan[] = hasPublishedCatalog
+    ? pricingCatalog!.publicPlans
+    : [];
+
+  const brandWords = (headerConfig.brandLabel || 'Curriculum Server').trim().split(/\s+/);
+  const brandLeading = brandWords.length > 1 ? brandWords.slice(0, -1).join(' ') : headerConfig.brandLabel;
+  const brandTrailing = brandWords.length > 1 ? brandWords[brandWords.length - 1] : '';
+
+  const formatNgn = (amount: number, currency = 'NGN') => {
+    if (currency === 'NGN') {
+      return `₦${Math.round(amount).toLocaleString('en-NG')}`;
+    }
+    return `${currency} ${Math.round(amount).toLocaleString('en-NG')}`;
+  };
+
+  const getCycleQuoteAmount = (plan: PublicCommercialPlan): number | null => {
     if (plan.isCustomQuote) return null;
-    if (cycle === 'monthly') return plan.pricing.monthlyNgn;
-    if (cycle === 'lease_to_own') return plan.pricing.leaseToOwnMonthlyNgn;
+    if (billingCycle === 'monthly') return plan.pricing.monthlyNgn;
+    if (billingCycle === 'lease_to_own') return plan.pricing.leaseToOwnMonthlyNgn;
     return plan.pricing.yearlyNgn;
   };
 
-  const buildPlanSelection = (plan: PublicCommercialPlan): PublicPlanSelectionPayload => ({
-    planId: plan.planId,
-    serviceId: plan.serviceId,
-    planName: plan.name,
-    tierKey: plan.tierKey,
-    billingCycle,
-    priceBookVersionId: publishedCatalog?.priceBookVersionId || '',
-    versionCode: publishedCatalog?.versionCode || '',
-    currency: plan.currency || 'NGN',
-    quotedAmountNgn: getCycleQuoteAmount(plan, billingCycle),
-    isCustomQuote: plan.isCustomQuote,
-    includedSuites: plan.includedSuites || []
-  });
+  const handleSelectPublishedPlan = (plan: PublicCommercialPlan) => {
+    if (!pricingCatalog) {
+      onGetStarted(null);
+      return;
+    }
+    const quotedAmountNgn = getCycleQuoteAmount(plan);
+    onGetStarted({
+      planId: plan.planId,
+      serviceId: plan.serviceId,
+      planName: plan.name,
+      tierKey: plan.tierKey,
+      billingCycle,
+      priceBookVersionId: pricingCatalog.priceBookVersionId || '',
+      versionCode: pricingCatalog.versionCode || '',
+      currency: plan.currency,
+      quotedAmountNgn,
+      isCustomQuote: plan.isCustomQuote,
+      includedSuites: plan.includedSuites
+    });
+  };
 
   return (
-    <div className="min-h-screen bg-[#07070c] text-slate-100 antialiased selection:bg-[#9333ea]/30 selection:text-white">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-50 border-b border-white/10 bg-[#08070f]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
-          {/* Brand */}
-          <a
-            href="#top"
-            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-white"
-          >
-            <svg
-              className="h-7 w-7 shrink-0"
-              viewBox="0 0 28 28"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M14 3L24 8.5L14 14L4 8.5L14 3Z"
-                fill="#a855f7"
+    <div id="top" className="min-h-screen w-full bg-[#07070c] text-slate-100 font-sans antialiased selection:bg-[#8b3dff]/35 selection:text-white">
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-40 border-b border-[#8b3dff]/25 bg-[#07070c]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5 sm:px-6 lg:px-8">
+          <a href="#top" className="flex items-center gap-2.5 focus:outline-none">
+            {centralConfig.logoUrl ? (
+              <img
+                src={centralConfig.logoUrl}
+                alt={headerConfig.brandLabel || 'Curriculum Server'}
+                referrerPolicy="no-referrer"
+                className="h-9 w-9 rounded-lg object-contain"
               />
-              <path
-                d="M4 13.75L14 19.25L24 13.75"
-                stroke="#9333ea"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M4 18.75L14 24.25L24 18.75"
-                stroke="#7e22ce"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>{centralConfig.header.brandLabel || 'Curriculum Server'}</span>
+            ) : (
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#8b3dff] to-[#6d28d9] text-white shadow-[0_0_20px_-2px_rgba(139,61,255,0.65)]">
+                <Layers className="h-5 w-5" />
+              </span>
+            )}
+            <span className="text-lg font-extrabold tracking-tight text-white">
+              {brandLeading}{' '}
+              {brandTrailing && <span className="text-[#a855f7]">{brandTrailing}</span>}
+            </span>
           </a>
 
-          {/* Center Navigation */}
-          <nav className="hidden items-center gap-7 text-sm font-medium text-slate-300 md:flex">
-            {centralConfig.header.navLinks.map(link => (
-              <a key={link.id} href={link.href} className="transition hover:text-white">
+          <nav aria-label="Primary" className="hidden items-center gap-7 lg:flex">
+            {navLinks.map((link) => (
+              <a
+                key={link.id}
+                href={link.href}
+                className="text-sm font-medium text-slate-200 transition hover:text-[#c084fc]"
+              >
                 {link.label}
               </a>
             ))}
           </nav>
 
-          {/* Actions */}
-          <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-2.5 md:flex">
+            <button
+              type="button"
+              data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+              onClick={onExploreFlow}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-200 transition hover:border-emerald-300 hover:bg-emerald-500/20 hover:text-white"
+            >
+              <span>Curriculum Flow &#8599;</span>
+            </button>
             <button
               type="button"
               onClick={openControlPlaneLogin}
-              className="rounded-lg border border-white/15 bg-white/[0.04] px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-white/25 hover:bg-white/10 hover:text-white"
+              className="rounded-full border border-[#8b3dff]/60 bg-[#120b24]/80 px-5 py-2 text-xs font-semibold text-white transition hover:border-[#a855f7] hover:bg-[#1c1138]"
             >
-              {centralConfig.header.secondaryCtaLabel || 'Admin Login'}
+              {headerConfig.secondaryCtaLabel || 'Admin Login'}
             </button>
             <button
               type="button"
               onClick={() => onGetStarted()}
-              className="rounded-lg bg-[#9333ea] px-4 py-2 text-sm font-semibold text-white shadow-[0_0_20px_rgba(147,51,234,0.45)] transition hover:bg-[#a855f7]"
+              className="rounded-full bg-gradient-to-r from-[#7c3aed] to-[#9333ea] px-5 py-2 text-xs font-bold text-white shadow-[0_0_24px_-3px_rgba(139,61,255,0.75)] transition hover:from-[#8b3dff] hover:to-[#a855f7]"
             >
-              {centralConfig.header.primaryCtaLabel || 'Get Started'}
+              {headerConfig.primaryCtaLabel || 'Get Started'}
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label="Toggle navigation menu"
+            className="inline-flex items-center justify-center rounded-lg border border-white/15 bg-white/5 p-2 text-slate-200 lg:hidden"
+          >
+            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="border-t border-white/10 bg-[#0b0816] px-5 py-4 lg:hidden">
+            <div className="flex flex-col gap-3">
+              {navLinks.map((link) => (
+                <a
+                  key={link.id}
+                  href={link.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-sm font-medium text-slate-200 hover:text-[#c084fc]"
+                >
+                  {link.label}
+                </a>
+              ))}
+              <div className="mt-2 flex flex-col gap-2.5 border-t border-white/10 pt-3">
+                <button
+                  type="button"
+                  data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onExploreFlow();
+                  }}
+                  className="rounded-full border border-emerald-400/50 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-200"
+                >
+                  Curriculum Flow &#8599;
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openControlPlaneLogin();
+                  }}
+                  className="rounded-full border border-[#8b3dff]/55 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  {headerConfig.secondaryCtaLabel || 'Admin Login'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onGetStarted();
+                  }}
+                  className="rounded-full bg-[#8b3dff] px-4 py-2 text-xs font-bold text-white"
+                >
+                  {headerConfig.primaryCtaLabel || 'Get Started'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
-      <main id="top">
-        {/* Hero Section */}
-        <section className="relative overflow-hidden bg-[#07070c] py-20 sm:py-24 lg:py-28">
-          {/* Ambient radial purple lighting */}
-          <div className="pointer-events-none absolute -top-24 right-[-6rem] h-[28rem] w-[28rem] rounded-full bg-[#7e22ce]/25 blur-[120px]" />
-          <div className="pointer-events-none absolute bottom-[-8rem] left-[-6rem] h-[24rem] w-[28rem] rounded-full bg-[#6b21a8]/20 blur-[120px]" />
-          <div className="pointer-events-none absolute top-1/2 left-1/2 h-80 w-[44rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#9333ea]/10 blur-[110px]" />
+      <main>
+        {/* Hero Section: Deep Obsidian + Flanking Glowing 3D Violet Server Stacks */}
+        <section className="relative overflow-hidden bg-[#07070c] pb-16 pt-12 sm:pb-20 sm:pt-16 lg:pb-24 lg:pt-20">
+          {/* Background 3D Server Towers & Radiant Violet Atmosphere */}
+          <div className="pointer-events-none absolute inset-0">
+            {activeHeroImage && (
+              <img
+                src={activeHeroImage}
+                alt="Curriculum Server enterprise violet server infrastructure"
+                referrerPolicy="no-referrer"
+                onError={() => setHeroImageError(true)}
+                className="h-full w-full object-cover object-center opacity-75"
+              />
+            )}
+            {/* Center dark radial vignette for crisp centered headline legibility */}
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(ellipse 56% 64% at 50% 42%, rgba(7,7,12,0.88) 0%, rgba(7,7,12,0.45) 68%, rgba(7,7,12,0.75) 100%)'
+              }}
+            />
+            <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-[#07070c] to-transparent" />
+          </div>
 
-          {/* Left symmetric server-node network illustration */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 280 240"
-            fill="none"
-            className="pointer-events-none absolute top-1/2 left-4 hidden h-60 w-72 -translate-y-1/2 select-none opacity-75 lg:block xl:left-12"
-          >
-            {/* Connectors */}
-            <path d="M52 24H98C106 24 112 30 112 38V68" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M40 100H88" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M126 126V150C126 158 120 164 112 164H56C48 164 42 170 42 178V186" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M126 126V186" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M164 98H198C206 98 212 104 212 112V186" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M164 106C164 128 178 144 198 144H212" stroke="#6d4aff" strokeOpacity="0.22" strokeWidth="1.2" />
-            {/* Server Rack */}
-            <rect x="88" y="68" width="76" height="58" rx="10" fill="#171429" fillOpacity="0.85" stroke="#7c3aed" strokeOpacity="0.45" strokeWidth="1.5" />
-            <rect x="96" y="76" width="60" height="12" rx="3" fill="#231c40" stroke="#7c3aed" strokeOpacity="0.35" strokeWidth="1" />
-            <circle cx="103" cy="82" r="1.8" fill="#a855f7" fillOpacity="0.7" />
-            <rect x="112" y="81" width="36" height="2" rx="1" fill="#a855f7" fillOpacity="0.3" />
-            <rect x="96" y="92" width="60" height="12" rx="3" fill="#231c40" stroke="#7c3aed" strokeOpacity="0.35" strokeWidth="1" />
-            <circle cx="103" cy="98" r="1.8" fill="#a855f7" fillOpacity="0.7" />
-            <rect x="112" y="97" width="36" height="2" rx="1" fill="#a855f7" fillOpacity="0.3" />
-            <rect x="96" y="108" width="60" height="12" rx="3" fill="#231c40" stroke="#7c3aed" strokeOpacity="0.35" strokeWidth="1" />
-            <circle cx="103" cy="114" r="1.8" fill="#a855f7" fillOpacity="0.7" />
-            <rect x="112" y="113" width="36" height="2" rx="1" fill="#a855f7" fillOpacity="0.3" />
-            {/* Peripheral nodes */}
-            <rect x="24" y="10" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.32" strokeWidth="1.3" />
-            <rect x="12" y="86" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.32" strokeWidth="1.3" />
-            <rect x="28" y="186" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.28" strokeWidth="1.3" />
-            <rect x="112" y="186" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.32" strokeWidth="1.3" />
-            <rect x="198" y="186" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.32" strokeWidth="1.3" />
-          </svg>
-
-          {/* Right symmetric server-node network illustration */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 280 240"
-            fill="none"
-            className="pointer-events-none absolute top-1/2 right-4 hidden h-60 w-72 -translate-y-1/2 -scale-x-100 select-none opacity-75 lg:block xl:right-12"
-          >
-            <path d="M52 24H98C106 24 112 30 112 38V68" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M40 100H88" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M126 126V150C126 158 120 164 112 164H56C48 164 42 170 42 178V186" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M126 126V186" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M164 98H198C206 98 212 104 212 112V186" stroke="#6d4aff" strokeOpacity="0.32" strokeWidth="1.4" />
-            <path d="M164 106C164 128 178 144 198 144H212" stroke="#6d4aff" strokeOpacity="0.22" strokeWidth="1.2" />
-            <rect x="88" y="68" width="76" height="58" rx="10" fill="#171429" fillOpacity="0.85" stroke="#7c3aed" strokeOpacity="0.45" strokeWidth="1.5" />
-            <rect x="96" y="76" width="60" height="12" rx="3" fill="#231c40" stroke="#7c3aed" strokeOpacity="0.35" strokeWidth="1" />
-            <circle cx="103" cy="82" r="1.8" fill="#a855f7" fillOpacity="0.7" />
-            <rect x="112" y="81" width="36" height="2" rx="1" fill="#a855f7" fillOpacity="0.3" />
-            <rect x="96" y="92" width="60" height="12" rx="3" fill="#231c40" stroke="#7c3aed" strokeOpacity="0.35" strokeWidth="1" />
-            <circle cx="103" cy="98" r="1.8" fill="#a855f7" fillOpacity="0.7" />
-            <rect x="112" y="97" width="36" height="2" rx="1" fill="#a855f7" fillOpacity="0.3" />
-            <rect x="96" y="108" width="60" height="12" rx="3" fill="#231c40" stroke="#7c3aed" strokeOpacity="0.35" strokeWidth="1" />
-            <circle cx="103" cy="114" r="1.8" fill="#a855f7" fillOpacity="0.7" />
-            <rect x="112" y="113" width="36" height="2" rx="1" fill="#a855f7" fillOpacity="0.3" />
-            <rect x="24" y="10" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.32" strokeWidth="1.3" />
-            <rect x="12" y="86" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.32" strokeWidth="1.3" />
-            <rect x="28" y="186" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.28" strokeWidth="1.3" />
-            <rect x="112" y="186" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.32" strokeWidth="1.3" />
-            <rect x="198" y="186" width="28" height="28" rx="7" fill="#141224" stroke="#7c3aed" strokeOpacity="0.32" strokeWidth="1.3" />
-          </svg>
-
-          <div className="relative mx-auto max-w-4xl px-5 text-center">
-            <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-[#a855f7]/35 bg-[#151226]/85 px-4 py-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-slate-200 shadow-[0_0_24px_rgba(147,51,234,0.28)]">
-              <span className="h-2 w-2 rounded-full bg-[#22c55e]" />
-              {centralConfig.hero.badgeText}
+          <div className="relative z-10 mx-auto max-w-5xl px-5 text-center sm:px-6 lg:px-8">
+            {/* Violet Shield Badge */}
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#a855f7]/50 bg-gradient-to-r from-[#5b21b6]/80 via-[#7c3aed]/75 to-[#6d28d9]/80 px-4 py-1.5 text-[11px] font-bold tracking-wider text-purple-50 shadow-[0_0_24px_-4px_rgba(139,61,255,0.75)] backdrop-blur-sm">
+              <Shield className="h-3.5 w-3.5 shrink-0 text-white" />
+              <span>{heroConfig.badgeText}</span>
             </div>
 
-            <h1 className="mx-auto max-w-4xl bg-gradient-to-r from-[#b8bfd4] via-white to-[#b8bfd4] bg-clip-text text-4xl font-extrabold tracking-tight text-transparent sm:text-5xl lg:text-[3.6rem] lg:leading-[1.12]">
-              {centralConfig.hero.headline}
+            {/* Bold Centered Display Headline */}
+            <h1
+              aria-label={heroConfig.headline}
+              className="mx-auto mt-7 max-w-4xl text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-[60px] lg:leading-[1.07]"
+            >
+              {renderHeadlineWithAccent(heroConfig.headline)}
             </h1>
 
-            <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-slate-300/90 sm:text-lg">
-              {centralConfig.hero.subheadline}
+            {/* Subtitle */}
+            <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-slate-200/90 sm:text-lg">
+              {heroConfig.subheadline}
             </p>
 
-            <div className="mt-9 flex flex-col items-center justify-center gap-4 sm:flex-row">
+            {/* Dual Rounded Pill CTAs */}
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
               <button
                 type="button"
                 onClick={() => onGetStarted()}
-                className="w-full rounded-full bg-gradient-to-r from-[#8b3dff] to-[#a855f7] px-8 py-3.5 text-sm font-semibold text-white shadow-[0_0_34px_rgba(168,85,247,0.72)] transition hover:brightness-110 sm:w-auto sm:text-base"
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#7c3aed] via-[#8b3dff] to-[#9333ea] px-8 py-3.5 text-sm font-bold text-white shadow-[0_0_32px_-4px_rgba(139,61,255,0.85)] transition hover:brightness-110 sm:text-base"
               >
-                {centralConfig.hero.primaryCtaLabel}
+                <span>{heroConfig.primaryCtaLabel || 'Get Started →'}</span>
               </button>
               <a
                 href="#products"
-                className="w-full rounded-full border border-white/18 bg-[#181722]/90 px-8 py-3.5 text-sm font-semibold text-slate-100 transition hover:border-white/25 hover:bg-white/10 sm:w-auto sm:text-base"
+                className="inline-flex items-center justify-center gap-2 rounded-full border border-[#8b3dff]/60 bg-[#120b24]/80 px-8 py-3.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:border-[#c084fc] hover:bg-[#1a1034] sm:text-base"
               >
-                {centralConfig.hero.secondaryCtaLabel}
+                <span>{heroConfig.secondaryCtaLabel || 'Explore Platform Modules'}</span>
               </a>
             </div>
 
-            <p className="mt-4 text-xs text-slate-400">
-              {centralConfig.hero.supportingNote || 'Free institutional trial · No setup fees'}
-            </p>
+            {/* Quiet Supporting Note flanked by hairlines */}
+            {heroConfig.supportingNote && (
+              <div className="mt-6 flex items-center justify-center gap-3 text-xs font-medium text-slate-300/90">
+                <span className="h-px w-8 bg-slate-600/70" />
+                <span>{heroConfig.supportingNote}</span>
+                <span className="h-px w-8 bg-slate-600/70" />
+              </div>
+            )}
 
-            {/* 3-Column Trust Card */}
-            <div className="relative mx-auto mt-14 grid max-w-3xl grid-cols-1 items-center gap-5 overflow-hidden rounded-2xl border border-white/12 bg-[#141320]/75 px-6 py-6 shadow-[0_0_40px_rgba(147,51,234,0.14),0_25px_50px_-12px_rgba(0,0,0,0.7)] backdrop-blur-md sm:grid-cols-3 sm:gap-0">
-              <div className="pointer-events-none absolute inset-x-12 bottom-0 h-px bg-gradient-to-r from-transparent via-[#a855f7]/45 to-transparent" />
-              {centralConfig.hero.trustHighlights.slice(0, 3).map((item, idx) => (
+            {/* Glassmorphic 3-Column Trust Strip */}
+            <div className="mx-auto mt-10 grid max-w-4xl grid-cols-1 divide-y divide-white/10 rounded-2xl border border-[#8b3dff]/35 bg-[#120c24]/78 px-4 py-5 shadow-[0_0_45px_-12px_rgba(139,61,255,0.45)] backdrop-blur-xl sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              {trustHighlights.slice(0, 3).map((item, idx) => (
                 <div
                   key={`${item.label}-${idx}`}
-                  className={`px-4 py-1 ${idx < 2 ? 'sm:border-r sm:border-white/10' : ''}`}
+                  className="flex items-center justify-center gap-3.5 px-4 py-3 sm:py-1"
                 >
-                  <div className="text-xl font-bold text-white sm:text-2xl">{item.label}</div>
-                  <div className="mt-1 text-xs text-slate-400">{item.sublabel}</div>
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#8b3dff]/15 ring-1 ring-[#a855f7]/35">
+                    {getTrustIcon(idx)}
+                  </div>
+                  <div className="text-left">
+                    <div className="text-lg font-extrabold text-white">{item.label}</div>
+                    <div className="text-xs text-slate-300">{item.sublabel}</div>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
         </section>
 
-        {/* Product Suite */}
-        <section id="products" className="border-t border-white/10 bg-[#0f101a]/50 py-20">
-          <div className="mx-auto max-w-6xl px-5">
-            <div className="mx-auto max-w-2xl text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#a855f7]">
-                Applications
-              </p>
-              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                Everything your institution needs, in one place
+        {/* Section 1: Everything your institution needs, in one place (Product Ecosystem Cards) */}
+        <section id="products" className="relative bg-[#07070c] py-16 sm:py-20">
+          <div className="mx-auto max-w-7xl px-5 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-4xl text-center">
+              <div className="flex items-center justify-center gap-4">
+                <span className="hidden h-[2px] w-16 rounded-full bg-gradient-to-r from-transparent to-[#8b3dff] sm:block sm:w-24" />
+                <h2 className="text-2xl font-extrabold tracking-tight text-white sm:text-4xl">
+                  {productSection.title || 'Everything your institution needs, in one place'}
+                </h2>
+                <span className="hidden h-[2px] w-16 rounded-full bg-gradient-to-l from-transparent to-[#8b3dff] sm:block sm:w-24" />
+              </div>
+              {productSection.subtitle && (
+                <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-400 sm:text-base">
+                  {productSection.subtitle}
+                </p>
+              )}
+            </div>
+
+            {/* Sleek Horizontal Violet-Bordered Product Cards matching Mockup */}
+            <div className="mt-12 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {productItems.map((item) => {
+                const lower = `${item.id} ${item.title}`.toLowerCase();
+                const isFlow = lower.includes('flow');
+                const isTeachers = lower.includes('teacher');
+                const isCbt = lower.includes('cbt') || lower.includes('exam') || lower.includes('assessment');
+                const isAnalytics = lower.includes('policy') || lower.includes('analytics');
+                const isScme = lower.includes('scme');
+
+                let ctaLabel = 'Configure Platform';
+                let handleCardAction = () => {
+                  const el = document.getElementById('estimator');
+                  el?.scrollIntoView({ behavior: 'smooth' });
+                };
+
+                if (isFlow) {
+                  ctaLabel = 'Explore Curriculum Flow';
+                  handleCardAction = onExploreFlow;
+                } else if (isTeachers) {
+                  ctaLabel = 'Explore Teachers Suite';
+                  handleCardAction = () => {
+                    const el = document.getElementById('teachers-suite');
+                    el?.scrollIntoView({ behavior: 'smooth' });
+                  };
+                } else if (isCbt) {
+                  ctaLabel = 'See Exam Features';
+                  handleCardAction = () => onGetStarted(null);
+                } else if (isAnalytics) {
+                  ctaLabel = 'Explore Analytics';
+                  handleCardAction = () => onGetStarted(null);
+                } else if (isScme) {
+                  ctaLabel = 'View Security Controls';
+                  handleCardAction = () => {
+                    const el = document.getElementById('security');
+                    el?.scrollIntoView({ behavior: 'smooth' });
+                  };
+                }
+
+                return (
+                  <article
+                    key={item.id}
+                    className={
+                      isTeachers
+                        ? 'group flex flex-col justify-between rounded-2xl border border-[#a855f7]/65 bg-gradient-to-br from-[#1b1036] via-[#130c26] to-[#0d0a1a] p-6 shadow-[0_0_32px_-12px_rgba(168,85,247,0.55)] transition hover:border-[#c084fc]'
+                        : 'group flex flex-col justify-between rounded-2xl border border-[#8b3dff]/35 bg-gradient-to-br from-[#140e28]/90 to-[#0c0a17] p-6 transition hover:border-[#a855f7]/70 hover:shadow-[0_0_28px_-12px_rgba(139,61,255,0.45)]'
+                    }
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex items-center gap-3.5">
+                          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#8b3dff] to-[#6d28d9] shadow-lg shadow-[#8b3dff]/30">
+                            {getProductIcon(item.id, item.title)}
+                          </span>
+                          <div>
+                            <h3 className="text-lg font-extrabold text-white">{item.title}</h3>
+                            {item.badge && (
+                              <span className="mt-0.5 inline-block text-[11px] font-semibold text-[#c084fc]">
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-canonical-destination={isFlow ? CANONICAL_LANDING_URLS.FLOW : undefined}
+                          onClick={handleCardAction}
+                          aria-label={ctaLabel}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#8b3dff]/45 bg-[#8b3dff]/15 text-[#c084fc] transition group-hover:border-[#a855f7] group-hover:bg-[#8b3dff] group-hover:text-white"
+                        >
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <p className="mt-4 text-sm leading-relaxed text-slate-300">
+                        {item.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-5 border-t border-white/10 pt-4">
+                      {isFlow ? (
+                        <button
+                          type="button"
+                          data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+                          onClick={handleCardAction}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#c084fc] transition hover:text-white"
+                        >
+                          <span>{ctaLabel}</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleCardAction}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#c084fc] transition hover:text-white"
+                        >
+                          <span>{ctaLabel}</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Section 2: Teachers Suite Platform Spotlight */}
+        <section
+          id="teachers-suite"
+          className="border-t border-white/10 bg-gradient-to-b from-[#0d091c] to-[#07070c] py-20"
+        >
+          <div className="mx-auto max-w-7xl px-5 sm:px-6 lg:grid lg:grid-cols-12 lg:items-center lg:gap-12 lg:px-8">
+            <div className="lg:col-span-6">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#a855f7]/45 bg-[#8b3dff]/15 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#d8b4fe]">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{teachersSection.eyebrow || 'Teachers Suite'}</span>
+              </div>
+              <h2 className="mt-4 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                {teachersSection.title ||
+                  'Empower every educator with a portable, curriculum-grounded studio'}
               </h2>
-              <p className="mt-3 text-slate-400">
-                Start with one application today and add more as your school grows.
+              <p className="mt-4 text-base leading-relaxed text-slate-300">
+                {teachersSection.subtitle}
+              </p>
+
+              <div className="mt-7 space-y-4">
+                {teachersItems.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start gap-3.5 rounded-xl border border-white/10 bg-[#120d24]/80 p-4"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#8b3dff]/20 text-[#c084fc] ring-1 ring-[#a855f7]/35">
+                      {idx === 0 ? (
+                        <FileText className="h-4 w-4" />
+                      ) : idx === 1 ? (
+                        <Send className="h-4 w-4" />
+                      ) : (
+                        <Mic className="h-4 w-4" />
+                      )}
+                    </span>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-bold text-white">{item.title}</h3>
+                        {item.badge && (
+                          <span className="rounded-full bg-[#8b3dff]/25 px-2 py-0.5 text-[10px] font-semibold text-purple-200">
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                        {item.description}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-8 flex flex-wrap items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={() => onGetStarted(null)}
+                  className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#9333ea] px-7 py-3 text-sm font-bold text-white shadow-[0_0_24px_-4px_rgba(139,61,255,0.75)] transition hover:brightness-110"
+                >
+                  <span>{teachersSection.ctaLabel || 'Enable Teachers Suite'}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <a
+                  href="#pricing"
+                  className="inline-flex items-center gap-2 rounded-full border border-[#8b3dff]/45 bg-white/5 px-6 py-3 text-sm font-semibold text-purple-100 transition hover:border-[#a855f7] hover:bg-white/10"
+                >
+                  <span>Compare Institutional &amp; Educator Plans</span>
+                </a>
+              </div>
+            </div>
+
+            {/* Teachers Suite Architecture Overview Card */}
+            <div className="mt-10 lg:col-span-6 lg:mt-0">
+              <div className="rounded-2xl border border-[#8b3dff]/40 bg-[#110c22] p-6 shadow-2xl shadow-purple-950/60">
+                <div className="flex items-center justify-between border-b border-white/10 pb-4">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#8b3dff] to-[#6d28d9] text-white">
+                      <BookOpenCheck className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-bold text-white">Teachers Suite + Curriculum Flow Bridge</div>
+                      <div className="text-xs text-slate-400">Private Educator Preparation · Controlled Class Publishing</div>
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                    Active Module
+                  </span>
+                </div>
+
+                <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div className="rounded-xl border border-[#8b3dff]/25 bg-[#0b0818] p-4">
+                    <div className="text-xs font-bold uppercase tracking-wide text-[#c084fc]">
+                      Teacher Private Space
+                    </div>
+                    <ul className="mt-3 space-y-2 text-xs text-slate-300">
+                      <li className="flex items-center gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#a855f7]" />
+                        <span>NERDC 2026 lesson note drafts</span>
+                      </li>
+                      <li className="flex items-center gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#a855f7]" />
+                        <span>Voice dictation &amp; personal files</span>
+                      </li>
+                      <li className="flex items-center gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#a855f7]" />
+                        <span>Stays private from school admins</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-500/25 bg-[#08171c] p-4">
+                    <div className="text-xs font-bold uppercase tracking-wide text-emerald-300">
+                      Published to School Class
+                    </div>
+                    <ul className="mt-3 space-y-2 text-xs text-slate-300">
+                      <li className="flex items-center gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Verified student study handouts</span>
+                      </li>
+                      <li className="flex items-center gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Class homework &amp; grading sync</span>
+                      </li>
+                      <li className="flex items-center gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Instant parent portal visibility</span>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="mt-4 rounded-xl border border-white/10 bg-[#17112e] p-4 text-xs text-slate-300">
+                  <strong className="text-white">Flexible adoption:</strong> Institutions can bundle Teachers Suite for all faculty during onboarding, or individual teachers can activate a personal termly plan directly.
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Section 3: Interactive Smart Sizing Estimator */}
+        <section id="estimator" className="border-t border-white/10 bg-[#07070c] py-20">
+          <div className="mx-auto max-w-6xl px-5 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-3xl text-center">
+              <p className="text-xs font-bold uppercase tracking-widest text-[#a855f7]">
+                Smart Sizing Estimator
+              </p>
+              <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                Right-sized for your school
+              </h2>
+              <p className="mt-3 text-sm text-slate-400 sm:text-base">
+                Adjust your student population and platform modules to preview your recommended Curriculum Server deployment.
+              </p>
+            </div>
+
+            <div className="mt-10 grid gap-8 rounded-3xl border border-[#8b3dff]/35 bg-[#100b20] p-6 sm:p-8 lg:grid-cols-12">
+              <div className="space-y-6 lg:col-span-7">
+                <div>
+                  <div className="flex items-center justify-between text-sm">
+                    <label htmlFor="cs-student-slider" className="font-semibold text-white">
+                      Estimated Student Population
+                    </label>
+                    <span className="rounded-full bg-[#8b3dff]/20 px-3 py-1 font-bold text-[#d8b4fe]">
+                      {studentCount.toLocaleString()} students
+                    </span>
+                  </div>
+                  <input
+                    id="cs-student-slider"
+                    type="range"
+                    min={100}
+                    max={3000}
+                    step={50}
+                    value={studentCount}
+                    onChange={(e) => setStudentCount(Number(e.target.value))}
+                    className="mt-3 h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-800 accent-[#9333ea]"
+                  />
+                  <div className="mt-1.5 flex justify-between text-xs text-slate-400">
+                    <span>100</span>
+                    <span>1,000</span>
+                    <span>2,000</span>
+                    <span>3,000+</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-sm font-semibold text-white">Select Optional Platform Modules</div>
+                  <div className="mt-3 flex flex-wrap gap-2.5">
+                    {['Teachers Suite', 'CBT Exam Engine', 'Policy & Analytics', 'Dedicated Private Server'].map(
+                      (addon) => {
+                        const active = selectedAddons.includes(addon);
+                        return (
+                          <button
+                            key={addon}
+                            type="button"
+                            onClick={() => toggleAddon(addon)}
+                            className={
+                              active
+                                ? 'rounded-full border border-[#a855f7] bg-[#8b3dff]/25 px-4 py-2 text-xs font-bold text-white'
+                                : 'rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-medium text-slate-300 transition hover:border-[#8b3dff]/50 hover:text-white'
+                            }
+                          >
+                            {active ? '✓ ' : '+ '}
+                            {addon}
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-sm font-semibold text-white">Preferred Ownership Model</div>
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setOwnershipModel('subscription')}
+                      className={
+                        ownershipModel === 'subscription'
+                          ? 'rounded-xl border border-[#a855f7] bg-[#8b3dff]/20 p-3.5 text-left text-white'
+                          : 'rounded-xl border border-white/10 bg-[#0b0817] p-3.5 text-left text-slate-300 hover:border-white/25'
+                      }
+                    >
+                      <div className="text-xs font-bold">Standard Subscription</div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">Monthly or annual managed billing</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOwnershipModel('lease_to_own')}
+                      className={
+                        ownershipModel === 'lease_to_own'
+                          ? 'rounded-xl border border-[#a855f7] bg-[#8b3dff]/20 p-3.5 text-left text-white'
+                          : 'rounded-xl border border-white/10 bg-[#0b0817] p-3.5 text-left text-slate-300 hover:border-white/25'
+                      }
+                    >
+                      <div className="text-xs font-bold">Lease-to-Own</div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">Build equity &amp; own outright</div>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-[#a855f7]/45 bg-gradient-to-b from-[#1b1136] to-[#0d091d] p-6 lg:col-span-5">
+                <div>
+                  <span className="inline-flex rounded-full bg-[#8b3dff]/25 px-3 py-1 text-xs font-bold text-[#e9d5ff]">
+                    Recommended Configuration
+                  </span>
+                  <h3 className="mt-3 text-2xl font-extrabold text-white">
+                    {recommendedSetup.tier}
+                  </h3>
+                  <p className="mt-1 text-xs font-semibold text-[#c084fc]">
+                    {recommendedSetup.hosting} ·{' '}
+                    {ownershipModel === 'lease_to_own' ? 'Lease-to-Own Path' : 'Managed Subscription'}
+                  </p>
+                  <p className="mt-3 text-sm leading-relaxed text-slate-300">
+                    {recommendedSetup.description}
+                  </p>
+
+                  <div className="mt-4 border-t border-white/10 pt-4">
+                    <div className="text-xs font-semibold text-slate-400">Included Core + Add-Ons</div>
+                    <ul className="mt-2 space-y-1.5 text-xs text-slate-200">
+                      <li className="flex items-center gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#a855f7]" />
+                        <span>Curriculum Flow School Workspace + SCME Security</span>
+                      </li>
+                      {selectedAddons.map((addon) => (
+                        <li key={addon} className="flex items-center gap-2">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[#a855f7]" />
+                          <span>{addon}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onGetStarted(null)}
+                  className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#9333ea] px-6 py-3.5 text-sm font-bold text-white shadow-[0_0_24px_-4px_rgba(139,61,255,0.75)] transition hover:brightness-110"
+                >
+                  <span>Start with this Setup</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Section 4: Security, Infrastructure & 3-Step Launch */}
+        <section id="security" className="border-t border-white/10 bg-[#0b0816] py-20">
+          <div className="mx-auto max-w-6xl px-5 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-3xl text-center">
+              <p className="text-xs font-bold uppercase tracking-widest text-[#a855f7]">
+                {securitySection.eyebrow || 'Security & Infrastructure'}
+              </p>
+              <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                {securitySection.title || 'Strict school isolation engineered for institutional trust'}
+              </h2>
+              <p className="mt-3 text-sm text-slate-400 sm:text-base">
+                {securitySection.subtitle}
               </p>
             </div>
 
             <div className="mt-12 grid gap-6 md:grid-cols-3">
-              {/* Card 1 */}
-              <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0f101a] p-7 transition hover:border-[#9333ea]/40">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#9333ea]/15 text-[#a855f7]">
-                      <svg
-                        className="h-5 w-5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M12 14l9-5-9-5-9 5 9 5z"
-                        />
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M12 14l6.16-3.422A12.083 12.083 0 0112 21a12.083 12.083 0 01-6.16-10.422L12 14z"
-                        />
-                      </svg>
-                    </span>
-                    <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-300">
-                      Most Popular
-                    </span>
-                  </div>
-                  <h3 className="mt-5 text-xl font-bold text-white">Curriculum Flow</h3>
-                  <p className="mt-1 text-sm font-medium text-[#a855f7]">
-                    Complete School Management
-                  </p>
-                  <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                    Lesson plan approvals, NERDC curriculum tracking, daily attendance, report
-                    cards, and school fee billing.
+              {securityItems.map((pillar) => (
+                <div
+                  key={pillar.id}
+                  className="rounded-2xl border border-white/10 bg-[#120d24] p-6"
+                >
+                  <ShieldCheck className="h-6 w-6 text-[#a855f7]" />
+                  <h3 className="mt-4 text-lg font-bold text-white">{pillar.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-300">
+                    {pillar.description}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
-                  onClick={onExploreFlow}
-                  className="mt-6 inline-flex items-center text-left text-sm font-semibold text-purple-300 hover:text-white"
-                >
-                  Explore Curriculum Flow &rarr;
-                </button>
+              ))}
+            </div>
+
+            {/* 3-Step Launch Band */}
+            <div className="mt-16 rounded-3xl border border-[#8b3dff]/25 bg-[#0f0b1d] p-7 sm:p-10">
+              <div className="text-center">
+                <p className="text-xs font-bold uppercase tracking-widest text-[#a855f7]">
+                  Fast Institutional Onboarding
+                </p>
+                <h3 className="mt-2 text-2xl font-extrabold text-white sm:text-3xl">
+                  Up and running in days
+                </h3>
               </div>
 
-              {/* Card 2 */}
-              <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0f101a] p-7 transition hover:border-[#9333ea]/40">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#9333ea]/15 text-[#a855f7]">
-                      <svg
-                        className="h-5 w-5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
-                        />
-                      </svg>
+              <div className="mt-8 grid gap-6 md:grid-cols-3">
+                {[
+                  {
+                    step: '01',
+                    title: 'Register Your School',
+                    body: 'Choose your suites—Curriculum Flow, Teachers Suite, and CBT Exams—and submit your school details.'
+                  },
+                  {
+                    step: '02',
+                    title: 'Automated Private Setup',
+                    body: 'Your isolated school workspace, domain address, and security keys are prepared automatically.'
+                  },
+                  {
+                    step: '03',
+                    title: 'Invite Staff & Families',
+                    body: 'Proprietors, teachers, bursars, parents, and students sign in immediately with clear role boundaries.'
+                  }
+                ].map((item) => (
+                  <div key={item.step} className="rounded-2xl border border-white/10 bg-[#16102c] p-5">
+                    <span className="text-xs font-extrabold tracking-widest text-[#a855f7]">
+                      STEP {item.step}
                     </span>
-                    <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-slate-300">
-                      Testing &amp; Exams
-                    </span>
+                    <h4 className="mt-2 text-base font-bold text-white">{item.title}</h4>
+                    <p className="mt-1.5 text-sm text-slate-400">{item.body}</p>
                   </div>
-                  <h3 className="mt-5 text-xl font-bold text-white">CBT Exam Engine</h3>
-                  <p className="mt-1 text-sm font-medium text-[#a855f7]">
-                    Secure Computer-Based Testing
-                  </p>
-                  <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                    Run online or offline exams with cheat-proof browser lockdown, question banks,
-                    and instant grading.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onGetStarted()}
-                  className="mt-6 inline-flex items-center text-left text-sm font-semibold text-purple-300 hover:text-white"
-                >
-                  See Exam Features &rarr;
-                </button>
-              </div>
-
-              {/* Card 3 */}
-              <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0f101a] p-7 transition hover:border-[#9333ea]/40">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#9333ea]/15 text-[#a855f7]">
-                      <svg
-                        className="h-5 w-5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                        />
-                      </svg>
-                    </span>
-                    <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-slate-300">
-                      Boards &amp; Gov
-                    </span>
-                  </div>
-                  <h3 className="mt-5 text-xl font-bold text-white">Policy &amp; Analytics</h3>
-                  <p className="mt-1 text-sm font-medium text-[#a855f7]">Multi-School Insights</p>
-                  <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                    Track enrollment, school performance, and curriculum compliance across states
-                    or school groups.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onGetStarted()}
-                  className="mt-6 inline-flex items-center text-left text-sm font-semibold text-purple-300 hover:text-white"
-                >
-                  Explore Analytics &rarr;
-                </button>
+                ))}
               </div>
             </div>
           </div>
         </section>
 
-        {/* Interactive School Size Estimator */}
-        <section id="estimator" className="py-20">
-          <div className="mx-auto max-w-4xl px-5">
-            <div className="text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#a855f7]">
-                Smart Sizing
-              </p>
-              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                Right-sized for your school
-              </h2>
-              <p className="mt-3 text-slate-400">
-                Slide to match your student count and see the setup we recommend.
-              </p>
-            </div>
-
-            <div className="mt-10 rounded-2xl border border-white/10 bg-[#0f101a] p-6 sm:p-10">
-              {/* Slider Header */}
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <label htmlFor="studentRange" className="text-base font-medium text-slate-200">
-                  How many students do you have?
-                </label>
-                <div className="text-2xl font-bold text-[#a855f7]">
-                  <span id="studentCount">{studentCount.toLocaleString()}</span> students
-                </div>
-              </div>
-
-              <input
-                id="studentRange"
-                type="range"
-                min={200}
-                max={6000}
-                step={100}
-                value={studentCount}
-                onChange={e => setStudentCount(Number(e.target.value))}
-                className="mt-6 h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-700 accent-[#9333ea] [&::-webkit-slider-thumb]:h-[22px] [&::-webkit-slider-thumb]:w-[22px] [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[3px] [&::-webkit-slider-thumb]:border-[#f3e8ff] [&::-webkit-slider-thumb]:bg-[#9333ea] [&::-webkit-slider-thumb]:shadow-[0_0_12px_rgba(147,51,234,0.6)] [&::-moz-range-thumb]:h-[22px] [&::-moz-range-thumb]:w-[22px] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[3px] [&::-moz-range-thumb]:border-[#f3e8ff] [&::-moz-range-thumb]:bg-[#9333ea] [&::-moz-range-thumb]:shadow-[0_0_12px_rgba(147,51,234,0.6)]"
-              />
-
-              <div className="mt-3 flex justify-between text-xs text-slate-400">
-                <span>200</span>
-                <span>3,000+ (Dedicated Server)</span>
-                <span>6,000+</span>
-              </div>
-
-              {/* Recommended Output Grid */}
-              <div className="mt-8 grid gap-4 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/10 bg-[#151726] p-4">
-                  <div className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                    Recommended Tier
-                  </div>
-                  <div id="planTier" className="mt-1.5 text-base font-bold text-white">
-                    {isDedicatedRecommended
-                      ? 'Dedicated Private Server'
-                      : 'Standard Institutional'}
-                  </div>
-                  <div id="planSubtitle" className="mt-0.5 text-xs text-purple-300">
-                    {isDedicatedRecommended
-                      ? 'Single-Tenant Cloud Infrastructure'
-                      : 'Shared Secure Cloud'}
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-[#151726] p-4">
-                  <div className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                    Included Storage
-                  </div>
-                  <div id="storageTier" className="mt-1.5 text-base font-bold text-white">
-                    {isDedicatedRecommended ? 'Dedicated Cloud Storage' : 'Managed Cloud Storage'}
-                  </div>
-                  <div className="mt-0.5 text-xs text-slate-400">Or connect Google Drive</div>
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-[#151726] p-4">
-                  <div className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                    Data Protection
-                  </div>
-                  <div className="mt-1.5 text-base font-bold text-emerald-300">
-                    Private &amp; Isolated
-                  </div>
-                  <div className="mt-0.5 text-xs text-slate-400">Automatic daily backups</div>
-                </div>
-              </div>
-
-              <div className="mt-8 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => onGetStarted()}
-                  className="rounded-xl bg-[#9333ea] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#a855f7]"
-                >
-                  Start with this Setup &rarr;
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 3-Step Onboarding */}
-        <section className="border-t border-white/10 bg-[#0f101a]/50 py-20">
-          <div className="mx-auto max-w-6xl px-5">
-            <div className="mx-auto max-w-2xl text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#a855f7]">
-                How It Works
-              </p>
-              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                Up and running in days
-              </h2>
-            </div>
-
-            <div className="mt-12 grid gap-8 md:grid-cols-3">
-              <div className="rounded-2xl border border-white/10 bg-[#0f101a] p-7">
-                <div className="text-sm font-bold text-[#a855f7]">01</div>
-                <h3 className="mt-2 text-lg font-bold text-white">Create Your Profile</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Register your school online and save your progress anytime before launching.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-[#0f101a] p-7">
-                <div className="text-sm font-bold text-[#a855f7]">02</div>
-                <h3 className="mt-2 text-lg font-bold text-white">Verify &amp; Choose Your Plan</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Complete quick school verification and pick a subscription or Lease-to-Own
-                  option.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-[#0f101a] p-7">
-                <div className="text-sm font-bold text-[#a855f7]">03</div>
-                <h3 className="mt-2 text-lg font-bold text-white">Go Live Automatically</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  We set up your private workspace, staff logins, and curriculum templates for you.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Trust & Security */}
-        <section id="security" className="py-20">
-          <div className="mx-auto max-w-6xl px-5">
-            <div className="grid items-center gap-12 lg:grid-cols-2">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-widest text-[#a855f7]">
-                  Security &amp; Ownership
-                </p>
-                <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                  Built for privacy, ownership, and peace of mind.
-                </h2>
-                <p className="mt-4 leading-relaxed text-slate-400">
-                  Every student record, grade, and financial entry stays protected—giving
-                  proprietors, principals, and auditors full confidence.
-                </p>
-                <a
-                  href="#contact"
-                  className="mt-6 inline-flex items-center text-sm font-semibold text-purple-300 hover:text-white"
-                >
-                  Want the technical specs? View Architecture &amp; Security Docs &rarr;
-                </a>
-              </div>
-
-              <div className="space-y-4">
-                <div className="flex gap-4 rounded-2xl border border-white/10 bg-[#0f101a] p-5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#9333ea]/15 text-[#a855f7]">
-                    <svg
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                      />
-                    </svg>
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-white">Strict Data Privacy</h3>
-                    <p className="mt-1 text-sm text-slate-400">
-                      Every school’s records are locked separately so no other institution can ever
-                      see your data. NDPR &amp; FERPA compliant.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex gap-4 rounded-2xl border border-white/10 bg-[#0f101a] p-5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#9333ea]/15 text-[#a855f7]">
-                    <svg
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"
-                      />
-                    </svg>
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-white">You Control Your Files</h3>
-                    <p className="mt-1 text-sm text-slate-400">
-                      Store records in our secure cloud, your school’s own Google Workspace Drive,
-                      or both.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex gap-4 rounded-2xl border border-white/10 bg-[#0f101a] p-5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#9333ea]/15 text-[#a855f7]">
-                    <svg
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
-                      />
-                    </svg>
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-white">Tamper-Proof History</h3>
-                    <p className="mt-1 text-sm text-slate-400">
-                      Every grade change, curriculum update, and admin approval is permanently
-                      logged for easy auditing.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Pricing CTA Section (Live Published Plans or Clean Custom Quote CTA) */}
+        {/* Section 5: Pricing */}
         <section
           id="pricing"
           data-pricing-state={hasPublishedCatalog ? 'published' : 'custom_quote'}
-          className="border-t border-white/10 bg-[#0f101a]/50 py-20"
+          className="border-t border-white/10 bg-[#07070c] py-20"
         >
           {hasPublishedCatalog ? (
-            <div className="mx-auto max-w-6xl px-5">
-              <div className="mx-auto max-w-2xl text-center">
-                <p className="text-xs font-semibold uppercase tracking-widest text-[#a855f7]">
-                  Pricing
-                </p>
-                <h2 className="mt-2 text-3xl font-bold tracking-tight text-white">
-                  Flexible plans that grow with you
+            <div className="mx-auto max-w-6xl px-5 sm:px-6 lg:px-8">
+              <div className="text-center">
+                <p className="text-xs font-bold uppercase tracking-widest text-[#a855f7]">Pricing</p>
+                <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                  Transparent institutional plans
                 </h2>
-                <p className="mx-auto mt-4 max-w-xl text-slate-300">
-                  Whether you are a single-campus academy or a state education board, choose
-                  monthly subscriptions or our <strong>Lease-to-Own</strong> plan to own your
-                  platform outright over time.
+                <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-400">
+                  Choose Standard Institutional subscriptions, Lease-to-Own ownership plans, or Teachers Suite educator access.
                 </p>
 
-                <div
-                  role="tablist"
-                  aria-label="Billing cycle"
-                  className="mt-8 inline-flex flex-wrap justify-center gap-1 rounded-xl border border-white/10 bg-[#0f101a] p-1"
-                >
-                  {BILLING_CYCLES.map(cycle => {
-                    const active = billingCycle === cycle.id;
-                    return (
-                      <button
-                        key={cycle.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setBillingCycle(cycle.id)}
-                        className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
-                          active
-                            ? 'bg-[#9333ea] text-white shadow-sm'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {cycle.label}
-                      </button>
-                    );
-                  })}
+                <div className="mt-6 inline-flex rounded-full border border-white/15 bg-[#120d24] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setBillingCycle('monthly')}
+                    className={
+                      billingCycle === 'monthly'
+                        ? 'rounded-full bg-[#8b3dff] px-4 py-1.5 text-xs font-bold text-white'
+                        : 'rounded-full px-4 py-1.5 text-xs font-semibold text-slate-300'
+                    }
+                  >
+                    Monthly
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillingCycle('yearly')}
+                    className={
+                      billingCycle === 'yearly'
+                        ? 'rounded-full bg-[#8b3dff] px-4 py-1.5 text-xs font-bold text-white'
+                        : 'rounded-full px-4 py-1.5 text-xs font-semibold text-slate-300'
+                    }
+                  >
+                    Annual (Save)
+                  </button>
                 </div>
               </div>
 
-              <div className="mt-12 grid gap-6 md:grid-cols-3">
-                {publishedPlans.map(plan => {
-                  const isHighlighted = Boolean(plan.isPopular || plan.isFeatured);
-                  const renderPriceBlock = () => {
-                    if (plan.isCustomQuote) {
-                      return (
-                        <div>
-                          <div className="text-3xl font-extrabold text-white">Custom</div>
-                          <div className="mt-1 text-xs text-slate-400">
-                            {plan.customPriceCaption || 'Tailored institutional agreement'}
-                          </div>
-                        </div>
-                      );
-                    }
-                    if (billingCycle === 'yearly') {
-                      if (
-                        plan.pricing.yearlyNgn === null ||
-                        plan.pricing.yearlyMonthlyEquivalentNgn === null
-                      ) {
-                        return (
-                          <div className="text-sm font-semibold text-slate-400">
-                            Unavailable on this cycle
-                          </div>
-                        );
-                      }
-                      return (
-                        <div>
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-3xl font-extrabold text-white">
-                              {formatNgn(plan.pricing.yearlyMonthlyEquivalentNgn)}
-                            </span>
-                            <span className="text-xs text-slate-400">/ month</span>
-                          </div>
-                          <div className="mt-1 text-xs text-slate-400">
-                            Billed annually ({formatNgn(plan.pricing.yearlyNgn)} / year)
-                          </div>
-                        </div>
-                      );
-                    }
-                    if (billingCycle === 'monthly') {
-                      if (plan.pricing.monthlyNgn === null) {
-                        return (
-                          <div className="text-sm font-semibold text-slate-400">
-                            Unavailable on this cycle
-                          </div>
-                        );
-                      }
-                      return (
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="text-3xl font-extrabold text-white">
-                            {formatNgn(plan.pricing.monthlyNgn)}
-                          </span>
-                          <span className="text-xs text-slate-400">/ month</span>
-                        </div>
-                      );
-                    }
-                    if (plan.pricing.leaseToOwnMonthlyNgn === null) {
-                      return (
-                        <div className="text-sm font-semibold text-slate-400">
-                          Unavailable on this cycle
-                        </div>
-                      );
-                    }
-                    return (
-                      <div>
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="text-3xl font-extrabold text-white">
-                            {formatNgn(plan.pricing.leaseToOwnMonthlyNgn)}
-                          </span>
-                          <span className="text-xs text-slate-400">/ month</span>
-                        </div>
-                        {plan.pricing.leaseToOwnDurationMonths && (
-                          <div className="mt-1 text-xs text-slate-400">
-                            {plan.pricing.leaseToOwnDurationMonths}-month Lease-to-Own plan
-                          </div>
-                        )}
-                      </div>
-                    );
-                  };
+              <div className="mt-10 grid gap-6 md:grid-cols-3">
+                {publishedPlans.map((plan) => {
+                  const monthlyEq =
+                    billingCycle === 'yearly'
+                      ? plan.pricing.yearlyMonthlyEquivalentNgn
+                      : billingCycle === 'monthly'
+                        ? plan.pricing.monthlyNgn
+                        : plan.pricing.leaseToOwnMonthlyNgn;
+                  const annualTotal = billingCycle === 'yearly' ? plan.pricing.yearlyNgn : null;
+                  const isCycleUnavailable = !plan.isCustomQuote && monthlyEq === null && annualTotal === null;
 
                   return (
                     <div
                       key={plan.planId}
-                      className={`flex flex-col justify-between rounded-2xl border p-7 ${
-                        isHighlighted
-                          ? 'border-[#9333ea]/60 bg-[#151726]'
-                          : 'border-white/10 bg-[#0f101a]'
-                      }`}
+                      className="flex flex-col justify-between rounded-2xl border border-[#8b3dff]/35 bg-[#110c22] p-6"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-xl font-bold text-white">{plan.name}</h3>
-                          {(plan.badgeText || isHighlighted) && (
-                            <span className="rounded-full bg-[#9333ea]/20 px-3 py-1 text-xs font-medium text-purple-200">
-                              {plan.badgeText || 'Recommended'}
+                          <h3 className="text-lg font-extrabold text-white">{plan.name}</h3>
+                          {plan.badgeText && (
+                            <span className="rounded-full bg-[#8b3dff]/25 px-2.5 py-0.5 text-[10px] font-bold text-purple-200">
+                              {plan.badgeText}
                             </span>
                           )}
                         </div>
-                        <p className="mt-2 text-sm text-slate-400">{plan.description}</p>
-                        <div className="mt-6">{renderPriceBlock()}</div>
-                        <ul className="mt-6 space-y-2.5 text-sm text-slate-300">
-                          {(plan.features || []).slice(0, 6).map(feat => (
-                            <li key={feat} className="flex items-start gap-2.5">
-                              <span className="font-bold text-emerald-400">&check;</span>
-                              <span>{feat}</span>
+                        <p className="mt-1 text-xs text-slate-400">{plan.description}</p>
+
+                        <div className="mt-5">
+                          {plan.isCustomQuote ? (
+                            <div className="text-3xl font-extrabold text-white">
+                              Custom
+                              {plan.customPriceCaption && (
+                                <span className="mt-1 block text-xs font-normal text-slate-400">
+                                  {plan.customPriceCaption}
+                                </span>
+                              )}
+                            </div>
+                          ) : isCycleUnavailable ? (
+                            <div className="text-sm font-semibold text-amber-300">
+                              Unavailable on this cycle
+                            </div>
+                          ) : (
+                            <div>
+                              <div className="text-3xl font-extrabold text-white">
+                                {monthlyEq !== null ? formatNgn(monthlyEq, plan.currency) : formatNgn(annualTotal!, plan.currency)}
+                                <span className="text-xs font-normal text-slate-400">
+                                  {monthlyEq !== null ? '/month' : '/year'}
+                                </span>
+                              </div>
+                              {annualTotal !== null && (
+                                <p className="mt-1 text-xs text-slate-400">
+                                  Billed {formatNgn(annualTotal, plan.currency)} annually
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <ul className="mt-5 space-y-2 text-xs text-slate-300">
+                          {(plan.features || []).map((hl) => (
+                            <li key={hl} className="flex items-start gap-2">
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#a855f7]" />
+                              <span>{hl}</span>
                             </li>
                           ))}
                         </ul>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onGetStarted(buildPlanSelection(plan))}
-                        className="mt-8 w-full rounded-xl bg-[#9333ea] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#a855f7]"
+                        onClick={() => handleSelectPublishedPlan(plan)}
+                        className="mt-6 w-full rounded-full bg-[#8b3dff] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#a855f7]"
                       >
                         {plan.ctaLabel || `Select ${plan.name}`}
                       </button>
@@ -923,146 +1131,98 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                   );
                 })}
               </div>
+
+              <div className="mt-10 text-center">
+                <button
+                  type="button"
+                  onClick={() => onGetStarted(null)}
+                  className="inline-flex rounded-full border border-[#8b3dff]/55 bg-[#120b24] px-7 py-3 text-sm font-semibold text-white transition hover:border-[#a855f7]"
+                >
+                  Request a Custom Quote
+                </button>
+              </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-3xl px-5 text-center">
-              <div className="rounded-2xl border border-[#9333ea]/30 bg-gradient-to-b from-[#9333ea]/10 to-[#0f101a] p-8 sm:p-12">
-                <p className="text-xs font-semibold uppercase tracking-widest text-[#a855f7]">
-                  Pricing
+            <div className="mx-auto max-w-4xl px-5 text-center sm:px-6">
+              <div className="rounded-3xl border border-[#8b3dff]/40 bg-gradient-to-b from-[#1a1036] to-[#0e0a1d] p-8 shadow-[0_0_45px_-14px_rgba(139,61,255,0.45)] sm:p-12">
+                <p className="text-xs font-bold uppercase tracking-widest text-[#c084fc]">
+                  Pricing &amp; Ownership
                 </p>
-                <h2 className="mt-2 text-3xl font-bold tracking-tight text-white">
+                <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white">
                   Flexible plans that grow with you
                 </h2>
-                <p className="mx-auto mt-4 max-w-xl text-slate-300">
-                  Whether you are a single-campus academy or a state education board, choose
-                  monthly subscriptions or our <strong>Lease-to-Own</strong> plan to own your
-                  platform outright over time.
+                <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-base">
+                  Whether you are a single-campus academy on our <strong>Standard Institutional</strong> tier, an educator subscribing to <strong>Teachers Suite</strong>, or a state education board choosing our <strong>Lease-to-Own</strong> model to own your platform outright over time, every plan scales cleanly with your needs.
                 </p>
-                <div className="mt-8">
+                <div className="mt-8 flex flex-wrap items-center justify-center gap-3.5">
                   <button
                     type="button"
                     onClick={() => onGetStarted()}
-                    className="inline-flex rounded-xl bg-[#9333ea] px-8 py-3.5 text-base font-semibold text-white shadow-lg shadow-[#9333ea]/25 transition hover:bg-[#a855f7]"
+                    className="inline-flex rounded-full bg-gradient-to-r from-[#7c3aed] to-[#9333ea] px-8 py-3.5 text-sm font-bold text-white shadow-[0_0_28px_-4px_rgba(139,61,255,0.75)] transition hover:brightness-110 sm:text-base"
                   >
                     Request a Custom Quote
                   </button>
                 </div>
                 <p className="mt-4 text-xs text-slate-400">
-                  Tailored to your student count and selected modules.
+                  Tailored to your student count, Teachers Suite seats, and selected modules.
                 </p>
               </div>
             </div>
           )}
         </section>
 
-        {/* FAQ */}
-        <section id="faq" className="py-20">
-          <div className="mx-auto max-w-3xl px-5">
+        {/* Section 6: FAQ */}
+        <section id="faq" className="border-t border-white/10 bg-[#0b0816] py-20">
+          <div className="mx-auto max-w-3xl px-5 sm:px-6">
             <div className="text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#a855f7]">FAQ</p>
-              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white">
-                Frequently Asked Questions
+              <p className="text-xs font-bold uppercase tracking-widest text-[#a855f7]">
+                {faqSection.eyebrow || 'FAQ'}
+              </p>
+              <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white">
+                {faqSection.title || 'Frequently Asked Questions'}
               </h2>
             </div>
 
             <div className="mt-10 space-y-3">
-              <details className="group rounded-xl border border-white/10 bg-[#0f101a] p-5" open>
-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-white">
-                  How is this different from regular school software?
-                  <svg
-                    className="h-5 w-5 text-slate-400 transition-transform group-open:rotate-180"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                  Most school apps lock every school into one rigid setup. Curriculum Server lets
-                  you start simple and upgrade to dedicated private servers and extra modules—like
-                  CBT exams—whenever you grow.
-                </p>
-              </details>
-
-              <details className="group rounded-xl border border-white/10 bg-[#0f101a] p-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-white">
-                  Can we move to our own private server later?
-                  <svg
-                    className="h-5 w-5 text-slate-400 transition-transform group-open:rotate-180"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                  Yes. Larger schools and school groups can upgrade seamlessly from shared cloud
-                  hosting to dedicated private infrastructure with zero data loss.
-                </p>
-              </details>
-
-              <details className="group rounded-xl border border-white/10 bg-[#0f101a] p-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-white">
-                  How safe is our student and fee data?
-                  <svg
-                    className="h-5 w-5 text-slate-400 transition-transform group-open:rotate-180"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                  Your school&apos;s data is strictly separated, encrypted, and backed up
-                  automatically. All staff actions are logged so proprietors always have full
-                  visibility.
-                </p>
-              </details>
-
-              <details className="group rounded-xl border border-white/10 bg-[#0f101a] p-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-white">
-                  What is the Lease-to-Own model?
-                  <svg
-                    className="h-5 w-5 text-slate-400 transition-transform group-open:rotate-180"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                  Instead of paying subscription fees forever, your institution can spread payments
-                  over a fixed term to build equity and own your dedicated system outright.
-                </p>
-              </details>
+              {faqItems.map((faq, idx) => (
+                <details
+                  key={faq.id}
+                  open={idx === 0}
+                  className="group rounded-2xl border border-white/10 bg-[#120d24] p-5"
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-bold text-white">
+                    <span>{faq.title}</span>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-[#a855f7] transition-transform group-open:rotate-90" />
+                  </summary>
+                  <p className="mt-3 text-sm leading-relaxed text-slate-300">
+                    {faq.description}
+                  </p>
+                </details>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* Final CTA */}
-        <section id="get-started" className="border-t border-white/10 bg-[#0f101a]/50 py-20">
-          <div className="mx-auto max-w-3xl px-5 text-center">
-            <h2 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
-              Ready to modernize your institution?
+        {/* Section 7: Closing CTA */}
+        <section id="get-started" className="border-t border-white/10 bg-[#07070c] py-20">
+          <div className="mx-auto max-w-3xl px-5 text-center sm:px-6">
+            <p className="text-xs font-bold uppercase tracking-widest text-[#a855f7]">
+              {closingSection.eyebrow || 'Get Started'}
+            </p>
+            <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+              {closingSection.title || 'Ready to modernize your institution?'}
             </h2>
-            <p className="mt-3 text-slate-400">
-              Launch a secure, NERDC-aligned digital campus built for your school&apos;s future.
+            <p className="mt-3 text-slate-300">
+              {closingSection.subtitle ||
+                "Launch a secure, NERDC-aligned digital campus built for your school's future."}
             </p>
             <div className="mt-8 flex flex-col items-center justify-center gap-3.5 sm:flex-row">
               <button
                 type="button"
                 onClick={() => onGetStarted()}
-                className="w-full rounded-xl bg-[#9333ea] px-8 py-3.5 text-base font-semibold text-white shadow-lg shadow-[#9333ea]/25 transition hover:bg-[#a855f7] sm:w-auto"
+                className="w-full rounded-full bg-gradient-to-r from-[#7c3aed] to-[#9333ea] px-8 py-3.5 text-base font-bold text-white shadow-[0_0_28px_-4px_rgba(139,61,255,0.8)] transition hover:brightness-110 sm:w-auto"
               >
-                Get Started Now &rarr;
+                {closingSection.ctaLabel || 'Get Started Now →'}
               </button>
             </div>
           </div>

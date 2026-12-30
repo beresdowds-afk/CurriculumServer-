@@ -49,6 +49,10 @@ import {
   type ManagedDomainState
 } from '../../../server/domains/domainLifecycleService';
 import {
+  verifyOrchestrationPayloadBinding
+} from '../../../server/csiime/jobOrchestrationContracts';
+import {
+  DomainOwnershipConflictError,
   PostgresDomainLifecycleRepository,
   type DomainLifecyclePersistenceRepository
 } from '../../../server/domains/domainLifecycleRepository';
@@ -96,6 +100,7 @@ export type DomainManagerOperation =
 
 export interface DomainManagerJobRequest {
   readonly workload?: string;
+  readonly expectedServiceAccount?: string;
   readonly provisioningRequestId?: string;
   readonly idempotencyKey?: string;
   readonly operation: DomainManagerOperation;
@@ -103,6 +108,17 @@ export interface DomainManagerJobRequest {
   readonly tenantId: string;
   readonly schoolId?: string;
   readonly authorizationDecision?: string;
+  readonly piamDecisionId?: string | null;
+  readonly piamEvidenceReference?: string | null;
+  readonly piamEvidenceHash?: string | null;
+  readonly authorizationMode?: 'automated_piam' | 'human_approval_piam';
+  readonly piamApprovalId?: string | null;
+  readonly approverIdentity?: string | null;
+  readonly principalAuthenticated?: boolean;
+  readonly principalMfaVerified?: boolean;
+  readonly actorRole?: string;
+  readonly payloadBindingDigest?: string | null;
+  readonly allowExplicitReclaim?: boolean;
   // execute_dns_provisioning
   readonly domainName?: string;
   readonly provider?: RegistrarProviderId;
@@ -180,9 +196,61 @@ async function buildLiveRegistrarAdapters(
   };
 }
 
-export function validateDomainManagerRequest(req: DomainManagerJobRequest): void {
+export function validateDomainManagerRequest(
+  req: DomainManagerJobRequest,
+  expectedServiceAccount?: string
+): void {
   if (!req || typeof req !== 'object') {
     throw new InfraJobRuntimeError('JOB_REQUEST_INVALID', 'Domain Manager request must be an object.', 2);
+  }
+  if (req.workload && req.workload.trim() !== 'curriculum-domain-manager') {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      `Cross-job payload substitution blocked: payload workload '${req.workload}' does not match 'curriculum-domain-manager'.`,
+      3
+    );
+  }
+  if (
+    expectedServiceAccount &&
+    req.expectedServiceAccount &&
+    req.expectedServiceAccount.trim().toLowerCase() !== expectedServiceAccount.trim().toLowerCase()
+  ) {
+    throw new InfraJobRuntimeError(
+      'JOB_IDENTITY_MISMATCH',
+      `Payload expectedServiceAccount '${req.expectedServiceAccount}' does not match runtime service account '${expectedServiceAccount}'.`,
+      2
+    );
+  }
+  if (req.principalAuthenticated === false) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      'Unauthenticated principal is prohibited from executing curriculum-domain-manager mutations.',
+      3
+    );
+  }
+  if (req.principalMfaVerified === false) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      'Verified MFA assurance is required for curriculum-domain-manager mutations.',
+      3
+    );
+  }
+  if (req.payloadBindingDigest && expectedServiceAccount) {
+    const boundHost = (req.domainName ?? req.hostname ?? '').trim().toLowerCase();
+    try {
+      verifyOrchestrationPayloadBinding({
+        expectedWorkload: 'curriculum-domain-manager',
+        expectedServiceAccount,
+        payload: req,
+        targetBinding: `${req.tenantId}:${req.schoolId ?? ''}:${boundHost}`
+      });
+    } catch (err: unknown) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        err instanceof Error ? err.message : 'Orchestration payload binding verification failed.',
+        3
+      );
+    }
   }
   if (!ALLOWED_DOMAIN_OPERATIONS.has(req.operation)) {
     throw new InfraJobRuntimeError(
@@ -308,7 +376,15 @@ export async function executeDomainManagerJob(
     validateSpecialistJobExecutionEnvelope(envelope);
   }
 
-  validateDomainManagerRequest(req);
+  validateDomainManagerRequest(req, config.serviceAccount);
+
+  if (config.isProduction && !req.authorizationDecision?.trim() && !req.piamDecisionId?.trim()) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      'Production curriculum-domain-manager execution requires a verified authorizationDecision or piamDecisionId.',
+      3
+    );
+  }
 
   // Resolve durable persistence (NEVER silently fall back to InMemoryCsTameStore in production!)
   let domainRepo: DomainLifecyclePersistenceRepository;
@@ -396,7 +472,127 @@ export async function executeDomainManagerJob(
       persistenceBackend: domainRepo.storageBackend
     });
 
+    // Pre-mutation authoritative tenant/school ownership check BEFORE ANY DNS or DB mutation!
+    const assertPreMutationOwnership = async (hostnameToCheck: string): Promise<ManagedDomainState | null> => {
+      const existing = await domainRepo.getDomainStateByHostname(hostnameToCheck, principal);
+      if (!existing) return null;
+
+      const requestedTenant = req.tenantId.trim();
+      const requestedSchool = (req.schoolId ?? '').trim();
+      const isActiveOrLocked =
+        existing.status !== 'released' && existing.status !== 'failed';
+
+      if (isActiveOrLocked) {
+        if (existing.tenantId.trim() !== requestedTenant) {
+          throw new InfraJobRuntimeError(
+            'JOB_AUTHORIZATION_DENIED',
+            `DOMAIN_OWNERSHIP_CONFLICT: Hostname '${hostnameToCheck}' belongs to tenant '${existing.tenantId}' and cannot be mutated or taken over by tenant '${requestedTenant}'.`,
+            3
+          );
+        }
+        if (
+          requestedSchool &&
+          existing.schoolId &&
+          existing.schoolId.trim() !== requestedSchool
+        ) {
+          throw new InfraJobRuntimeError(
+            'JOB_AUTHORIZATION_DENIED',
+            `DOMAIN_SCHOOL_OWNERSHIP_CONFLICT: Hostname '${hostnameToCheck}' belongs to school '${existing.schoolId}' and cannot be mutated by school '${requestedSchool}'.`,
+            3
+          );
+        }
+      } else if (existing.status === 'released' && existing.tenantId.trim() !== requestedTenant) {
+        const reclaimMs = existing.reclaimEligibleAfter
+          ? Date.parse(existing.reclaimEligibleAfter)
+          : NaN;
+        if (Number.isFinite(reclaimMs) && reclaimMs > Date.now()) {
+          throw new InfraJobRuntimeError(
+            'JOB_AUTHORIZATION_DENIED',
+            `DOMAIN_RECLAIM_COOLDOWN_ACTIVE: Released hostname '${hostnameToCheck}' is in reclaim cooldown until ${existing.reclaimEligibleAfter}.`,
+            3
+          );
+        }
+        if (req.allowExplicitReclaim !== true) {
+          throw new InfraJobRuntimeError(
+            'JOB_AUTHORIZATION_DENIED',
+            `DOMAIN_RECLAIM_AUTHORIZATION_REQUIRED: Reclaiming released hostname '${hostnameToCheck}' from tenant '${existing.tenantId}' requires allowExplicitReclaim=true.`,
+            3
+          );
+        }
+      }
+      return existing;
+    };
+
+    const persistDomainOutcomeAtomically = async (input: {
+      state: ManagedDomainState;
+      auditAction: string;
+      auditActorId: string;
+      auditReason: string;
+      auditDetails?: Record<string, unknown>;
+      checkpointStage: 'COMPLETED' | 'FAILED';
+      checkpointSummary: Record<string, unknown>;
+    }): Promise<void> => {
+      const occurredAt = new Date().toISOString();
+      const auditEvent = {
+        bindingId: input.state.bindingId,
+        tenantId: input.state.tenantId,
+        hostname: input.state.hostname,
+        action: input.auditAction,
+        actorId: input.auditActorId,
+        reason: input.auditReason,
+        authorizationDecision,
+        correlationId,
+        occurredAt,
+        idempotencyKey,
+        details: input.auditDetails
+      };
+      const checkpoint = {
+        checkpointId: randomUUID(),
+        idempotencyKey,
+        correlationId,
+        tenantId: input.state.tenantId,
+        schoolId: req.schoolId ?? null,
+        hostname: input.state.hostname,
+        operation: req.operation,
+        stage: input.checkpointStage,
+        actorId,
+        authorizationDecision,
+        resultSummary: input.checkpointSummary,
+        updatedAt: occurredAt
+      };
+      const saveOpts = {
+        actorId,
+        authorizationDecision,
+        correlationId,
+        principal,
+        allowExplicitReclaim: Boolean(req.allowExplicitReclaim)
+      };
+
+      try {
+        if (domainRepo.saveDomainStateWithAuditAndCheckpoint) {
+          await domainRepo.saveDomainStateWithAuditAndCheckpoint({
+            state: input.state,
+            auditEvent,
+            checkpoint,
+            options: saveOpts
+          });
+        } else {
+          await domainRepo.saveDomainState(input.state, saveOpts);
+          await domainRepo.appendAuditEvent(auditEvent, principal);
+          await domainRepo.saveExecutionCheckpoint(checkpoint, principal);
+        }
+      } catch (err: unknown) {
+        if (err instanceof DomainOwnershipConflictError) {
+          throw new InfraJobRuntimeError('JOB_AUTHORIZATION_DENIED', `${err.code}: ${err.message}`, 3);
+        }
+        throw err;
+      }
+    };
+
     if (req.operation === 'execute_dns_provisioning') {
+      // Enforce authoritative tenant/school ownership BEFORE mutating external DNS!
+      const existingBeforeDns = await assertPreMutationOwnership(targetHostname);
+
       const dnsService = new DnsExecutionService(adapters, { verificationService: verifier });
       const report = await dnsService.executeDnsProvisioning({
         domainName: req.domainName!.trim().toLowerCase(),
@@ -414,82 +610,55 @@ export async function executeDomainManagerJob(
         report.destinationVerificationState === 'verified';
       const evidence = report.publicVerificationEvidence ?? null;
 
-      // Persist durable domain registration + DNS execution records + audit event
-      const existing = await domainRepo.getDomainStateByHostname(targetHostname, principal);
-      const persistedState: ManagedDomainState = existing
-        ? {
-            ...existing,
-            status: dnsVerified ? 'verified_active' : existing.status,
-            tlsStatus: evidence?.tlsVerified ? 'active' : existing.tlsStatus,
-            tlsExpiresAt: evidence?.tls.validTo ?? existing.tlsExpiresAt,
-            lastVerificationEvidence: evidence ?? existing.lastVerificationEvidence,
-            workflowDnsRecords: (req.desiredRecords ?? []).map((r) => ({
-              hostName: r.hostName,
-              recordType: r.recordType,
-              recordValue: r.recordValue,
-              workflowOwned: true
-            }))
-          }
-        : buildSeededDomainStateFromDns(req, report);
+      // Persist durable domain registration + DNS execution records + audit event atomically
+      const persistedState: ManagedDomainState =
+        existingBeforeDns && existingBeforeDns.status !== 'released'
+          ? {
+              ...existingBeforeDns,
+              status: dnsVerified ? 'verified_active' : existingBeforeDns.status,
+              tlsStatus: evidence?.tlsVerified ? 'active' : existingBeforeDns.tlsStatus,
+              tlsExpiresAt: evidence?.tls.validTo ?? existingBeforeDns.tlsExpiresAt,
+              lastVerificationEvidence: evidence ?? existingBeforeDns.lastVerificationEvidence,
+              workflowDnsRecords: (req.desiredRecords ?? []).map((r) => ({
+                hostName: r.hostName,
+                recordType: r.recordType,
+                recordValue: r.recordValue,
+                workflowOwned: true
+              }))
+            }
+          : buildSeededDomainStateFromDns(req, report);
 
-      await domainRepo.saveDomainState(persistedState, {
-        actorId,
-        authorizationDecision,
-        correlationId,
-        principal
-      });
-      await domainRepo.appendAuditEvent(
-        {
-          bindingId: persistedState.bindingId,
-          tenantId: persistedState.tenantId,
-          hostname: persistedState.hostname,
-          action: 'dns_provisioning_executed',
-          actorId,
-          reason: `DNS provisioning completed (provider=${report.providerExecutionState}, publicDns=${report.publicDnsObservedState}).`,
-          authorizationDecision,
-          correlationId,
-          occurredAt: new Date().toISOString(),
-          details: {
-            provider: req.provider,
-            providerExecutionState: report.providerExecutionState,
-            publicDnsObservedState: report.publicDnsObservedState,
-            destinationVerificationState: report.destinationVerificationState,
-            recordCount: req.desiredRecords?.length ?? 0
-          }
-        },
-        principal
-      );
-
-      if (
+      const dnsFailed =
         report.providerExecutionState === 'conflict_blocked' ||
-        report.providerExecutionState === 'failed'
-      ) {
+        report.providerExecutionState === 'failed';
+
+      await persistDomainOutcomeAtomically({
+        state: persistedState,
+        auditAction: 'dns_provisioning_executed',
+        auditActorId: actorId,
+        auditReason: `DNS provisioning completed (provider=${report.providerExecutionState}, publicDns=${report.publicDnsObservedState}).`,
+        auditDetails: {
+          provider: req.provider,
+          providerExecutionState: report.providerExecutionState,
+          publicDnsObservedState: report.publicDnsObservedState,
+          destinationVerificationState: report.destinationVerificationState,
+          recordCount: req.desiredRecords?.length ?? 0
+        },
+        checkpointStage: dnsFailed ? 'FAILED' : 'COMPLETED',
+        checkpointSummary: {
+          providerExecutionState: report.providerExecutionState,
+          publicDnsObservedState: report.publicDnsObservedState,
+          destinationVerificationState: report.destinationVerificationState,
+          errorCode: report.errorCode ?? null,
+          conflictCount: report.conflicts.length
+        }
+      });
+
+      if (dnsFailed) {
         const failureReason =
           report.errorMessage ||
           report.conflicts.map((c) => c.reason).join('; ') ||
           `providerExecutionState=${report.providerExecutionState}`;
-        await domainRepo.saveExecutionCheckpoint(
-          {
-            checkpointId: randomUUID(),
-            idempotencyKey,
-            correlationId,
-            tenantId: persistedState.tenantId,
-            schoolId: req.schoolId ?? null,
-            hostname: persistedState.hostname,
-            operation: req.operation,
-            stage: 'FAILED',
-            actorId,
-            authorizationDecision,
-            resultSummary: {
-              providerExecutionState: report.providerExecutionState,
-              publicDnsObservedState: report.publicDnsObservedState,
-              errorCode: report.errorCode ?? null,
-              conflictCount: report.conflicts.length
-            },
-            updatedAt: new Date().toISOString()
-          },
-          principal
-        );
         throw new InfraJobRuntimeError(
           'JOB_EXECUTION_FAILED',
           `DNS provisioning for '${req.domainName}' failed (${report.providerExecutionState}): ${failureReason}.`,
@@ -497,28 +666,6 @@ export async function executeDomainManagerJob(
           { providerExecutionState: report.providerExecutionState }
         );
       }
-
-      await domainRepo.saveExecutionCheckpoint(
-        {
-          checkpointId: randomUUID(),
-          idempotencyKey,
-          correlationId,
-          tenantId: persistedState.tenantId,
-          schoolId: req.schoolId ?? null,
-          hostname: persistedState.hostname,
-          operation: req.operation,
-          stage: 'COMPLETED',
-          actorId,
-          authorizationDecision,
-          resultSummary: {
-            providerExecutionState: report.providerExecutionState,
-            publicDnsObservedState: report.publicDnsObservedState,
-            destinationVerificationState: report.destinationVerificationState
-          },
-          updatedAt: new Date().toISOString()
-        },
-        principal
-      );
 
       return {
         jobName: 'curriculum-domain-manager',
@@ -534,6 +681,9 @@ export async function executeDomainManagerJob(
     }
 
     if (req.operation === 'verify_domain') {
+      // Enforce authoritative tenant/school ownership BEFORE verification write!
+      const existingBeforeVerify = await assertPreMutationOwnership(targetHostname);
+
       const evidence = await verifier.verifyDomain({
         hostname: req.hostname!.trim().toLowerCase(),
         requireOwnershipTxt: req.requireOwnershipTxt ?? Boolean(req.ownershipTxtValue),
@@ -545,87 +695,60 @@ export async function executeDomainManagerJob(
       });
 
       const isVerified = Boolean(evidence.eligibleForActivation);
-      const existing = await domainRepo.getDomainStateByHostname(targetHostname, principal);
-      const updatedState: ManagedDomainState = existing
-        ? {
-            ...existing,
-            status: isVerified ? 'verified_active' : existing.status,
-            tlsStatus: evidence.tlsVerified ? 'active' : existing.tlsStatus,
-            tlsExpiresAt: evidence.tls.validTo ?? existing.tlsExpiresAt,
-            lastVerificationEvidence: evidence
-          }
-        : {
-            bindingId: randomUUID(),
-            tenantId: req.tenantId.trim(),
-            schoolId: req.schoolId?.trim() || req.tenantId.trim(),
-            applicationInstanceId: `app-${req.tenantId.trim()}`,
-            placementId: `plc-${req.tenantId.trim()}`,
-            hostname: targetHostname,
-            routeType: 'custom_domain',
-            registrarProvider: req.provider ?? 'external_dns',
-            deploymentModel: 'shared_multitenant',
-            targetServiceName: 'curriculum-flow',
-            targetServiceUrl: `https://${targetHostname}`,
-            ownershipTxtName: req.ownershipTxtName ?? `_curriculumserver-verify.${targetHostname}`,
-            ownershipTxtValue: req.ownershipTxtValue ?? '',
-            status: isVerified ? 'verified_active' : 'pending_verification',
-            tlsStatus: evidence.tlsVerified ? 'active' : 'pending',
-            tlsExpiresAt: evidence.tls.validTo ?? null,
-            lastVerificationEvidence: evidence,
-            workflowDnsRecords: [],
-            suspendedBy: null,
-            suspendedReason: null,
-            suspendedAt: null,
-            releasedAt: null,
-            reclaimEligibleAfter: null,
-            auditTrail: []
-          };
+      const updatedState: ManagedDomainState =
+        existingBeforeVerify && existingBeforeVerify.status !== 'released'
+          ? {
+              ...existingBeforeVerify,
+              status: isVerified ? 'verified_active' : existingBeforeVerify.status,
+              tlsStatus: evidence.tlsVerified ? 'active' : existingBeforeVerify.tlsStatus,
+              tlsExpiresAt: evidence.tls.validTo ?? existingBeforeVerify.tlsExpiresAt,
+              lastVerificationEvidence: evidence
+            }
+          : {
+              bindingId: randomUUID(),
+              tenantId: req.tenantId.trim(),
+              schoolId: req.schoolId?.trim() || req.tenantId.trim(),
+              applicationInstanceId: `app-${req.tenantId.trim()}`,
+              placementId: `plc-${req.tenantId.trim()}`,
+              hostname: targetHostname,
+              routeType: 'custom_domain',
+              registrarProvider: req.provider ?? 'external_dns',
+              deploymentModel: 'shared_multitenant',
+              targetServiceName: 'curriculum-flow',
+              targetServiceUrl: `https://${targetHostname}`,
+              ownershipTxtName: req.ownershipTxtName ?? `_curriculumserver-verify.${targetHostname}`,
+              ownershipTxtValue: req.ownershipTxtValue ?? '',
+              status: isVerified ? 'verified_active' : 'pending_verification',
+              tlsStatus: evidence.tlsVerified ? 'active' : 'pending',
+              tlsExpiresAt: evidence.tls.validTo ?? null,
+              lastVerificationEvidence: evidence,
+              workflowDnsRecords: [],
+              suspendedBy: null,
+              suspendedReason: null,
+              suspendedAt: null,
+              releasedAt: null,
+              reclaimEligibleAfter: null,
+              auditTrail: []
+            };
 
-      await domainRepo.saveDomainState(updatedState, {
-        actorId,
-        authorizationDecision,
-        correlationId,
-        principal
-      });
-      await domainRepo.appendAuditEvent(
-        {
-          bindingId: updatedState.bindingId,
-          tenantId: updatedState.tenantId,
-          hostname: updatedState.hostname,
-          action: isVerified ? 'domain_verified' : 'domain_verification_failed',
-          actorId,
-          reason: isVerified
-            ? 'Independent backend domain verification passed.'
-            : `Domain verification failed: ${evidence.failureCodes.join(', ')}`,
-          authorizationDecision,
-          correlationId,
-          occurredAt: new Date().toISOString(),
-          details: {
-            evidenceHash: evidence.evidenceHash,
-            failureCodes: evidence.failureCodes
-          }
+      await persistDomainOutcomeAtomically({
+        state: updatedState,
+        auditAction: isVerified ? 'domain_verified' : 'domain_verification_failed',
+        auditActorId: actorId,
+        auditReason: isVerified
+          ? 'Independent backend domain verification passed.'
+          : `Domain verification failed: ${evidence.failureCodes.join(', ')}`,
+        auditDetails: {
+          evidenceHash: evidence.evidenceHash,
+          failureCodes: evidence.failureCodes
         },
-        principal
-      );
+        checkpointStage: isVerified ? 'COMPLETED' : 'FAILED',
+        checkpointSummary: isVerified
+          ? { evidenceHash: evidence.evidenceHash }
+          : { failureCodes: evidence.failureCodes }
+      });
 
       if (!isVerified) {
-        await domainRepo.saveExecutionCheckpoint(
-          {
-            checkpointId: randomUUID(),
-            idempotencyKey,
-            correlationId,
-            tenantId: updatedState.tenantId,
-            schoolId: req.schoolId ?? null,
-            hostname: updatedState.hostname,
-            operation: req.operation,
-            stage: 'FAILED',
-            actorId,
-            authorizationDecision,
-            resultSummary: { failureCodes: evidence.failureCodes },
-            updatedAt: new Date().toISOString()
-          },
-          principal
-        );
         throw new InfraJobRuntimeError(
           'JOB_EXECUTION_FAILED',
           `Domain verification failed for '${req.hostname}': ${evidence.failureCodes.join(', ') || evidence.errors.join('; ')}.`,
@@ -633,24 +756,6 @@ export async function executeDomainManagerJob(
           { failureCodes: evidence.failureCodes }
         );
       }
-
-      await domainRepo.saveExecutionCheckpoint(
-        {
-          checkpointId: randomUUID(),
-          idempotencyKey,
-          correlationId,
-          tenantId: updatedState.tenantId,
-          schoolId: req.schoolId ?? null,
-          hostname: updatedState.hostname,
-          operation: req.operation,
-          stage: 'COMPLETED',
-          actorId,
-          authorizationDecision,
-          resultSummary: { evidenceHash: evidence.evidenceHash },
-          updatedAt: new Date().toISOString()
-        },
-        principal
-      );
 
       return {
         jobName: 'curriculum-domain-manager',
@@ -714,49 +819,21 @@ export async function executeDomainManagerJob(
     }
 
     if (req.operation === 'suspend_domain') {
+      await assertPreMutationOwnership(targetHostname);
       const state = await lifecycle.suspendDomain({
         hostname: req.hostname!,
         tenantId: req.tenantId.trim(),
         actorId: req.actorId!,
         reason: req.reason!
       });
-      await domainRepo.saveDomainState(state, {
-        actorId,
-        authorizationDecision,
-        correlationId,
-        principal
+      await persistDomainOutcomeAtomically({
+        state,
+        auditAction: 'domain_suspended',
+        auditActorId: req.actorId!,
+        auditReason: req.reason!,
+        checkpointStage: 'COMPLETED',
+        checkpointSummary: { status: state.status }
       });
-      await domainRepo.appendAuditEvent(
-        {
-          bindingId: state.bindingId,
-          tenantId: state.tenantId,
-          hostname: state.hostname,
-          action: 'domain_suspended',
-          actorId: req.actorId!,
-          reason: req.reason!,
-          authorizationDecision,
-          correlationId,
-          occurredAt: new Date().toISOString()
-        },
-        principal
-      );
-      await domainRepo.saveExecutionCheckpoint(
-        {
-          checkpointId: randomUUID(),
-          idempotencyKey,
-          correlationId,
-          tenantId: state.tenantId,
-          schoolId: req.schoolId ?? null,
-          hostname: state.hostname,
-          operation: req.operation,
-          stage: 'COMPLETED',
-          actorId,
-          authorizationDecision,
-          resultSummary: { status: state.status },
-          updatedAt: new Date().toISOString()
-        },
-        principal
-      );
       return {
         jobName: 'curriculum-domain-manager',
         executionId: config.executionId,
@@ -770,6 +847,7 @@ export async function executeDomainManagerJob(
     }
 
     if (req.operation === 'release_domain') {
+      await assertPreMutationOwnership(targetHostname);
       const currentHydrated = lifecycle.getManagedDomain(req.hostname!);
       const released = await lifecycle.releaseDomain({
         hostname: req.hostname!,
@@ -780,47 +858,18 @@ export async function executeDomainManagerJob(
         reason: req.reason!,
         authorizeDnsCleanup: req.deleteWorkflowDnsRecords ?? true
       });
-      await domainRepo.saveDomainState(released.state, {
-        actorId,
-        authorizationDecision,
-        correlationId,
-        principal
+      await persistDomainOutcomeAtomically({
+        state: released.state,
+        auditAction: 'domain_released',
+        auditActorId: req.actorId!,
+        auditReason: req.reason!,
+        auditDetails: {
+          deletedWorkflowRecordsCount: released.deletedWorkflowDnsRecords.length,
+          reclaimEligibleAfter: released.state.reclaimEligibleAfter
+        },
+        checkpointStage: 'COMPLETED',
+        checkpointSummary: { status: released.state.status }
       });
-      await domainRepo.appendAuditEvent(
-        {
-          bindingId: released.state.bindingId,
-          tenantId: released.state.tenantId,
-          hostname: released.state.hostname,
-          action: 'domain_released',
-          actorId: req.actorId!,
-          reason: req.reason!,
-          authorizationDecision,
-          correlationId,
-          occurredAt: new Date().toISOString(),
-          details: {
-            deletedWorkflowRecordsCount: released.deletedWorkflowDnsRecords.length,
-            reclaimEligibleAfter: released.state.reclaimEligibleAfter
-          }
-        },
-        principal
-      );
-      await domainRepo.saveExecutionCheckpoint(
-        {
-          checkpointId: randomUUID(),
-          idempotencyKey,
-          correlationId,
-          tenantId: released.state.tenantId,
-          schoolId: req.schoolId ?? null,
-          hostname: released.state.hostname,
-          operation: req.operation,
-          stage: 'COMPLETED',
-          actorId,
-          authorizationDecision,
-          resultSummary: { status: released.state.status },
-          updatedAt: new Date().toISOString()
-        },
-        principal
-      );
       return {
         jobName: 'curriculum-domain-manager',
         executionId: config.executionId,

@@ -1,0 +1,876 @@
+AI STUDIO IMPLEMENTATION PROMPT
+
+Curriculum Server — Targeted Follow-up Security, Governance and Production-Readiness Remediation
+
+Repository: "beresdowds-afk/CurriculumServer-"
+Branch: "main"
+Baseline commit: "bf59701c487c64e1d78d9035de282e3c1a10d8f7"
+Scope: Targeted follow-up remediation of the three independent infrastructure Cloud Run Jobs and their orchestration, authorization, tenant isolation, IAM and build provenance contracts.
+
+---
+
+1. MISSION
+
+Perform a repository-level engineering remediation of the remaining defects identified during the independent review of commit:
+
+"bf59701c487c64e1d78d9035de282e3c1a10d8f7"
+
+The previous implementation introduced substantial improvements, including:
+
+- Durable PostgreSQL persistence for Curriculum Domain Manager.
+- Three independent Cloud Run Job Dockerfiles and build pipelines.
+- Runtime service-account metadata attestation.
+- PostgreSQL TLS hardening.
+- PIAM verification adapter integration.
+- Scope-aware infrastructure authorization.
+- Cloud Run Job orchestration payloads.
+- Resource-scoped Secret Manager IAM specifications.
+- Immutable image digest validation.
+
+Do not rewrite or discard these completed changes.
+
+Your task is to correct the remaining defects and verify that the resulting architecture complies with Curriculum Server's authoritative platform governance.
+
+The remediation must cover:
+
+1. Shared-platform privileged-operation governance.
+2. Genuine identity and authorization evidence in orchestration payloads.
+3. Authoritative infrastructure ownership and scope verification.
+4. Tenant-safe custom-domain lifecycle persistence.
+5. IAM permission matrix reconciliation.
+6. Unconditional Cloud Build source provenance verification.
+7. Review and disposition of the unrelated Firebase modification.
+8. Automated regression tests and implementation evidence.
+
+Do not expand this task into unrelated feature development.
+
+---
+
+2. MANDATORY PLATFORM GOVERNANCE
+
+The following policy is authoritative. Do not reinterpret it or replace it with a blanket human-approval model.
+
+2.1 Shared-platform infrastructure
+
+Shared-platform infrastructure operations may execute automatically through governed Cloud Build pipelines, including privileged provisioning operations.
+
+Automation must be subject to:
+
+- Verified workload identity.
+- Independently authenticated requester identity.
+- Authoritative PIAM authorization.
+- Capability-level authorization.
+- Independently verified resource ownership.
+- Separation-of-duties controls where required.
+- Least-privilege execution identities.
+- Immutable execution provenance.
+- Idempotency and recovery controls.
+- Durable audit evidence.
+- Destructive-operation safeguards and recovery policies.
+
+Do not make human approval mandatory merely because an operation is privileged or destructive when the target is verified shared-platform infrastructure.
+
+Human approval may be required by a separate, explicitly defined risk policy, but must not be an unconditional substitute for governed shared-platform automation.
+
+2.2 Standalone school-instance provisioning
+
+Standalone school-instance provisioning is the explicit human-approval exception.
+
+It must retain:
+
+- Independent human approval.
+- Requester/approver separation.
+- Verified PIAM approval.
+- Single-use approval consumption where applicable.
+- Tenant-dedicated ownership verification.
+- Durable audit evidence.
+- Protection against caller-declared shared-platform scope.
+
+A standalone school-instance operation must never be reclassified as shared-platform merely by changing request fields.
+
+2.3 Preserve other safeguards
+
+Do not weaken:
+
+- Authentication.
+- PIAM authorization.
+- Separation of duties.
+- Service-account attestation.
+- Resource ownership verification.
+- Destructive-operation recovery.
+- Tenant isolation.
+- Immutable audit history.
+- Secret Manager least privilege.
+
+---
+
+3. REMEDIATION A — CORRECT SHARED-PLATFORM APPROVAL POLICY
+
+Inspect and reconcile:
+
+- "server/csiime/gcpCapabilityRegistry.ts"
+- "server/csiime/piamGovernanceBridge.ts"
+- "server/csiime/gcpInfrastructureExecutionService.ts"
+- "server/csiime/specialistJobContracts.ts"
+- "apps/jobs/infrastructure-deployer/index.ts"
+- "apps/jobs/project-factory/index.ts"
+- "apps/jobs/infraJobs.test.ts"
+- Relevant privileged-execution and shell-script governance contracts.
+
+3.1 Defect to correct
+
+The current capability registry unconditionally returns "requiresHumanApproval: true" for:
+
+- Destructive operations.
+- Privileged IAM operations.
+- Workload identity federation changes.
+- Operations within the IAM capability domain.
+
+This applies regardless of whether the target is shared-platform or standalone-school infrastructure.
+
+That behaviour conflicts with the platform's approved governance model.
+
+3.2 Required implementation
+
+Implement a scope-first, capability-aware authorization policy.
+
+For verified shared-platform operations:
+
+- Permit eligible operations through governed Cloud Build and automated PIAM.
+- Evaluate the actual operation, target resource, capability and recovery requirements.
+- Enforce independent PIAM authorization.
+- Enforce the appropriate separation-of-duties and privileged execution controls.
+- Record the complete authorization decision and execution provenance.
+- Require a defined recovery or compensation strategy for destructive operations.
+- Deny operations that cannot satisfy the required safeguards.
+
+For standalone school-instance operations:
+
+- Retain mandatory independent human approval.
+- Enforce requester/approver separation.
+- Verify the approval through the authoritative PIAM service.
+- Reject caller-supplied scope overrides.
+
+For unknown or ambiguous ownership:
+
+- Fail closed.
+- Do not assume shared-platform ownership.
+- Do not silently downgrade safeguards.
+
+3.3 Important distinction
+
+Do not simply remove the current human-approval checks.
+
+Replace the blanket checks with a coherent policy that distinguishes:
+
+1. Verified shared-platform operations.
+2. Verified standalone-school operations.
+3. Privileged and destructive operations within each scope.
+4. Unknown or conflicting ownership.
+
+The policy must be consistent across the capability registry, PIAM bridge, execution service, specialist contracts and individual Job entrypoints.
+
+3.4 Regression tests
+
+Include tests proving:
+
+- Eligible shared-platform infrastructure provisioning can execute under automated PIAM.
+- Eligible privileged shared-platform provisioning is not automatically forced into human approval.
+- Destructive shared-platform operations cannot execute without the required independent PIAM and recovery safeguards.
+- Standalone school provisioning requires human approval.
+- Requester and approver cannot be the same principal.
+- Caller-declared shared-platform scope cannot override standalone ownership.
+- Unknown ownership fails closed.
+- IAM and WIF changes receive the correct scope-sensitive governance.
+
+---
+
+4. REMEDIATION B — REMOVE FABRICATED AUTHORIZATION CLAIMS
+
+Inspect:
+
+- "server/csiime/jobOrchestrationContracts.ts"
+- "deploy/workflows/school-provisioning-orchestrator.yaml"
+- The authoritative authentication middleware.
+- PIAM verification services.
+- "server/csiime/gcpInfrastructureExecutionService.ts"
+- The actual production gate-verification implementation.
+- Related request schemas and tests.
+
+4.1 Defect to correct
+
+The existing "buildAuthorizedOrchestrationPlan()" implementation constructs a principal containing hard-coded authorization claims, including:
+
+- "super_admin".
+- "authenticated: true".
+- "mfaVerified: true".
+- "platform.infrastructure.execute".
+
+These are not independently verified merely because the orchestration builder places them in a request object.
+
+A server-generated JSON object must not manufacture authentication, MFA, role or permission evidence.
+
+4.2 Required implementation
+
+Remove all hard-coded or caller-controlled privileged authorization claims.
+
+The orchestration system must obtain the execution principal from the authoritative authentication and authorization system.
+
+The principal must be backed by verifiable evidence, including as applicable:
+
+- Authenticated principal identifier.
+- Verified authentication context.
+- Verified MFA assurance.
+- PIAM authorization decision.
+- Authorized capability.
+- Target resource.
+- Ownership scope.
+- Request correlation ID.
+- Authorization decision identifier.
+- Authorization expiry or validity information.
+- Workload identity binding.
+
+The orchestration builder must validate these claims rather than invent them.
+
+If the evidence is missing, invalid, expired or inconsistent, reject the request.
+
+Do not create a substitute authorization service or hard-code an assumed super-administrator.
+
+4.3 Connect the builder to the actual execution path
+
+The previous repository inspection found the builder definition and tests but did not establish a production call site.
+
+Trace the entire production flow:
+
+1. Authenticated provisioning request.
+2. Authoritative authorization.
+3. Gate verification.
+4. Server-side orchestration plan construction.
+5. Job-specific payload construction.
+6. Cloud Workflows invocation.
+7. Cloud Run Job execution.
+8. Durable checkpoint and audit recording.
+
+Integrate "buildAuthorizedOrchestrationPlan()" into the actual server-authorized path.
+
+If another existing component already performs this function correctly, consolidate the implementation rather than introducing duplicate authorization paths.
+
+The workflow must not trust arbitrary client-supplied JSON as proof of authorization.
+
+4.4 Workload-bound payloads
+
+Each Job must receive only the request contract intended for that workload:
+
+- "PROJECT_FACTORY_REQUEST_JSON"
+- "DOMAIN_MANAGER_REQUEST_JSON"
+- "INFRASTRUCTURE_DEPLOYER_REQUEST_JSON"
+
+Ensure the payload is bound to:
+
+- The authenticated provisioning request.
+- The verified principal.
+- The approved capability.
+- The authoritative ownership scope.
+- The intended target resources.
+- The Job identity.
+- The correlation and provisioning identifiers.
+
+Prevent one Job's payload from being substituted for another's.
+
+4.5 Tests
+
+Add negative tests for:
+
+- Forged "super_admin" claims.
+- Forged MFA claims.
+- Caller-supplied permission elevation.
+- Expired PIAM decisions.
+- Missing authorization evidence.
+- Invalid workload binding.
+- Payload substitution.
+- Request correlation mismatch.
+- Standalone scope spoofing.
+
+Add positive tests using genuine verified test principals and explicit PIAM test fixtures.
+
+---
+
+5. REMEDIATION C — AUTHORITATIVE RESOURCE OWNERSHIP VERIFICATION
+
+Inspect:
+
+- "apps/jobs/infrastructure-deployer/index.ts"
+- "server/csiime/gcpCapabilityRegistry.ts"
+- "server/csiime/jobOrchestrationContracts.ts"
+- "server/csiime/gcpInfrastructureExecutionService.ts"
+- "server/csiime/specialistJobContracts.ts"
+- Project Factory resource registration.
+- School-instance provisioning records.
+- GCP resource inventory and ownership contracts.
+
+5.1 Defect to correct
+
+The current implementation uses caller-supplied fields such as:
+
+- "ownershipScope"
+- "cloudRunIsolation"
+- "databaseIsolation"
+- "architectureClassification"
+
+It also uses resource-name patterns such as "school-*" and "tenant-*" to detect standalone resources.
+
+These checks are useful secondary safeguards but do not independently prove resource ownership.
+
+A school-owned resource may not contain a school or tenant prefix.
+
+5.2 Required implementation
+
+Implement authoritative ownership verification using the existing Curriculum Server control-plane records and verified resource metadata.
+
+The ownership decision must be based on trusted records, not caller assertions.
+
+Verify as appropriate:
+
+- GCP project identity.
+- Project number.
+- Resource full name.
+- Resource type.
+- Resource parent.
+- Resource labels and ownership metadata.
+- Provisioning record.
+- Tenant or school identifier.
+- Isolation classification.
+- Database ownership.
+- Workload ownership.
+- Resource lifecycle status.
+
+Use the existing authoritative registry or provisioning records wherever available.
+
+Do not invent a new ownership database if an existing authoritative source already provides the necessary information.
+
+5.3 Fail-closed behaviour
+
+Reject an operation if:
+
+- The target cannot be resolved.
+- Its project identity is inconsistent.
+- Ownership records conflict.
+- A tenant-dedicated resource is represented as shared-platform.
+- Isolation metadata is missing where required.
+- A caller attempts to override authoritative ownership.
+- The resource does not belong to the intended workload.
+
+Do not rely exclusively on resource names, labels or request JSON.
+
+5.4 Tests
+
+Demonstrate:
+
+- A verified shared-platform resource can be classified correctly.
+- A standalone school resource is rejected even if its name resembles a shared resource.
+- A shared resource is not misclassified solely because its name contains a school-like string.
+- Forged ownership fields are rejected.
+- Conflicting project and provisioning records are rejected.
+- Unknown resources fail closed.
+- Resource ownership cannot change through a caller-supplied execution payload.
+
+---
+
+6. REMEDIATION D — TENANT-SAFE DOMAIN LIFECYCLE PERSISTENCE
+
+Inspect:
+
+- "server/domains/domainLifecycleRepository.ts"
+- "apps/jobs/domain-manager/index.ts"
+- Domain lifecycle services.
+- DNS execution services.
+- Migrations "048" and "089".
+- Existing custom-domain authorization contracts.
+- Domain registration and tenant ownership records.
+- Domain lifecycle tests.
+
+6.1 Defect to correct
+
+The repository's current domain upsert updates "tenant_id" and "school_id" when a hostname conflict occurs.
+
+This can permit an existing domain binding to be reassigned to a different tenant if the caller reaches the repository without a sufficiently strong ownership check.
+
+The repository must enforce ownership safety independently of assumptions made by the caller.
+
+6.2 Required implementation
+
+Make domain registration and updates transactionally tenant-safe.
+
+Before any domain mutation:
+
+1. Resolve the authenticated principal.
+2. Verify the PIAM decision.
+3. Resolve the authoritative tenant and school ownership.
+4. Lock or transactionally protect the existing hostname binding.
+5. Compare existing ownership with the requested ownership.
+6. Reject conflicting ownership.
+7. Apply the permitted lifecycle operation.
+8. Record immutable audit evidence.
+9. Persist the execution checkpoint.
+
+A domain already registered to one tenant must not be reassigned to another tenant through a hostname upsert.
+
+Do not silently overwrite the original owner.
+
+6.3 Database requirements
+
+Use parameterized SQL and appropriate transactional controls.
+
+Review whether the existing migrations support:
+
+- Unique canonical hostname constraints.
+- Tenant and school ownership constraints.
+- Transaction-safe updates.
+- Immutable audit events.
+- Idempotent checkpoints.
+- Concurrency protection.
+- Appropriate foreign keys.
+- Ownership-preserving conflict handling.
+
+If new migrations are necessary:
+
+- Create forward-only migrations.
+- Preserve existing data.
+- Avoid destructive migration behaviour.
+- Include rollback or recovery documentation.
+- Do not run migrations against live databases.
+
+Do not assume the existing tables enforce all required invariants merely because they exist.
+
+6.4 Required tests
+
+Test:
+
+- Tenant A can register its own domain.
+- Tenant A can update its own permitted domain configuration.
+- Tenant B cannot take over Tenant A's hostname.
+- Tenant B cannot suspend Tenant A's domain.
+- Tenant B cannot release Tenant A's domain.
+- A concurrent registration cannot produce conflicting ownership.
+- A retry does not duplicate audit events or lifecycle operations.
+- Failed authorization does not modify DNS records.
+- Failed database transactions do not leave partial ownership changes.
+
+Preserve legitimate domain lifecycle functionality.
+
+---
+
+7. REMEDIATION E — RECONCILE SECRET MANAGER IAM POLICY AND DOCUMENTATION
+
+Inspect:
+
+- "docs/infrastructure/IAM_PERMISSION_MATRIX.md"
+- "server/csiime/iamSpecificationRegistry.ts"
+- "server/csiime/specialistJobContracts.ts"
+- Cloud Run Job manifests.
+- Existing central Supabase runtime secret specifications.
+- Existing Secret Manager access governance.
+
+7.1 Defect to correct
+
+The top-level permission matrix currently states that "curriculum-postgres-runtime-url" is available only to a limited set of identities.
+
+The newly added infrastructure Job rows also specify access for:
+
+- "domain-manager"
+- "infrastructure-deployer"
+- "project-factory"
+
+This creates a contradiction.
+
+7.2 Required implementation
+
+Reconcile the policy at the individual-secret and individual-workload level.
+
+For every secret, specify:
+
+- Canonical secret name.
+- Secret purpose.
+- Owning platform boundary.
+- Permitted runtime service accounts.
+- Permitted deployment identities, if applicable.
+- Exact access permission.
+- Whether access is resource-scoped.
+- Whether access has been verified live.
+- Whether the secret is required or optional.
+
+Keep the following identities and workloads distinct:
+
+- "backend-runtime"
+- "scme-runtime"
+- "domain-manager"
+- "infrastructure-deployer"
+- "project-factory"
+- "billing-payments-runtime"
+- "payment-prov-job-runtime"
+- "school-payment-provisioner"
+- "provisioning-agent-runtime"
+
+Do not grant project-wide Secret Manager access to solve a resource-specific permission problem.
+
+Do not grant runtime secrets to deployer identities unless the deployment operation actually requires them.
+
+Do not mark "liveBindingVerified: true" without actual live GCP evidence.
+
+7.3 Database boundary
+
+Preserve the central Supabase runtime database boundary.
+
+Do not confuse:
+
+- Central Curriculum Server control-plane PostgreSQL.
+- Standalone school-instance Cloud SQL.
+- SCME's dedicated Cloud SQL boundary.
+- School-specific payment-provider configuration.
+
+No SCME or standalone school secret should be exposed through the central platform runtime secret without explicit authorization.
+
+7.4 Tests and documentation
+
+Add automated checks ensuring:
+
+- Every Job manifest secret reference has a matching IAM specification.
+- Every specified runtime identity matches the corresponding manifest.
+- No undocumented runtime identity has secret access.
+- No contradictory top-level policy remains.
+- Resource-scoped access is required.
+- Unverified live bindings remain explicitly unverified.
+
+---
+
+8. REMEDIATION F — MAKE CLOUD BUILD PROVENANCE VERIFICATION UNCONDITIONAL
+
+Inspect all three:
+
+- "deploy/cloud-build/build-curriculum-domain-manager.cloudbuild.yaml"
+- "deploy/cloud-build/build-curriculum-infrastructure-deployer.cloudbuild.yaml"
+- "deploy/cloud-build/build-curriculum-project-factory.cloudbuild.yaml"
+
+Also inspect:
+
+- "scripts/governance/validate-infra-jobs.ts"
+- Root "cloudbuild.yaml".
+- Existing Cloud Build source provenance contracts.
+- GitHub source integration.
+- CI/CD authority validation.
+
+8.1 Defect to correct
+
+The existing build logic performs certain source-revision comparisons only when "COMMIT_SHA" is nonempty or ".git" exists.
+
+This creates a potential path where a manually supplied 40-character value can be accepted without independently establishing the actual source revision.
+
+A syntactically valid SHA is not sufficient provenance.
+
+8.2 Required implementation
+
+Every production image build must establish an authoritative source revision.
+
+Use the trusted Cloud Build source revision supplied by the actual trigger/build source integration.
+
+Verify:
+
+- The source revision is present.
+- It is exactly 40 lowercase hexadecimal characters.
+- The requested image tag is identical to the authoritative revision.
+- The source checkout corresponds to that revision.
+- The checked-out source tree is the intended build source.
+- The image build argument is derived from that verified revision.
+- OCI provenance labels contain the verified revision.
+- The published image is identified by its immutable digest.
+
+If source provenance cannot be independently established, fail closed.
+
+Do not fall back to a caller-supplied arbitrary "_IMAGE_TAG".
+
+Do not make Git metadata optional in a way that weakens provenance.
+
+If the Cloud Build environment does not contain ".git", use the authoritative Cloud Build source metadata and a deterministic source verification mechanism rather than silently skipping the comparison.
+
+8.3 Preserve
+
+- Full 40-character commit SHA.
+- Immutable Artifact Registry digest.
+- No "latest" tags.
+- Non-root runtime.
+- Fail-closed startup checks.
+- Existing image provenance labels.
+- Existing Docker dependency completeness.
+- Existing template-versus-deployment-ready distinction.
+
+8.4 Regression tests
+
+Test:
+
+- Missing "COMMIT_SHA".
+- Missing authoritative build source revision.
+- Abbreviated SHA.
+- Uppercase SHA.
+- Arbitrary valid-length caller-supplied SHA.
+- Tag/revision mismatch.
+- Source checkout/revision mismatch.
+- Valid authoritative source revision.
+- Immutable digest enforcement.
+- Template digest accepted only in template mode.
+
+All three pipelines must use the same provenance contract.
+
+---
+
+9. REMEDIATION G — REVIEW THE UNRELATED FIREBASE CHANGE
+
+The previous commit modified:
+
+"src/firebase.ts"
+
+The earlier report stated that no Firebase files were altered, but the actual GitHub commit contains a Firebase initialization change.
+
+Review this modification independently.
+
+Determine:
+
+- Why the change was introduced.
+- Whether it was required by this remediation.
+- Whether it alters Firestore initialization behaviour.
+- Whether it removes long-polling or fallback behaviour needed by existing clients.
+- Whether it changes browser connectivity or Firebase environment handling.
+- Whether it introduces a regression in existing authentication or Firestore consumers.
+
+Do not blindly revert it.
+
+If unrelated and not justified by evidence, isolate or revert the change in a minimal manner.
+
+If it is required, retain it and document its purpose and tests.
+
+Add relevant regression tests where appropriate.
+
+Do not modify Firebase architecture outside the scope of resolving this identified discrepancy.
+
+---
+
+10. PRESERVE THE PAYMENT AND SCME ARCHITECTURE
+
+Do not merge or conflate the following workloads:
+
+1. Curriculum Billing Payments — platform-level school subscriptions and payments.
+2. Curriculum Payment Provider Provisioner — central control-plane provisioning of payment-provider services/configuration inside school instances.
+3. School Instance Payment Provisioning Service — management and orchestration service.
+4. School Payment Provider Runtime — per-school payment-provider execution.
+5. Curriculum SCME — separate internal control-plane service and dedicated database/key boundary.
+
+Preserve the canonical payment-provider runtime identity:
+
+"payment-prov-job-runtime"
+
+Do not recreate the obsolete over-length identity:
+
+"payment-provider-provisioner-runtime"
+
+Do not remove payment provisioning contracts, runtime templates, secrets or tests as an incidental effect of this task.
+
+Also preserve the outstanding independent deployment and execution work for the existing Cloud Run Jobs and payment-related workloads. This repository remediation must not be reported as proof that those Jobs have been deployed or successfully executed.
+
+---
+
+11. AUTOMATED TEST AND VALIDATION REQUIREMENTS
+
+Run the tests available in the repository and add new targeted regression tests.
+
+At minimum, validate:
+
+A. Infrastructure governance
+
+- Capability registry.
+- PIAM bridge.
+- Infrastructure execution service.
+- Specialist Job contracts.
+- Infrastructure Deployer.
+- Project Factory.
+
+B. Orchestration
+
+- Real authenticated principal propagation.
+- PIAM evidence validation.
+- Workload-bound payloads.
+- Scope integrity.
+- Request correlation.
+- Workflow Job invocation contracts.
+
+C. Domain lifecycle
+
+- Durable PostgreSQL persistence.
+- Tenant ownership immutability.
+- Concurrent registration.
+- DNS lifecycle authorization.
+- Audit immutability.
+- Idempotent checkpoints.
+
+D. IAM
+
+- Manifest-to-IAM specification consistency.
+- Secret access by correct runtime identity.
+- No unnecessary project-wide grants.
+- Documentation consistency.
+
+E. Build provenance
+
+- All three Cloud Build pipelines.
+- Full commit SHA verification.
+- Authoritative source binding.
+- Immutable digest validation.
+
+F. Existing regression suites
+
+Run the relevant existing suites, including:
+
+"npx tsx --test apps/jobs/infraJobs.test.ts"
+
+"npx tsx --test server/csiime/*.test.ts server/domains/*.test.ts server/p1PiamVerification.test.ts server/p3SecurityIntegrity.test.ts"
+
+"npx tsx --test server/db/databaseProductionReadinessRemediation.test.ts server/schoolPaymentProvisioning/*.test.ts server/schoolPaymentRuntime/*.test.ts server/paymentConnectivity/*.test.ts server/scme/*.test.ts"
+
+"npm run verify:cicd-authority"
+
+"npx tsx scripts/governance/validate-infra-jobs.ts"
+
+"npm run build:job:domain-manager"
+
+"npm run build:job:infrastructure-deployer"
+
+"npm run build:job:project-factory"
+
+Run the available full application compilation and TypeScript validation.
+
+Do not claim a test passed unless it was actually executed and its result was observed.
+
+Identify unrelated pre-existing failures separately.
+
+---
+
+12. IMPLEMENTATION RULES
+
+These rules are mandatory.
+
+1. Inspect the current repository state and the exact baseline commit before editing.
+2. Preserve all valid changes already introduced by commit "bf59701c".
+3. Make the smallest coherent changes necessary.
+4. Do not rewrite the three Jobs from scratch.
+5. Do not invent service accounts, secrets, APIs, database tables, authorization endpoints or GCP resources.
+6. Reuse existing authoritative platform services and contracts.
+7. Do not weaken PIAM or identity security to make tests pass.
+8. Do not manufacture authentication or MFA claims.
+9. Do not trust caller-declared ownership.
+10. Do not allow cross-tenant domain ownership changes.
+11. Do not modify production GCP resources.
+12. Do not execute Cloud Run Jobs.
+13. Do not deploy Cloud Run services or Jobs.
+14. Do not create or modify Cloud Build triggers.
+15. Do not grant live IAM permissions.
+16. Do not create or rotate production secrets.
+17. Do not run production database migrations.
+18. Do not publish Docker images.
+19. Do not replace immutable digest placeholders with invented values.
+20. Do not push directly to "main".
+21. Do not merge a pull request.
+22. Do not delete unrelated files or existing platform capabilities.
+
+Use a separate implementation branch if the environment supports Git.
+
+If the AI Studio workspace has no ".git" directory, do not claim that a branch or commit was created. Clearly identify the changed files and provide a complete implementation report.
+
+---
+
+13. REQUIRED DELIVERABLES
+
+Produce a detailed implementation report with these sections:
+
+A. Executive summary
+
+Explain what was corrected and what remains outstanding.
+
+B. Governance decision matrix
+
+Show the final policy for:
+
+- Shared-platform non-destructive operations.
+- Shared-platform privileged operations.
+- Shared-platform destructive operations.
+- Standalone school provisioning.
+- Unknown ownership.
+- Cross-tenant domain operations.
+
+C. Identity and authorization evidence
+
+Identify the actual authoritative authentication and PIAM sources used by the production orchestration path.
+
+Demonstrate that no privileged identity or MFA claims are fabricated.
+
+D. Resource ownership verification
+
+Document the authoritative resource ownership source, the verification process and fail-closed conditions.
+
+E. Domain lifecycle security
+
+Document transactional ownership checks, tenant isolation, persistence and audit protections.
+
+F. IAM reconciliation
+
+Provide a final secret-to-runtime-identity matrix and identify every live binding that remains unverified.
+
+G. Cloud Build provenance
+
+Document how each build proves its source revision and binds the immutable image to the source commit.
+
+H. Firebase change disposition
+
+Explain whether the "src/firebase.ts" modification was retained, corrected or reverted and why.
+
+I. Changed-file inventory
+
+For every changed file, state:
+
+- File path.
+- Change made.
+- Defect resolved.
+- Relevant test.
+
+J. Test evidence
+
+Provide actual command outputs or concise verifiable summaries, including pass/fail counts.
+
+K. Outstanding production actions
+
+List only operations that genuinely require an authorized GCP administrator.
+
+L. Unresolved issues
+
+Identify all remaining issues honestly. Do not mark a partially implemented requirement as complete.
+
+---
+
+14. ACCEPTANCE CRITERIA
+
+The remediation is complete only when all the following are demonstrated:
+
+- Eligible shared-platform privileged operations are not subject to a blanket human-approval requirement.
+- Destructive shared-platform operations retain independently verified PIAM, recovery and audit safeguards.
+- Standalone school-instance provisioning retains mandatory independent human approval and separation of duties.
+- Caller-supplied scope cannot override authoritative ownership.
+- No orchestration builder fabricates privileged role, authentication, MFA or permission claims.
+- The production workflow consumes server-authorized workload-bound payloads.
+- Infrastructure ownership is independently verified.
+- Tenant A cannot alter, suspend, release or take ownership of Tenant B's domain.
+- Domain lifecycle persistence is transactionally safe and auditable.
+- The IAM matrix and IAM specification registry agree.
+- All three Cloud Build pipelines require authoritative source provenance.
+- The Firebase change has an explicit evidence-based disposition.
+- Existing payment and SCME workload boundaries remain intact.
+- All targeted regression tests pass, or failures are documented with evidence.
+- No live GCP mutation or production deployment has occurred.
+
+Final instruction: Do not report the remediation as production-ready simply because TypeScript compilation and unit tests pass. Production readiness additionally requires successful Cloud Build publication, immutable image verification, live Secret Manager IAM verification, deployer/runtime IAM verification, Cloud Run Job deployment and execution verification, and successful workflow integration testing. Those activities are outside this task and require separate authorization.

@@ -331,7 +331,7 @@ test('Categories B & C: Independent Curriculum Server and Curriculum Flow centra
     const cfSummary = listRes.body.data.find((w: any) => w.siteKey === 'curriculum_flow');
     assert.equal(csSummary.canonicalDomain, 'curriculumserver.com.ng');
     assert.equal(csSummary.canonicalComponent, 'CurriculumServerPublicHome');
-    assert.equal(cfSummary.canonicalDomain, 'curriculumflow.com');
+    assert.equal(cfSummary.canonicalDomain, 'curriculumflow.com.ng');
     assert.equal(cfSummary.canonicalComponent, 'CurriculumFlowPublicHome');
 
     // 2. Domain router resolves canonical domains cleanly

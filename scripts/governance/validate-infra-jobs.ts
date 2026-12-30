@@ -17,6 +17,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  IAM_GRANT_SPECIFICATIONS,
+  SECRET_MANAGER_IAM_SPECIFICATIONS,
+  extractSecretNamesFromResourceScope,
+  validateSecretManagerIamConsistency
+} from '../../server/csiime/iamSpecificationRegistry';
 
 export const PROJECT_ID = 'curious-subject-477114-e4';
 export const REGION = 'europe-west1';
@@ -250,26 +256,44 @@ export function validateCloudBuildPipelineYaml(
     );
   }
 
-  // 4. Require exact 40-char lowercase hex SHA (forbid abbreviated 7-char SHAs)
+  // 4. Unconditional authoritative source provenance (Remediation F)
   if (active.includes('{7,40}')) {
     errors.push(`${spec.workloadName}: Cloud Build must NOT allow abbreviated commit SHAs ({7,40}); require full 40-char SHA.`);
   }
   if (!active.includes('^[0-9a-f]{40}$')) {
     errors.push(`${spec.workloadName}: Cloud Build must enforce exact 40-char lowercase hex SHA regex '^[0-9a-f]{40}$'.`);
   }
-  if (!active.includes('COMMIT_SHA') || !active.includes('git rev-parse HEAD')) {
-    errors.push(`${spec.workloadName}: Cloud Build must verify _IMAGE_TAG matches actual COMMIT_SHA and git rev-parse HEAD.`);
+  if (/if\s+\[\[\s+-n\s+["']?\$\{COMMIT_SHA:-?\}["']?/.test(active)) {
+    errors.push(
+      `${spec.workloadName}: Cloud Build must NOT guard COMMIT_SHA validation with 'if [[ -n "\${COMMIT_SHA:-}" ... ]]'; authoritative COMMIT_SHA is unconditionally required.`
+    );
+  }
+  if (!active.includes('AUTH_COMMIT_SHA="$COMMIT_SHA"') || !active.includes('AUTH_BUILD_ID="$BUILD_ID"')) {
+    errors.push(
+      `${spec.workloadName}: Cloud Build must capture authoritative \$COMMIT_SHA and \$BUILD_ID unconditionally.`
+    );
+  }
+  if (!active.includes('git rev-parse HEAD') || !active.includes('git diff --quiet HEAD')) {
+    errors.push(`${spec.workloadName}: Cloud Build must verify workspace git HEAD and clean tracked workload inputs when .git exists.`);
+  }
+  if (!active.includes('AUTH_TRIGGER_NAME') || !active.includes('SOURCE_TREE_SHA') || !active.includes('sha256sum')) {
+    errors.push(
+      `${spec.workloadName}: Cloud Build must fail closed when .git is absent without trigger/repo source metadata and compute deterministic source-tree SHA-256.`
+    );
   }
 
   // 5. Provenance, Dockerfile, AR repo, digest capture
   if (!active.includes(`--file=${spec.dockerfile}`)) {
     errors.push(`${spec.workloadName}: Cloud Build must build with '--file=${spec.dockerfile}'.`);
   }
-  if (!active.includes('--build-arg=BUILD_COMMIT_SHA=${_IMAGE_TAG}')) {
-    errors.push(`${spec.workloadName}: Cloud Build must bind '--build-arg=BUILD_COMMIT_SHA=\${_IMAGE_TAG}'.`);
+  if (!active.includes('--build-arg=BUILD_COMMIT_SHA=$COMMIT_SHA')) {
+    errors.push(`${spec.workloadName}: Cloud Build must derive '--build-arg=BUILD_COMMIT_SHA=\$COMMIT_SHA' from authoritative COMMIT_SHA.`);
   }
-  if (!active.includes('org.opencontainers.image.revision=${_IMAGE_TAG}')) {
-    errors.push(`${spec.workloadName}: Cloud Build must bind OCI revision label to '\${_IMAGE_TAG}'.`);
+  if (!active.includes('org.opencontainers.image.revision=$COMMIT_SHA')) {
+    errors.push(`${spec.workloadName}: Cloud Build must derive OCI revision label from authoritative '\$COMMIT_SHA'.`);
+  }
+  if (!active.includes('com.curriculumserver.source.tree.sha256=')) {
+    errors.push(`${spec.workloadName}: Cloud Build must bind deterministic source-tree SHA-256 OCI label.`);
   }
   if (!active.includes(`_REPOSITORY: ${AR_REPOSITORY}`) || !active.includes(`_IMAGE_NAME: ${spec.workloadName}`)) {
     errors.push(`${spec.workloadName}: Cloud Build substitutions must target repository '${AR_REPOSITORY}' and image '${spec.workloadName}'.`);
@@ -410,6 +434,36 @@ export function validateInfraJobsRepository(options?: {
           `${job.manifest}: must bind DATABASE_URL to canonical central control-plane secret '${CANONICAL_DB_SECRET}'.`
         );
       }
+
+      // Remediation E: Every manifest secretKeyRef.name MUST have a matching resource-scoped IAM specification
+      const secretMatches = Array.from(
+        manifestActive.matchAll(/secretKeyRef:\s*\n\s*name:\s*['"]?([a-zA-Z0-9_-]+)['"]?/g)
+      ).map((m) => m[1]);
+      for (const secretName of secretMatches) {
+        const secretSpec = SECRET_MANAGER_IAM_SPECIFICATIONS.find((s) => s.secretName === secretName);
+        if (!secretSpec) {
+          errors.push(
+            `${job.manifest}: references secret '${secretName}' with no matching entry in SECRET_MANAGER_IAM_SPECIFICATIONS.`
+          );
+        } else if (!secretSpec.permittedRuntimeServiceAccounts.includes(job.runtimeServiceAccount)) {
+          errors.push(
+            `${job.manifest}: runtime SA '${job.runtimeServiceAccount}' references secret '${secretName}' but is not permitted in SECRET_MANAGER_IAM_SPECIFICATIONS.`
+          );
+        } else if (!secretSpec.resourceScoped) {
+          errors.push(`${job.manifest}: secret '${secretName}' specification must require resourceScoped=true.`);
+        }
+        const matchingGrant = IAM_GRANT_SPECIFICATIONS.find(
+          (g) =>
+            g.principal === `serviceAccount:${job.runtimeServiceAccount}` &&
+            g.exactPermissionsOrRole.includes('roles/secretmanager.secretAccessor') &&
+            extractSecretNamesFromResourceScope(g.resourceScope).includes(secretName)
+        );
+        if (!matchingGrant) {
+          errors.push(
+            `${job.manifest}: runtime SA '${job.runtimeServiceAccount}' lacks matching resource-scoped IAM_GRANT_SPECIFICATIONS entry for secret '${secretName}'.`
+          );
+        }
+      }
     }
 
     // 6. Cloud Build pipeline checks
@@ -427,6 +481,39 @@ export function validateInfraJobsRepository(options?: {
       errors.push(
         'deploy/workflows/school-provisioning-orchestrator.yaml: must pass server-authorized PROJECT_FACTORY_REQUEST_JSON and DOMAIN_MANAGER_REQUEST_JSON via Cloud Run overrides.containerOverrides.'
       );
+    }
+  }
+
+  // 8. Validate Remediation E Secret Manager IAM consistency & documentation agreement
+  const iamConsistency = validateSecretManagerIamConsistency();
+  if (!iamConsistency.valid) {
+    for (const v of iamConsistency.violations) {
+      errors.push(`IAM_CONSISTENCY: ${v}`);
+    }
+  }
+  const iamMatrixDoc = readFile('docs/infrastructure/IAM_PERMISSION_MATRIX.md');
+  if (iamMatrixDoc) {
+    if (/accessible ONLY to `backend-runtime`, `scme-runtime`, and `curriculum-ci-deployer`/i.test(iamMatrixDoc)) {
+      errors.push(
+        'docs/infrastructure/IAM_PERMISSION_MATRIX.md: contains contradictory top-level claim restricting curriculum-postgres-runtime-url to only 3 identities.'
+      );
+    }
+    for (const requiredRuntimeId of [
+      'backend-runtime',
+      'scme-runtime',
+      'domain-manager',
+      'infrastructure-deployer',
+      'project-factory',
+      'billing-payments-runtime',
+      'payment-prov-job-runtime',
+      'school-payment-provisioner',
+      'provisioning-agent-runtime'
+    ]) {
+      if (!iamMatrixDoc.includes(requiredRuntimeId)) {
+        errors.push(
+          `docs/infrastructure/IAM_PERMISSION_MATRIX.md: missing distinct runtime identity '${requiredRuntimeId}'.`
+        );
+      }
     }
   }
 

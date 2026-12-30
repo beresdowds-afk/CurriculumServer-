@@ -32,6 +32,7 @@ import type {
   WebsiteMediaAssetKind
 } from '../types/homepageEngine';
 import { homepageClient } from '../services/homepageClient';
+import { DEFAULT_CENTRAL_HERO_IMAGES } from '../data/centralWebsiteDefaults';
 import { CurriculumServerPublicHome } from './CurriculumServerPublicHome';
 import { CurriculumFlowPublicHome } from './CurriculumFlowPublicHome';
 
@@ -285,7 +286,7 @@ export const CentralWebsiteVisualEditor: React.FC<CentralWebsiteVisualEditorProp
                 {draft?.displayName || (isServerSite ? 'Curriculum Server Website' : 'Curriculum Flow Website')}
               </h2>
               <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                {draft?.canonicalDomain || (isServerSite ? 'curriculumserver.com.ng' : 'curriculumflow.com')}
+                {draft?.canonicalDomain || (isServerSite ? 'curriculumserver.com.ng' : 'curriculumflow.com.ng')}
               </span>
               {payload && (
                 <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
@@ -521,6 +522,66 @@ export const CentralWebsiteVisualEditor: React.FC<CentralWebsiteVisualEditorProp
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
                     />
                   </div>
+                  <div className="space-y-2 border-t border-slate-800 pt-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-300">Header Navigation Links</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            header: {
+                              ...draft.header,
+                              navLinks: [
+                                ...(draft.header.navLinks || []),
+                                { id: `nav_${Date.now()}`, label: 'Teachers Suite', href: '#teachers-suite' }
+                              ]
+                            }
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 text-[11px] font-semibold text-purple-300 hover:bg-slate-700"
+                      >
+                        <Plus className="h-3 w-3" /> Add Link
+                      </button>
+                    </div>
+                    {(draft.header.navLinks || []).map((link, idx) => (
+                      <div key={link.id || idx} className="grid grid-cols-12 gap-1.5">
+                        <input
+                          type="text"
+                          value={link.label}
+                          onChange={e => {
+                            const next = [...(draft.header.navLinks || [])];
+                            next[idx] = { ...next[idx], label: e.target.value };
+                            setDraft({ ...draft, header: { ...draft.header, navLinks: next } });
+                          }}
+                          placeholder="Label"
+                          className="col-span-5 rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                        />
+                        <input
+                          type="text"
+                          value={link.href}
+                          onChange={e => {
+                            const next = [...(draft.header.navLinks || [])];
+                            next[idx] = { ...next[idx], href: e.target.value };
+                            setDraft({ ...draft, header: { ...draft.header, navLinks: next } });
+                          }}
+                          placeholder="#section"
+                          className="col-span-5 rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-300"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = (draft.header.navLinks || []).filter((_, i) => i !== idx);
+                            setDraft({ ...draft, header: { ...draft.header, navLinks: next } });
+                          }}
+                          title="Remove link"
+                          className="col-span-2 flex items-center justify-center rounded border border-slate-800 text-rose-400 hover:bg-rose-950/60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -594,6 +655,66 @@ export const CentralWebsiteVisualEditor: React.FC<CentralWebsiteVisualEditorProp
                       }
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
                     />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-slate-400">Hero Visual Image URL</label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            hero: {
+                              ...draft.hero,
+                              heroImageUrl: isServerSite
+                                ? DEFAULT_CENTRAL_HERO_IMAGES.curriculum_server
+                                : DEFAULT_CENTRAL_HERO_IMAGES.curriculum_flow
+                            }
+                          })
+                        }
+                        className="text-[10px] font-semibold text-purple-300 hover:text-purple-200"
+                      >
+                        Reset Default Artwork
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={draft.hero.heroImageUrl || ''}
+                      onChange={e =>
+                        setDraft({ ...draft, hero: { ...draft.hero, heroImageUrl: e.target.value } })
+                      }
+                      placeholder="/assets/landing/..."
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div className="space-y-2 border-t border-slate-800 pt-3">
+                    <span className="block font-semibold text-slate-300">Hero Trust &amp; Metric Highlights</span>
+                    {(draft.hero.trustHighlights || []).map((item, idx) => (
+                      <div key={idx} className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={item.label}
+                          onChange={e => {
+                            const next = [...(draft.hero.trustHighlights || [])];
+                            next[idx] = { ...next[idx], label: e.target.value };
+                            setDraft({ ...draft, hero: { ...draft.hero, trustHighlights: next } });
+                          }}
+                          placeholder="Headline metric"
+                          className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                        />
+                        <input
+                          type="text"
+                          value={item.sublabel}
+                          onChange={e => {
+                            const next = [...(draft.hero.trustHighlights || [])];
+                            next[idx] = { ...next[idx], sublabel: e.target.value };
+                            setDraft({ ...draft, hero: { ...draft.hero, trustHighlights: next } });
+                          }}
+                          placeholder="Sublabel"
+                          className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-300"
+                        />
+                      </div>
+                    ))}
                   </div>
                   <div>
                     <label className="mb-1 block text-slate-400">Release / Publish Changelog Note</label>
@@ -690,10 +811,20 @@ export const CentralWebsiteVisualEditor: React.FC<CentralWebsiteVisualEditorProp
                       </div>
                       <input
                         type="text"
+                        value={section.eyebrow || ''}
+                        onChange={e =>
+                          updateSection(section.id, s => ({ ...s, eyebrow: e.target.value }))
+                        }
+                        placeholder="Section Eyebrow (e.g. Teachers Suite)"
+                        className="w-full rounded border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-purple-200"
+                      />
+                      <input
+                        type="text"
                         value={section.title}
                         onChange={e =>
                           updateSection(section.id, s => ({ ...s, title: e.target.value }))
                         }
+                        placeholder="Section Title"
                         className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                       />
                       <textarea
@@ -702,15 +833,182 @@ export const CentralWebsiteVisualEditor: React.FC<CentralWebsiteVisualEditorProp
                         onChange={e =>
                           updateSection(section.id, s => ({ ...s, subtitle: e.target.value }))
                         }
+                        placeholder="Section Subtitle"
                         className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-300"
                       />
+
+                      {/* Editable Cards / Items inside this Section (e.g. Teachers Suite, Curriculum Flow, SCME) */}
+                      <details className="rounded-lg border border-slate-800/90 bg-slate-900/60 p-2">
+                        <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold text-slate-300">
+                          <span>Cards &amp; Items ({(section.items || []).length})</span>
+                          <span className="text-[10px] text-purple-300">Expand to edit</span>
+                        </summary>
+                        <div className="mt-2 space-y-2">
+                          {(section.items || []).map((item, itemIdx) => (
+                            <div
+                              key={item.id || itemIdx}
+                              className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950 p-2"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={item.title}
+                                  onChange={e =>
+                                    updateSection(section.id, s => {
+                                      const items = [...(s.items || [])];
+                                      items[itemIdx] = { ...items[itemIdx], title: e.target.value };
+                                      return { ...s, items };
+                                    })
+                                  }
+                                  placeholder="Card Title"
+                                  className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white"
+                                />
+                                <input
+                                  type="text"
+                                  value={item.badge || ''}
+                                  onChange={e =>
+                                    updateSection(section.id, s => {
+                                      const items = [...(s.items || [])];
+                                      items[itemIdx] = { ...items[itemIdx], badge: e.target.value };
+                                      return { ...s, items };
+                                    })
+                                  }
+                                  placeholder="Badge"
+                                  className="w-24 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-emerald-300"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateSection(section.id, s => ({
+                                      ...s,
+                                      items: (s.items || []).filter((_, i) => i !== itemIdx)
+                                    }))
+                                  }
+                                  title="Remove card"
+                                  className="rounded p-1 text-rose-400 hover:bg-rose-950/60"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                              <textarea
+                                rows={2}
+                                value={item.description}
+                                onChange={e =>
+                                  updateSection(section.id, s => {
+                                    const items = [...(s.items || [])];
+                                    items[itemIdx] = { ...items[itemIdx], description: e.target.value };
+                                    return { ...s, items };
+                                  })
+                                }
+                                placeholder="Card description"
+                                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
+                              />
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSection(section.id, s => ({
+                                ...s,
+                                items: [
+                                  ...(s.items || []),
+                                  {
+                                    id: `item_${Date.now()}`,
+                                    title: 'New Platform Capability',
+                                    badge: 'New',
+                                    description: 'Describe this capability in clear, school-friendly language.'
+                                  }
+                                ]
+                              }))
+                            }
+                            className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-slate-700 py-1.5 text-[11px] font-semibold text-purple-300 hover:border-purple-500 hover:bg-slate-800"
+                          >
+                            <Plus className="h-3 w-3" /> Add Card Item
+                          </button>
+                        </div>
+                      </details>
                     </div>
                   ))}
                 </div>
               )}
 
               {activeTab === 'faq_legal' && (
-                <div className="space-y-3">
+                <div className="space-y-4">
+                  {/* FAQ Q&A Editor */}
+                  {draft.sections
+                    .filter(s => s.type === 'faq')
+                    .map(faqSec => (
+                      <div key={faqSec.id} className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="font-bold text-white">Frequently Asked Questions</h3>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSection(faqSec.id, s => ({
+                                ...s,
+                                items: [
+                                  ...(s.items || []),
+                                  {
+                                    id: `faq_${Date.now()}`,
+                                    title: 'New Question',
+                                    description: 'Provide a clear answer for schools and educators.'
+                                  }
+                                ]
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 text-[11px] font-semibold text-purple-300 hover:bg-slate-700"
+                          >
+                            <Plus className="h-3 w-3" /> Add FAQ
+                          </button>
+                        </div>
+                        {(faqSec.items || []).map((faqItem, faqIdx) => (
+                          <div key={faqItem.id || faqIdx} className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={faqItem.title}
+                                onChange={e =>
+                                  updateSection(faqSec.id, s => {
+                                    const next = [...(s.items || [])];
+                                    next[faqIdx] = { ...next[faqIdx], title: e.target.value };
+                                    return { ...s, items: next };
+                                  })
+                                }
+                                placeholder="Question"
+                                className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSection(faqSec.id, s => ({
+                                    ...s,
+                                    items: (s.items || []).filter((_, i) => i !== faqIdx)
+                                  }))
+                                }
+                                title="Delete FAQ"
+                                className="rounded p-1 text-rose-400 hover:bg-rose-950/60"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={faqItem.description}
+                              onChange={e =>
+                                updateSection(faqSec.id, s => {
+                                  const next = [...(s.items || [])];
+                                  next[faqIdx] = { ...next[faqIdx], description: e.target.value };
+                                  return { ...s, items: next };
+                                })
+                              }
+                              placeholder="Answer"
+                              className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+
                   <h3 className="font-bold text-white">Closing CTA &amp; Legal Links</h3>
                   {draft.sections
                     .filter(s => s.type === 'subscription_cta')
@@ -894,8 +1192,8 @@ export const CentralWebsiteVisualEditor: React.FC<CentralWebsiteVisualEditorProp
                     ) : (
                       payload.mediaAssets.map(asset => (
                         <div key={asset.assetId} className="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-white">{asset.fileName}</span>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-semibold text-white">{asset.fileName}</span>
                             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
                               {asset.assetKind}
                             </span>
@@ -903,6 +1201,39 @@ export const CentralWebsiteVisualEditor: React.FC<CentralWebsiteVisualEditorProp
                           <div className="mt-1 truncate font-mono text-[10px] text-slate-400">
                             {asset.publicUrl}
                           </div>
+                          {asset.mimeType.startsWith('image/') && (
+                            <div className="mt-2 flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDraft({
+                                    ...draft,
+                                    hero: { ...draft.hero, heroImageUrl: asset.publicUrl }
+                                  });
+                                  setStatusMessage({
+                                    type: 'success',
+                                    text: `Applied "${asset.fileName}" as Hero background artwork in draft.`
+                                  });
+                                }}
+                                className="rounded bg-purple-600/25 px-2 py-1 text-[10px] font-semibold text-purple-200 hover:bg-purple-600/40"
+                              >
+                                Apply to Hero
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDraft({ ...draft, logoUrl: asset.publicUrl });
+                                  setStatusMessage({
+                                    type: 'success',
+                                    text: `Applied "${asset.fileName}" as Brand Logo in draft.`
+                                  });
+                                }}
+                                className="rounded bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-slate-700"
+                              >
+                                Apply as Logo
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ))
                     )}
@@ -1018,6 +1349,7 @@ export const CentralWebsiteVisualEditor: React.FC<CentralWebsiteVisualEditorProp
                 ) : (
                   <CurriculumFlowPublicHome
                     onEnterSchoolWorkspace={() => {}}
+                    onOpenSchoolSignIn={() => {}}
                     onSwitchToServer={() => {}}
                     initialFooter={previewConfig?.footer}
                     websiteConfigOverride={previewConfig || undefined}

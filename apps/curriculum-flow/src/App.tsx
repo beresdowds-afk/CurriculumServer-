@@ -68,6 +68,15 @@ import { unifiedApiClient, type AuthenticatedSessionClaims, type PlatformAdminAu
 import type { SchoolInstitutionalIdentity } from '../../../packages/shared-types/src/apiContracts';
 import { CurriculumFlowPublicHome } from '../../../src/components/CurriculumFlowPublicHome';
 import { SchoolAdminAccessPage } from '../../../src/components/SchoolAdminAccessPage';
+import {
+  IndependentTeachersSuiteAuthPage,
+  type IndependentTeachersSuiteAuthMode
+} from '../../../src/components/IndependentTeachersSuiteAuthPage';
+import { TeachersSuiteWorkspace } from '../../../src/components/TeachersSuiteWorkspace';
+import {
+  teachersSuiteClient,
+  type TeachersSuiteWorkspaceBootstrap
+} from '../../../src/services/teachersSuiteClient';
 import { CurriculumFlowAdminLoginGate } from './components/CurriculumFlowAdminLoginGate';
 import { CurriculumFlowOperationsConsole } from './components/CurriculumFlowOperationsConsole';
 import { Loader2 } from 'lucide-react';
@@ -121,10 +130,22 @@ function getDefaultTabForRole(roles: string[] | undefined): FlowNavTab {
 export const CurriculumFlowApp: React.FC<CurriculumFlowAppProps> = ({
   initialAuthenticatedSchool = null
 }) => {
-  const [viewMode, setViewMode] = useState<'public_homepage' | 'school_auth' | 'school_workspace' | 'flow_admin'>(() =>
+  const [viewMode, setViewMode] = useState<
+    | 'public_homepage'
+    | 'school_auth'
+    | 'school_workspace'
+    | 'flow_admin'
+    | 'teachers_suite_auth'
+    | 'teachers_suite_workspace'
+  >(() =>
     initialAuthenticatedSchool ? 'school_workspace' : 'public_homepage'
   );
   const [authInitialTenantId, setAuthInitialTenantId] = useState('');
+  const [teachersSuiteInitialMode, setTeachersSuiteInitialMode] =
+    useState<IndependentTeachersSuiteAuthMode>('login');
+  const [teachersSuiteBootstrap, setTeachersSuiteBootstrap] =
+    useState<TeachersSuiteWorkspaceBootstrap | null>(null);
+  const [isCheckingTeachersSuiteSession, setIsCheckingTeachersSuiteSession] = useState(false);
   const [pendingWorkspaceTab, setPendingWorkspaceTab] = useState<FlowNavTab | null>(null);
   const [flowAdminSession, setFlowAdminSession] = useState<PlatformAdminAuthSessionResponse | null>(null);
   const [isCheckingFlowAuth, setIsCheckingFlowAuth] = useState(true);
@@ -267,10 +288,38 @@ const handleHash = () => {
     return;
   }
 
+  if (hash === 'teachers-suite-register') {
+    setTeachersSuiteInitialMode('register');
+    setViewMode('teachers_suite_auth');
+    return;
+  }
+
+  if (hash === 'teachers-suite-recovery') {
+    setTeachersSuiteInitialMode('recovery');
+    setViewMode('teachers_suite_auth');
+    return;
+  }
+
+  if (
+    hash === 'teachers-suite-auth' ||
+    hash === 'teachers-suite-login' ||
+    hash === 'independent-teachers-suite'
+  ) {
+    setTeachersSuiteInitialMode('login');
+    setViewMode('teachers_suite_auth');
+    return;
+  }
+
+  if (hash === 'teachers-suite-workspace') {
+    setViewMode('teachers_suite_workspace');
+    return;
+  }
+
   // These hashes belong to the public Curriculum Flow product landing page.
   const publicLandingAnchors = [
     'top',
     'features',
+    'teachers-suite',
     'overview',
     'about',
     'academics',
@@ -457,6 +506,44 @@ const handleHash = () => {
     };
   }, []);
 
+  // Fail-closed server-side owner verification when entering Independent Teachers Suite Workspace directly
+  useEffect(() => {
+    if (viewMode !== 'teachers_suite_workspace' || teachersSuiteBootstrap) {
+      return;
+    }
+    let isMounted = true;
+    setIsCheckingTeachersSuiteSession(true);
+    void teachersSuiteClient
+      .getWorkspaceMe()
+      .then(verified => {
+        if (!isMounted) return;
+        if (
+          verified.entitlement.status === 'active' ||
+          verified.entitlement.status === 'grace_period' ||
+          verified.entitlement.canReadOwnDocuments
+        ) {
+          setTeachersSuiteBootstrap(verified);
+        } else {
+          setViewMode('teachers_suite_auth');
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          setTeachersSuiteBootstrap(null);
+          setViewMode('teachers_suite_auth');
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsCheckingTeachersSuiteSession(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [viewMode, teachersSuiteBootstrap]);
+
   const handleSelectTab = (tab: FlowNavTab) => {
     setActiveTab(tab);
     window.location.hash = `#/${tab}`;
@@ -521,6 +608,32 @@ const handleHash = () => {
     setAuthInitialTenantId((targetTenantId || '').trim());
     setViewMode('school_auth');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenTeachersSuiteAuth = (initialMode: IndependentTeachersSuiteAuthMode = 'login') => {
+    setTeachersSuiteInitialMode(initialMode);
+    setViewMode('teachers_suite_auth');
+    window.location.hash =
+      initialMode === 'register'
+        ? '#/teachers-suite-register'
+        : initialMode === 'recovery'
+          ? '#/teachers-suite-recovery'
+          : '#/teachers-suite-auth';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAuthenticatedTeachersSuite = (verifiedBootstrap: TeachersSuiteWorkspaceBootstrap) => {
+    setTeachersSuiteBootstrap(verifiedBootstrap);
+    setViewMode('teachers_suite_workspace');
+    window.location.hash = '#/teachers-suite-workspace';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleTeachersSuiteSignedOut = () => {
+    setTeachersSuiteBootstrap(null);
+    setTeachersSuiteInitialMode('login');
+    setViewMode('teachers_suite_auth');
+    window.location.hash = '#/teachers-suite-auth';
   };
 
   const handleViewPublicHomepage = () => {
@@ -653,11 +766,55 @@ const handleHash = () => {
             }
           }}
           onOpenSchoolSignIn={handleOpenSchoolSignIn}
+          onOpenTeachersSuiteAuth={handleOpenTeachersSuiteAuth}
           onAuthenticatedSchool={handleCompleteSchoolSignIn}
           onOpenUniversalOnboarding={handleSwitchToServer}
           onSwitchToServer={handleSwitchToServer}
         />
       </div>
+    );
+  }
+
+  if (viewMode === 'teachers_suite_auth') {
+    return (
+      <IndependentTeachersSuiteAuthPage
+        initialMode={teachersSuiteInitialMode}
+        onBackToPublicHome={handleViewPublicHomepage}
+        onSwitchToSchoolSignIn={() => handleOpenSchoolSignIn()}
+        onSwitchToServer={handleSwitchToServer}
+        onAuthenticatedWorkspace={handleAuthenticatedTeachersSuite}
+      />
+    );
+  }
+
+  if (viewMode === 'teachers_suite_workspace') {
+    if (isCheckingTeachersSuiteSession) {
+      return (
+        <div className="min-h-screen w-full bg-slate-950 text-slate-300 flex items-center justify-center gap-3 text-sm">
+          <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+          <span>Verifying Independent Teachers Suite exclusive owner session...</span>
+        </div>
+      );
+    }
+
+    if (!teachersSuiteBootstrap) {
+      return (
+        <IndependentTeachersSuiteAuthPage
+          initialMode="login"
+          onBackToPublicHome={handleViewPublicHomepage}
+          onSwitchToSchoolSignIn={() => handleOpenSchoolSignIn()}
+          onSwitchToServer={handleSwitchToServer}
+          onAuthenticatedWorkspace={handleAuthenticatedTeachersSuite}
+        />
+      );
+    }
+
+    return (
+      <TeachersSuiteWorkspace
+        initialBootstrap={teachersSuiteBootstrap}
+        onExitToPlatform={handleViewPublicHomepage}
+        onSignedOut={handleTeachersSuiteSignedOut}
+      />
     );
   }
 

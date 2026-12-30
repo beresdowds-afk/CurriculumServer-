@@ -52,6 +52,11 @@ import {
   type PiamAuthorizationEvaluationResult,
   type PiamPrincipalContext
 } from './piamGovernanceBridge';
+import {
+  verifyAuthoritativeResourceOwnership,
+  type AuthoritativeOwnershipVerificationResult,
+  type AuthoritativeResourceMetadata
+} from './resourceOwnershipVerifier';
 import { ShellScriptGovernanceService } from './shellScriptGovernanceService';
 
 export const GCP_EXECUTION_LIFECYCLE_STATES = [
@@ -217,6 +222,9 @@ export interface GcpInfrastructureOperationRequest {
     | 'none';
   readonly bypassCloudBuild?: boolean;
   readonly executeReadOnlyDirectly?: boolean;
+  readonly targetProjectNumber?: string | null;
+  readonly gcpResourceMetadata?: AuthoritativeResourceMetadata | null;
+  readonly requireAuthoritativeOwnershipVerification?: boolean;
   readonly nowMs?: number;
 }
 
@@ -494,6 +502,43 @@ export class GcpInfrastructureExecutionService {
       });
     }
 
+    // 4b. Authoritative Resource Ownership Verification (Remediation C)
+    //     Consults durable CsIimeLedgerStore and/or verified GCP metadata when available
+    //     or when explicitly required. Never allows naming heuristics to override
+    //     authoritative control-plane / GCP ownership evidence.
+    const shouldConsultAuthoritativeOwnership = Boolean(
+      input.gcpResourceMetadata ||
+        input.requireAuthoritativeOwnershipVerification === true ||
+        (this.ledger &&
+          ((await this.ledger.listDiscoveredResources({ projectId: input.targetProjectId }, verifiedPrincipal)).length > 0 ||
+            (await this.ledger.listWorkloadPlacements({ projectId: input.targetProjectId }, verifiedPrincipal)).length > 0 ||
+            (await this.ledger.listProjectAuthorizations({ projectId: input.targetProjectId, activeOnly: true }, verifiedPrincipal)).length > 0))
+    );
+
+    let verifiedOwnership: AuthoritativeOwnershipVerificationResult | null = null;
+    if (shouldConsultAuthoritativeOwnership) {
+      verifiedOwnership = await verifyAuthoritativeResourceOwnership(
+        {
+          targetProjectId: input.targetProjectId,
+          targetProjectNumber: input.targetProjectNumber ?? null,
+          targetResource: input.targetResource,
+          resourceType: capability.resourceType,
+          declaredOwnershipScope: input.ownershipScope ?? null,
+          declaredCloudRunIsolation: validatedScope?.cloudRunIsolation ?? input.cloudRunIsolation ?? null,
+          declaredDatabaseIsolation: validatedScope?.databaseIsolation ?? input.databaseIsolation ?? null,
+          declaredArchitectureClassification: validatedScope?.architectureClassification ?? null,
+          declaredTenantId: input.tenantId ?? null,
+          declaredSchoolId: input.schoolId ?? null,
+          gcpMetadata: input.gcpResourceMetadata ?? null,
+          requireAuthoritativeEvidence: input.requireAuthoritativeOwnershipVerification === true
+        },
+        this.ledger,
+        verifiedPrincipal
+      );
+    }
+
+    const declaredRecoveryStrategy = (input.recoveryStrategy ?? input.plan.recoveryStrategy ?? '').trim();
+
     const approvalPolicy = this.capabilities.evaluateApprovalPolicy(capability.capabilityId, input.operation, {
       architectureClassification: validatedScope?.architectureClassification,
       cloudRunIsolation: validatedScope?.cloudRunIsolation,
@@ -501,25 +546,31 @@ export class GcpInfrastructureExecutionService {
       ownershipScope: input.ownershipScope ?? undefined,
       targetResource: input.targetResource,
       destructive: Boolean(input.destructive),
-      privilegedIamModification: Boolean(input.privilegedIamModification)
+      privilegedIamModification: Boolean(input.privilegedIamModification),
+      recoveryStrategy: declaredRecoveryStrategy || null,
+      verifiedOwnership
     });
+
+    const isSharedPlatformAutomatedEligible =
+      !approvalPolicy.requiresHumanApproval &&
+      !approvalPolicy.deniedOrFailClosed &&
+      !approvalPolicy.scopeSpoofDetected &&
+      approvalPolicy.authoritativeScope === 'shared_platform' &&
+      approvalPolicy.authorizationMode === 'automated_piam' &&
+      (validatedScope?.architectureClassification === 'shared_platform' ||
+        verifiedOwnership?.authoritativeScope === 'shared_platform');
 
     const humanApprovalRequired =
       approvalPolicy.requiresHumanApproval ||
-      Boolean(effectiveStandalone) ||
-      Boolean(input.privilegedIamModification) ||
-      Boolean(input.destructive);
-
-    const isSharedPlatformAutomatedEligible =
-      !humanApprovalRequired &&
-      approvalPolicy.authoritativeScope === 'shared_platform' &&
-      !approvalPolicy.scopeSpoofDetected &&
-      validatedScope?.architectureClassification === 'shared_platform';
+      Boolean(effectiveStandalone);
 
     const operationClassification: GcpInfrastructureOperationRecord['operationClassification'] =
       capability.readOnly && !humanApprovalRequired
         ? 'read_only'
-        : humanApprovalRequired
+        : Boolean(input.destructive) ||
+            Boolean(input.privilegedIamModification) ||
+            capability.domain === 'iam_and_service_accounts' ||
+            humanApprovalRequired
           ? 'privileged_or_destructive'
           : 'controlled_mutation';
 
@@ -618,6 +669,53 @@ export class GcpInfrastructureExecutionService {
         nowIso
       );
       await this.recordAudit(record, 'GCP_INFRA_REJECTED_PROJECT', 'blocked', 'failed', { targetProjectId: input.targetProjectId }, verifiedPrincipal);
+      return record;
+    }
+
+    // 5b. Fail closed immediately on authoritative ownership spoof, conflict, or unresolved ownership
+    if (
+      verifiedOwnership &&
+      !verifiedOwnership.verified &&
+      (verifiedOwnership.scopeSpoofDetected ||
+        verifiedOwnership.ownershipConflict ||
+        verifiedOwnership.failClosedCode === 'PROJECT_IDENTITY_MISMATCH' ||
+        verifiedOwnership.failClosedCode === 'WORKLOAD_BOUNDARY_VIOLATION' ||
+        verifiedOwnership.failClosedCode === 'TENANT_ISOLATION_MISMATCH' ||
+        verifiedOwnership.failClosedCode === 'DECOMMISSIONED_OR_INACTIVE_RESOURCE' ||
+        input.requireAuthoritativeOwnershipVerification === true)
+    ) {
+      const msg = `${verifiedOwnership.failClosedCode}: ${verifiedOwnership.reasons.join(' | ') || 'Authoritative resource ownership verification failed closed.'}`;
+      record = this.transition(
+        record,
+        'REJECTED',
+        msg,
+        {
+          verificationStatus: 'NOT_APPLICABLE',
+          failureAssessment: {
+            failureClassification: 'AUTHORIZATION_DENIED',
+            retryable: false,
+            retryPolicy: 'Resolve authoritative control-plane ownership and isolation metadata before resubmitting.',
+            partialExecutionDetected: false,
+            rollbackEligible: false,
+            rollbackRequiresPiamHumanApproval: true,
+            recoveryRecommendations: verifiedOwnership.reasons.length ? verifiedOwnership.reasons : [msg]
+          }
+        },
+        nowIso
+      );
+      await this.recordAudit(
+        record,
+        'GCP_INFRA_REJECTED_OWNERSHIP_VERIFICATION',
+        'blocked',
+        'failed',
+        {
+          failClosedCode: verifiedOwnership.failClosedCode,
+          authoritativeScope: verifiedOwnership.authoritativeScope,
+          scopeSpoofDetected: verifiedOwnership.scopeSpoofDetected,
+          evidenceHash: verifiedOwnership.evidenceHash
+        },
+        verifiedPrincipal
+      );
       return record;
     }
 
@@ -796,8 +894,15 @@ export class GcpInfrastructureExecutionService {
         planHash: planIntegrityHash,
         policyVersion: input.policyVersion ?? AUTHORITATIVE_PIAM_POLICY_VERSION,
         destructive: Boolean(input.destructive),
-        cloudRunIsolation: validatedScope?.cloudRunIsolation ?? null,
-        databaseIsolation: validatedScope?.databaseIsolation ?? null,
+        recoveryStrategy: declaredRecoveryStrategy || null,
+        cloudRunIsolation:
+          validatedScope?.cloudRunIsolation ??
+          verifiedOwnership?.resolvedCloudRunIsolation ??
+          (approvalPolicy.authoritativeScope === 'shared_platform' ? 'shared' : null),
+        databaseIsolation:
+          validatedScope?.databaseIsolation ??
+          verifiedOwnership?.resolvedDatabaseIsolation ??
+          (approvalPolicy.authoritativeScope === 'shared_platform' ? 'central_supabase' : null),
         ownershipScope:
           approvalPolicy.authoritativeScope === 'shared_platform'
             ? 'shared_platform'

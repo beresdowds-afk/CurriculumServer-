@@ -5,12 +5,21 @@
 #   Builds, validates, and publishes the immutable container image for the
 #   independent Cloud Run Job `curriculum-domain-manager` ONLY.
 #
-# Non-negotiable guardrails:
+# Non-negotiable guardrails (Remediation F — Unconditional Source Provenance):
 #   - Uses dedicated deployer identity (`curriculum-ci-deployer`).
 #   - Never reuses runtime service account (`domain-manager`) for builds.
-#   - Enforces full 40-character commit SHA (`_IMAGE_TAG`) matching source HEAD
-#     / `COMMIT_SHA` and immutable `@sha256:...` digest capture.
-#   - Rejects mutable tags (`latest`, `main`, abbreviated SHAs, placeholders).
+#   - Unconditionally requires authoritative Cloud Build `$COMMIT_SHA` (exact
+#     40-character lowercase hex) and `$BUILD_ID` — NEVER falls back to caller
+#     `_IMAGE_TAG` and NEVER skips verification when `COMMIT_SHA` is empty.
+#   - Requires `_IMAGE_TAG` to equal `$COMMIT_SHA` identically.
+#   - Verifies source checkout (`git rev-parse HEAD == $COMMIT_SHA` + clean
+#     tracked workload files) when `.git` exists, OR requires authoritative
+#     Cloud Build trigger/repository source metadata (`$TRIGGER_NAME` /
+#     `$REPO_NAME`) plus deterministic SHA-256 source-tree verification when
+#     `.git` is absent (tarball archive builds) — never silently skips.
+#   - Derives `--build-arg=BUILD_COMMIT_SHA`, OCI revision label, and image tag
+#     from verified `$COMMIT_SHA` and captures immutable `@sha256:...` digest.
+#   - Rejects mutable tags (`latest`, `main`, abbreviated/uppercase SHAs).
 #   - Does NOT mutate live Cloud Run Jobs, IAM bindings, secrets, or DNS/TLS.
 # =============================================================================
 
@@ -27,45 +36,104 @@ substitutions:
   _IMAGE_TAG: UNSET_COMMIT_SHA
 
 steps:
-  - id: validate-commit-sha-and-image-tag
+  - id: verify-authoritative-source-provenance
     name: gcr.io/cloud-builders/git
     entrypoint: bash
     args:
       - '-c'
       - |
         set -euo pipefail
+        AUTH_COMMIT_SHA="$COMMIT_SHA"
+        AUTH_BUILD_ID="$BUILD_ID"
+        AUTH_TRIGGER_NAME="$TRIGGER_NAME"
+        AUTH_REPO_NAME="$REPO_NAME"
         TAG="${_IMAGE_TAG}"
+        OUT_DIR="${PROVENANCE_OUTPUT_DIR:-/workspace}"
+
+        if [[ -z "${AUTH_COMMIT_SHA}" || ! "${AUTH_COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "ERROR: Authoritative Cloud Build COMMIT_SHA is missing or invalid (got '${AUTH_COMMIT_SHA}'). Builds without a verified 40-char lowercase hex COMMIT_SHA are forbidden." >&2
+          exit 1
+        fi
+        if [[ -z "${AUTH_BUILD_ID}" ]]; then
+          echo "ERROR: Authoritative Cloud Build BUILD_ID is missing. Refusing unauthenticated source provenance." >&2
+          exit 1
+        fi
         if [[ -z "${TAG}" || "${TAG}" == "UNSET_COMMIT_SHA" || "${TAG}" == "latest" || "${TAG}" == "main" ]]; then
-          echo "ERROR: _IMAGE_TAG must be a full 40-character lowercase hex commit SHA (got '${TAG}')." >&2
+          echo "ERROR: _IMAGE_TAG must be a full 40-character lowercase hex commit SHA matching COMMIT_SHA (got '${TAG}')." >&2
           exit 1
         fi
         if [[ ! "${TAG}" =~ ^[0-9a-f]{40}$ ]]; then
-          echo "ERROR: _IMAGE_TAG '${TAG}' must match ^[0-9a-f]{40}$ (abbreviated SHAs and mutable tags are forbidden)." >&2
+          echo "ERROR: _IMAGE_TAG '${TAG}' must match ^[0-9a-f]{40}$ (abbreviated, uppercase, and mutable tags are forbidden)." >&2
           exit 1
         fi
-        if [[ -n "${COMMIT_SHA:-}" && "${COMMIT_SHA}" != "${TAG}" ]]; then
-          echo "ERROR: _IMAGE_TAG '${TAG}' does not match Cloud Build COMMIT_SHA '${COMMIT_SHA}'." >&2
+        if [[ "${TAG}" != "${AUTH_COMMIT_SHA}" ]]; then
+          echo "ERROR: _IMAGE_TAG '${TAG}' does not match authoritative Cloud Build COMMIT_SHA '${AUTH_COMMIT_SHA}'. Arbitrary caller-supplied SHAs are forbidden." >&2
           exit 1
         fi
-        if [[ -d .git ]]; then
-          ACTUAL_HEAD="$(git rev-parse HEAD)"
-          if [[ "${ACTUAL_HEAD}" != "${TAG}" ]]; then
-            echo "ERROR: _IMAGE_TAG '${TAG}' does not match workspace git HEAD '${ACTUAL_HEAD}'." >&2
+
+        for req_file in \
+          apps/jobs/domain-manager/Dockerfile \
+          apps/jobs/domain-manager/index.ts \
+          package.json \
+          package-lock.json; do
+          if [[ ! -f "${req_file}" ]]; then
+            echo "ERROR: Required workload build source file missing from checkout: ${req_file}" >&2
             exit 1
           fi
+        done
+
+        if [[ -d .git ]]; then
+          ACTUAL_HEAD="$(git rev-parse HEAD)"
+          if [[ "${ACTUAL_HEAD}" != "${AUTH_COMMIT_SHA}" ]]; then
+            echo "ERROR: Workspace git HEAD '${ACTUAL_HEAD}' does not match authoritative COMMIT_SHA '${AUTH_COMMIT_SHA}'." >&2
+            exit 1
+          fi
+          if ! git diff --quiet HEAD -- apps/jobs/domain-manager package.json package-lock.json; then
+            echo "ERROR: Workspace contains uncommitted modifications to workload build inputs relative to HEAD '${ACTUAL_HEAD}'." >&2
+            exit 1
+          fi
+          PROVENANCE_MODE="git_head_and_cloud_build_commit_sha"
+        else
+          if [[ -z "${AUTH_TRIGGER_NAME}${AUTH_REPO_NAME}" ]]; then
+            echo "ERROR: Workspace lacks .git metadata AND authoritative Cloud Build trigger/repository source metadata (TRIGGER_NAME/REPO_NAME). Failing closed." >&2
+            exit 1
+          fi
+          PROVENANCE_MODE="cloud_build_trigger_source_archive"
         fi
-        echo "Validated full 40-char immutable commit SHA: ${TAG}"
+
+        SOURCE_TREE_SHA="$(sha256sum apps/jobs/domain-manager/Dockerfile apps/jobs/domain-manager/index.ts package.json package-lock.json | sha256sum | awk '{print $1}')"
+        if [[ ! "${SOURCE_TREE_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "ERROR: Failed to compute deterministic source-tree SHA-256 digest." >&2
+          exit 1
+        fi
+
+        printf '%s\n' "${AUTH_COMMIT_SHA}" > "${OUT_DIR}/verified-commit-sha.txt"
+        printf '%s\n' "${SOURCE_TREE_SHA}" > "${OUT_DIR}/source-tree-sha256.txt"
+        printf '%s\n' "${PROVENANCE_MODE}" > "${OUT_DIR}/provenance-mode.txt"
+        echo "Verified authoritative source provenance: commit=${AUTH_COMMIT_SHA} mode=${PROVENANCE_MODE} sourceTreeSha256=${SOURCE_TREE_SHA}"
 
   - id: docker-build-domain-manager
     name: gcr.io/cloud-builders/docker
+    entrypoint: bash
     args:
-      - build
-      - --file=apps/jobs/domain-manager/Dockerfile
-      - --build-arg=BUILD_COMMIT_SHA=${_IMAGE_TAG}
-      - --label=org.opencontainers.image.revision=${_IMAGE_TAG}
-      - --label=com.curriculumserver.workload=curriculum-domain-manager
-      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:${_IMAGE_TAG}
-      - .
+      - '-c'
+      - |
+        set -euo pipefail
+        VERIFIED_SHA="$(cat /workspace/verified-commit-sha.txt)"
+        SOURCE_TREE_SHA="$(cat /workspace/source-tree-sha256.txt)"
+        if [[ "${VERIFIED_SHA}" != "$COMMIT_SHA" || "${VERIFIED_SHA}" != "${_IMAGE_TAG}" ]]; then
+          echo "ERROR: Verified provenance SHA mismatch prior to docker build." >&2
+          exit 1
+        fi
+        docker build \
+          --file=apps/jobs/domain-manager/Dockerfile \
+          --build-arg=BUILD_COMMIT_SHA=$COMMIT_SHA \
+          --label=org.opencontainers.image.revision=$COMMIT_SHA \
+          --label=com.curriculumserver.workload=curriculum-domain-manager \
+          --label=com.curriculumserver.source.tree.sha256="${SOURCE_TREE_SHA}" \
+          --label=com.curriculumserver.cloudbuild.id=$BUILD_ID \
+          --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:$COMMIT_SHA \
+          .
 
   - id: verify-non-root-and-fail-closed-entrypoint
     name: gcr.io/cloud-builders/docker
@@ -74,15 +142,22 @@ steps:
       - '-c'
       - |
         set -euo pipefail
-        IMG="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:${_IMAGE_TAG}"
+        VERIFIED_SHA="$(cat /workspace/verified-commit-sha.txt)"
+        SOURCE_TREE_SHA="$(cat /workspace/source-tree-sha256.txt)"
+        IMG="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:$COMMIT_SHA"
         IMG_USER="$(docker inspect --format='{{.Config.User}}' "${IMG}")"
         if [[ "${IMG_USER}" != "node" ]]; then
           echo "ERROR: Expected non-root container user 'node', got '${IMG_USER}'." >&2
           exit 1
         fi
         IMG_REV="$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' "${IMG}")"
-        if [[ "${IMG_REV}" != "${_IMAGE_TAG}" ]]; then
-          echo "ERROR: Container provenance revision label '${IMG_REV}' does not match '${_IMAGE_TAG}'." >&2
+        if [[ "${IMG_REV}" != "${VERIFIED_SHA}" ]]; then
+          echo "ERROR: Container provenance revision label '${IMG_REV}' does not match verified COMMIT_SHA '${VERIFIED_SHA}'." >&2
+          exit 1
+        fi
+        IMG_TREE_SHA="$(docker inspect --format='{{index .Config.Labels "com.curriculumserver.source.tree.sha256"}}' "${IMG}")"
+        if [[ "${IMG_TREE_SHA}" != "${SOURCE_TREE_SHA}" ]]; then
+          echo "ERROR: Container source-tree label '${IMG_TREE_SHA}' does not match '${SOURCE_TREE_SHA}'." >&2
           exit 1
         fi
         docker run --rm --entrypoint node "${IMG}" -c /app/dist/jobs/curriculum-domain-manager.cjs
@@ -95,13 +170,13 @@ steps:
           cat /tmp/smoke.log >&2
           exit 1
         fi
-        echo "Verified non-root user, provenance revision '${IMG_REV}', JS syntax, and fail-closed startup (exit ${RC})."
+        echo "Verified non-root user, provenance revision '${IMG_REV}', source tree '${IMG_TREE_SHA}', JS syntax, and fail-closed startup (exit ${RC})."
 
   - id: push-domain-manager-image
     name: gcr.io/cloud-builders/docker
     args:
       - push
-      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:${_IMAGE_TAG}
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:$COMMIT_SHA
 
   - id: capture-immutable-digest
     name: gcr.io/cloud-builders/docker
@@ -110,15 +185,19 @@ steps:
       - '-c'
       - |
         set -euo pipefail
-        IMG="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:${_IMAGE_TAG}"
+        VERIFIED_SHA="$(cat /workspace/verified-commit-sha.txt)"
+        SOURCE_TREE_SHA="$(cat /workspace/source-tree-sha256.txt)"
+        PROVENANCE_MODE="$(cat /workspace/provenance-mode.txt)"
+        IMG="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:$COMMIT_SHA"
         DIGEST_REF="$(docker inspect --format='{{index .RepoDigests 0}}' "${IMG}")"
         if [[ ! "${DIGEST_REF}" =~ ^${_REGION}-docker\.pkg\.dev/.+/${_REPOSITORY}/${_IMAGE_NAME}@sha256:[0-9a-f]{64}$ ]]; then
           echo "ERROR: Invalid immutable digest reference '${DIGEST_REF}'." >&2
           exit 1
         fi
         echo "${DIGEST_REF}" > /workspace/image-digest.txt
-        printf '{"workload":"%s","commitSha":"%s","imageDigestRef":"%s"}\n' "${_IMAGE_NAME}" "${_IMAGE_TAG}" "${DIGEST_REF}" > /workspace/build-metadata.json
+        printf '{"workload":"%s","commitSha":"%s","buildId":"%s","provenanceMode":"%s","sourceTreeSha256":"%s","imageDigestRef":"%s"}\n' \
+          "${_IMAGE_NAME}" "${VERIFIED_SHA}" "$BUILD_ID" "${PROVENANCE_MODE}" "${SOURCE_TREE_SHA}" "${DIGEST_REF}" > /workspace/build-metadata.json
         echo "IMMUTABLE_IMAGE_DIGEST=${DIGEST_REF}"
 
 images:
-  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:${_IMAGE_TAG}
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE_NAME}:$COMMIT_SHA

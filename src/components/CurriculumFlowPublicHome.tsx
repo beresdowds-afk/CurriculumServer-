@@ -1,198 +1,269 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Building2,
+  Bus,
+  CheckCircle2,
+  CreditCard,
+  FileText,
+  GraduationCap,
+  Lock,
+  LogIn,
+  Mail,
+  Menu,
+  MessageSquare,
+  Mic,
+  NotebookPen,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  WifiOff,
+  X
+} from 'lucide-react';
+import { LandingFooter } from './LandingFooter';
+import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
+import {
+  createDefaultCentralWebsiteConfig,
+  DEFAULT_CENTRAL_HERO_IMAGES
+} from '../data/centralWebsiteDefaults';
+import {
+  CANONICAL_LANDING_URLS,
+  setActiveApplication
+} from '../services/domainRouter';
+import { homepageClient } from '../services/homepageClient';
+import { unifiedApiClient } from '../services/unifiedApiClient';
 import type {
   CentralWebsiteConfiguration,
-  LandingFooterConfig
+  FooterEditableFields
 } from '../types/homepageEngine';
-import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
-import { createDefaultCentralWebsiteConfig } from '../data/centralWebsiteDefaults';
-import { homepageClient } from '../services/homepageClient';
 import type { SchoolInstitutionalIdentity } from '../../packages/shared-types/src/apiContracts';
-import { unifiedApiClient } from '../services/unifiedApiClient';
-import { CANONICAL_LANDING_URLS, setActiveApplication } from '../services/domainRouter';
-import { LandingFooter } from './LandingFooter';
 
-export type CurriculumFlowPublicTab =
-  | 'command_center'
-  | 'curriculum_explorer'
-  | 'lesson_approval_chain'
-  | 'delivery_tracker'
-  | 'nerdc_2026_tracker'
-  | 'student_enrollment'
-  | 'attendance_operations'
-  | 'school_finance_hub'
-  | 'governance_audit'
-  | 'staff_directory'
-  | 'academic_management'
-  | 'parent_engagement'
-  | 'student_portal'
-  | 'cbt_assessments'
-  | 'academic_intelligence';
-
-interface CurriculumFlowPublicHomeProps {
+export interface CurriculumFlowPublicHomeProps {
   onEnterSchoolWorkspace: () => void;
-  onAuthenticatedSchool?: (school: SchoolInstitutionalIdentity) => void;
-  onOpenSchoolSignIn?: (tenantId?: string) => void;
-  onSelectRoleLogin?: (role: string) => void;
-  onOpenWorkspaceTab?: (tab: CurriculumFlowPublicTab) => void;
+  onOpenSchoolSignIn?: (initialTenantId?: string) => void;
+  onOpenTeachersSuiteAuth?: (initialMode?: 'login' | 'register') => void;
+  onSelectRoleLogin?: () => void;
+  onAuthenticatedSchool?: (session: SchoolInstitutionalIdentity) => void;
   onOpenUniversalOnboarding?: () => void;
-  onSwitchToServer: () => void;
-  onOpenFlowAdminConsole?: () => void;
-  initialFooter?: LandingFooterConfig;
-  websiteConfigOverride?: CentralWebsiteConfiguration;
+  onSwitchToServer?: () => void;
+  initialFooter?: FooterEditableFields;
+  websiteConfigOverride?: CentralWebsiteConfiguration | null;
+  overrideConfig?: CentralWebsiteConfiguration | null;
 }
 
-type DemoTabKey = 'academics' | 'admin' | 'finance' | 'operations' | 'parents';
+type DemoTabKey = 'teachers_suite' | 'academics' | 'admissions' | 'fees' | 'operations' | 'parents';
 
 interface DemoTabConfig {
   id: DemoTabKey;
   label: string;
-  badge: string;
   title: string;
-  desc: string;
-  steps: string[];
-  note: string;
+  summary: string;
+  highlights: string[];
+  previewHeader: string;
+  previewBadge: string;
+  previewRows: { left: string; middle: string; right: string; tone: 'emerald' | 'amber' | 'sky' }[];
 }
 
 const DEMO_TABS: DemoTabConfig[] = [
   {
+    id: 'teachers_suite',
+    label: 'Teachers Suite',
+    title: 'Private educator studio connected straight to assigned classes',
+    summary:
+      'Draft NERDC 2026 lesson notes, voice-assisted lecture guides, and homework privately in your portable Teachers Suite—then publish verified student handouts directly to your classes.',
+    highlights: [
+      'Curriculum-grounded weekly lesson notes and teaching guides',
+      'Voice-assisted drafting and private educator document library',
+      'One-click verified handout and homework publishing to assigned classes',
+      'Portable teacher account stays private to the educator across schools'
+    ],
+    previewHeader: 'Teachers Suite — Personal Preparation & Publishing',
+    previewBadge: 'Private Studio · Synced',
+    previewRows: [
+      { left: 'JSS 2 Basic Science · Week 6 Lesson Note', middle: 'NERDC 2026 Grounded', right: 'Draft Saved', tone: 'emerald' },
+      { left: 'SS 1 Mathematics · Quadratic Equations Handout', middle: 'Published to SS 1A & 1B', right: 'Live for Students', tone: 'sky' },
+      { left: 'JSS 3 Civic Education · Weekend Homework', middle: '28 of 32 Submitted', right: 'Ready to Mark', tone: 'amber' }
+    ]
+  },
+  {
     id: 'academics',
     label: 'Academics & Exams',
-    badge: 'Ready to use',
-    title: 'Academics & Exams',
-    desc: 'Keep teachers, department heads, and students on the same page from lesson planning to final report cards.',
-    steps: [
-      'Teachers submit weekly lesson notes aligned with NERDC 2026 for quick HOD approval.',
-      'Test scores and computer-based exam results flow straight into term broadsheets.',
-      'Students who struggle on a topic get targeted revision tasks automatically.'
+    title: 'From lesson plans to final report cards, all in one flow',
+    summary:
+      'Teachers submit weekly lesson notes, Heads of Department approve them, attendance takes seconds, and termly broadsheets calculate automatically.',
+    highlights: [
+      'NERDC 2026 subject & scheme-of-work tracking',
+      'One-click class attendance with offline support',
+      'Computer-based testing (CBT) and continuous assessment',
+      'Automated report cards with QR verification'
     ],
-    note: 'Optional AI lesson-note help and managed exam-lab device locks can be turned on whenever your school is ready.'
+    previewHeader: 'JSS 2A — Term 2 Academic Overview',
+    previewBadge: 'Offline Ready',
+    previewRows: [
+      { left: 'Mathematics · Week 6 Lesson Note', middle: 'Mrs. A. Okonkwo', right: 'HOD Approved', tone: 'emerald' },
+      { left: 'Basic Science · CBT Quiz 2', middle: '34 / 36 Completed', right: 'Auto-Graded', tone: 'sky' },
+      { left: 'English Studies · Daily Attendance', middle: '35 Present · 1 Excused', right: 'Synced', tone: 'emerald' }
+    ]
   },
   {
-    id: 'admin',
+    id: 'admissions',
     label: 'Admissions & Staff',
-    badge: 'Ready to use',
-    title: 'Admissions & Staff',
-    desc: 'Manage the entire school lifecycle—from new student admissions to staff records and approvals.',
-    steps: [
-      'Enroll new students, assign class arms, and link verified parents or guardians.',
-      'Keep staff profiles, subjects taught, and HR requests organized in one place.',
-      'Route key school decisions through Principal and Proprietor approval.'
+    title: 'Organize student admissions, class arms, and staff records',
+    summary:
+      'Move prospective families smoothly from admission form to enrolled student profile while keeping verified guardian contacts and staff roles clear.',
+    highlights: [
+      'Digital admissions register and class arm assignment',
+      'Verified parent-to-child account linking',
+      'Teacher subject assignments and HOD oversight',
+      'Clear leadership approval logs for every major change'
     ],
-    note: 'All records stay strictly private to your school.'
+    previewHeader: 'Admissions & Staff Directory',
+    previewBadge: 'Role Protected',
+    previewRows: [
+      { left: 'New Term Admissions Batch', middle: '42 Verified Profiles', right: 'Enrolled', tone: 'emerald' },
+      { left: 'Parent-Student Links', middle: '100% Guardian Verified', right: 'Active', tone: 'sky' },
+      { left: 'Teaching Staff Roster', middle: '28 Educators · 6 HODs', right: 'Teachers Suite Linked', tone: 'emerald' }
+    ]
   },
   {
-    id: 'finance',
+    id: 'fees',
     label: 'Fees & Bursary',
-    badge: 'Live payments activated on verification',
-    title: 'Fees & Bursary',
-    desc: 'Keep school fees transparent with clear term schedules and leadership sign-off.',
-    steps: [
-      'Bursars prepare term fee schedules for Principal review before they go live.',
-      'Proprietors verify the school bank account before online payouts are turned on.',
-      'Every fee update and payment is recorded in a permanent audit log.'
+    title: 'Clear fee schedules, digital receipts, and verified payouts',
+    summary:
+      'Set termly tuition bills by class, track part-payments, and offer optional online fee payments with Paystack, OPay, and Flutterwave once verified.',
+    highlights: [
+      'Class-level term fee schedules and sibling billing',
+      'Instant digital receipts for parents and bursars',
+      'Real-time balance reconciliation and audit history',
+      'Optional online payments settled to verified school accounts'
     ],
-    note: 'Supports Paystack, OPay, and Flutterwave once your school settlement account is verified.'
+    previewHeader: 'Bursary — Term 2 Fee Collection',
+    previewBadge: 'Verified Settlement',
+    previewRows: [
+      { left: 'JSS 2 Tuition & Development Levy', middle: 'Receipt #INV-2048', right: 'Paid in Full', tone: 'emerald' },
+      { left: 'SS 1 Lab & Exam Fee', middle: 'Part Payment Recorded', right: 'Balance Tracked', tone: 'amber' },
+      { left: 'Parent Bank & Card Settlement', middle: 'Verified School Account', right: 'Reconciled', tone: 'sky' }
+    ]
   },
   {
     id: 'operations',
     label: 'Campus Operations',
-    badge: 'Optional add-ons available',
-    title: 'Campus Operations',
-    desc: 'Coordinate everyday campus life from the front gate to the boarding house.',
-    steps: [
-      'Take daily attendance and link it directly to parent notifications.',
-      'Verify authorized guardians at the gate before student pickup.',
-      'Turn on Digital Library, Boarding & Exeat, or School Transport as needed.'
+    title: 'Timetables, library, hostels, and school transport in sync',
+    summary:
+      'Coordinate daily campus schedules, textbook lending, boarding allocations, and bus routes without losing track on paper sheets.',
+    highlights: [
+      'Conflict-free class and teacher timetables',
+      'Library book issue, return, and overdue alerts',
+      'Boarding hostel room assignments and roll calls',
+      'School bus routes and pickup coordination'
     ],
-    note: 'Biometric/RFID scanners work once campus hardware is installed. Live bus GPS tracking is coming soon.'
+    previewHeader: 'Daily Campus Operations Board',
+    previewBadge: 'Live Schedule',
+    previewRows: [
+      { left: 'Term 2 Master Timetable', middle: '18 Class Arms', right: 'Published', tone: 'emerald' },
+      { left: 'Campus Library Circulation', middle: '124 Books Issued', right: '4 Due Today', tone: 'amber' },
+      { left: 'Route B Morning School Bus', middle: '22 Students Checked In', right: 'Arrived', tone: 'sky' }
+    ]
   },
   {
     id: 'parents',
-    label: 'Parent & Alerts',
-    badge: 'Ready to use',
-    title: 'Parents & Alerts',
-    desc: 'Keep families informed without messy group chats or leaked information.',
-    steps: [
-      'Parents log in to see only their own child’s attendance, grades, and fee balance.',
-      'Send school-wide notices, fee reminders, and login codes easily.',
-      'Reach families in the app, by SMS, or via WhatsApp.'
+    label: 'Parent & Student Portal',
+    title: 'Keep families informed with published handouts, grades & alerts',
+    summary:
+      'Parents and students sign in to view verified teacher handouts, homework due dates, attendance updates, report cards, and fee receipts privately.',
+    highlights: [
+      'Instant access to verified teacher handouts from Teachers Suite',
+      'Homework reminders and termly report card downloads',
+      'Daily attendance notices and school announcements',
+      'Optional SMS and WhatsApp alerts for urgent notices'
     ],
-    note: 'External SMS and WhatsApp delivery is enabled when messaging credits/channels are connected.'
+    previewHeader: 'Family Portal — Guardian View',
+    previewBadge: 'Private Access',
+    previewRows: [
+      { left: 'SS 1 Mathematics Handout (Teachers Suite)', middle: 'Posted by Mr. D. Bello', right: 'Download PDF', tone: 'sky' },
+      { left: 'Morning Attendance Alert', middle: 'Checked in 7:48 AM', right: 'Present', tone: 'emerald' },
+      { left: 'Term 2 Fee Receipt', middle: 'Verified by Bursary', right: 'Available', tone: 'emerald' }
+    ]
   }
 ];
 
+function getFeatureCardIcon(id: string, title: string) {
+  const lower = `${id} ${title}`.toLowerCase();
+  if (lower.includes('teacher')) return <NotebookPen className="h-5 w-5" />;
+  if (lower.includes('academic') || lower.includes('exam')) return <GraduationCap className="h-5 w-5" />;
+  if (lower.includes('admission') || lower.includes('staff')) return <Users className="h-5 w-5" />;
+  if (lower.includes('fee') || lower.includes('bursary') || lower.includes('finance')) return <CreditCard className="h-5 w-5" />;
+  if (lower.includes('operation') || lower.includes('transport') || lower.includes('campus')) return <Bus className="h-5 w-5" />;
+  return <MessageSquare className="h-5 w-5" />;
+}
+
+function getTrustIcon(idx: number) {
+  if (idx === 0) return <BookOpen className="h-5 w-5 text-[#1fe374]" />;
+  if (idx === 1) return <WifiOff className="h-5 w-5 text-[#1fe374]" />;
+  return <ShieldCheck className="h-5 w-5 text-[#1fe374]" />;
+}
+
 export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> = ({
   onEnterSchoolWorkspace,
-  onAuthenticatedSchool,
   onOpenSchoolSignIn,
-  onOpenUniversalOnboarding: _onOpenUniversalOnboarding,
+  onOpenTeachersSuiteAuth,
+  onSelectRoleLogin,
+  onAuthenticatedSchool,
   onSwitchToServer,
   initialFooter,
-  websiteConfigOverride
+  websiteConfigOverride = null,
+  overrideConfig = null
 }) => {
+  const effectiveOverride = websiteConfigOverride ?? overrideConfig;
+  const defaultConfig = useMemo(() => createDefaultCentralWebsiteConfig('curriculum_flow'), []);
   const [centralConfig, setCentralConfig] = useState<CentralWebsiteConfiguration>(
-    websiteConfigOverride || createDefaultCentralWebsiteConfig('curriculum_flow')
+    effectiveOverride || defaultConfig
   );
-  const [footer, setFooter] = useState<LandingFooterConfig>(
-    websiteConfigOverride?.footer || initialFooter || createDefaultLandingFooter('curriculum_flow')
+  const [footer, setFooter] = useState<FooterEditableFields>(
+    initialFooter || effectiveOverride?.footer || createDefaultLandingFooter('curriculum_flow')
   );
-  const [activeDemoTab, setActiveDemoTab] = useState<DemoTabKey>('academics');
+  const [activeDemoTab, setActiveDemoTab] = useState<DemoTabKey>('teachers_suite');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [heroImageError, setHeroImageError] = useState(false);
 
-  // Live school portal sign-in form state
-  const [schoolCodeInput, setSchoolCodeInput] = useState('');
-  const [emailInput, setEmailInput] = useState('');
-  const [passwordInput, setPasswordInput] = useState('');
-  const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
+  // Direct school sign-in form state
+  const [schoolCode, setSchoolCode] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [signInBusy, setSignInBusy] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
+    if (effectiveOverride) {
+      setCentralConfig(effectiveOverride);
+      setFooter(initialFooter || effectiveOverride.footer || createDefaultLandingFooter('curriculum_flow'));
+      setHeroImageError(false);
+      return;
+    }
 
-    if (websiteConfigOverride) {
-      setCentralConfig(websiteConfigOverride);
-      if (websiteConfigOverride.footer) setFooter(websiteConfigOverride.footer);
-    } else {
-      void homepageClient
-        .getPublicCentralWebsite('curriculum_flow')
-        .then(cfg => {
-          if (active && cfg) {
-            setCentralConfig(cfg);
-            if (!initialFooter && cfg.footer) setFooter(cfg.footer);
+    let cancelled = false;
+    (async () => {
+      try {
+        const cfg = await homepageClient.getPublicCentralWebsite('curriculum_flow');
+        if (!cancelled && cfg) {
+          setCentralConfig(cfg);
+          if (cfg.footer && !initialFooter) {
+            setFooter(cfg.footer);
           }
-        })
-        .catch(() => {
-          // Retain canonical default configuration when offline
-        });
-    }
-
-    if (!initialFooter && !websiteConfigOverride) {
-      setFooter(homepageClient.getCachedPlatformFooter('curriculum_flow'));
-      void homepageClient
-        .getPlatformFooter('curriculum_flow')
-        .then(res => {
-          if (active && res) setFooter(res);
-        })
-        .catch(() => {
-          // Retain cached/default platform footer when offline
-        });
-    }
-    const unsubCentral = homepageClient.subscribeCentralWebsite('curriculum_flow', next => {
-      if (active && !websiteConfigOverride) {
-        setCentralConfig(next);
-        if (next.footer) setFooter(next.footer);
+          setHeroImageError(false);
+        }
+      } catch {
+        // Fallback to local default central website configuration.
       }
-    });
-    const unsubFooter = homepageClient.subscribePlatformFooter('curriculum_flow', next => {
-      if (active && !websiteConfigOverride) setFooter(next);
-    });
-    return () => {
-      active = false;
-      unsubCentral();
-      unsubFooter();
-    };
-  }, [initialFooter, websiteConfigOverride]);
+    })();
 
-  const activeDemo = DEMO_TABS.find(tab => tab.id === activeDemoTab) || DEMO_TABS[0];
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveOverride, initialFooter]);
 
   const handleStartOnboarding = () => {
     if (onSwitchToServer) {
@@ -202,617 +273,924 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
     setActiveApplication('curriculum_server');
   };
 
-  const openSchoolSignInPortal = (tenantId?: string) => {
+  const handleOpenSchoolPortal = () => {
     if (onOpenSchoolSignIn) {
-      onOpenSchoolSignIn(tenantId);
+      onOpenSchoolSignIn(schoolCode.trim() || undefined);
       return;
     }
-    const targetUrl = tenantId
-      ? `/?school_admin=login&tenantId=${encodeURIComponent(tenantId)}`
-      : '/?school_admin=login';
-    window.location.assign(targetUrl);
+    if (onSelectRoleLogin) {
+      onSelectRoleLogin();
+      return;
+    }
+    onEnterSchoolWorkspace();
   };
 
-  const handleInstitutionalLogin = async (e: React.FormEvent) => {
+  const handleOpenTeachersSuiteAuth = (initialMode: 'login' | 'register' = 'login') => {
+    if (onOpenTeachersSuiteAuth) {
+      onOpenTeachersSuiteAuth(initialMode);
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.location.hash =
+        initialMode === 'register' ? '#/teachers-suite-register' : '#/teachers-suite-auth';
+    }
+  };
+
+  const handleDirectSchoolSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    const tenantId = schoolCodeInput.trim();
-    const email = emailInput.trim().toLowerCase();
-
-    if (!tenantId) {
-      setLoginError('Please enter your school code or ID to sign in.');
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanCode = schoolCode.trim();
+    if (!cleanEmail || !password) {
+      setSignInError('Please enter your email address and password to sign in.');
       return;
     }
-    if (!email) {
-      setLoginError('Please enter your registered school email address.');
+    if (!cleanCode) {
+      handleOpenSchoolPortal();
       return;
     }
-    if (!passwordInput) {
-      setLoginError('Please enter your password to sign in.');
-      return;
-    }
-
-    setLoginError(null);
-    setIsAuthenticating(true);
+    setSignInBusy(true);
+    setSignInError(null);
     try {
-      const authRes = await unifiedApiClient.loginSchoolAdministrator(
-        tenantId,
-        email,
-        passwordInput
+      const response = await unifiedApiClient.loginSchoolAdministrator(
+        cleanCode,
+        cleanEmail,
+        password
       );
-      if ('requiresMfa' in authRes && authRes.requiresMfa) {
-        setLoginError(
-          'Two-factor verification is enabled for this account. Redirecting to the School Access Portal...'
-        );
-        openSchoolSignInPortal(tenantId);
+      if ('mfaRequired' in response && response.mfaRequired) {
+        handleOpenSchoolPortal();
         return;
       }
-
-      const profile = await unifiedApiClient.getMySchool();
-      if (!profile || !profile.authenticatedUser) {
-        throw new Error(
-          'Sign-in could not be verified. Please confirm your school code and try again.'
-        );
+      if ('token' in response && response.token) {
+        if (onAuthenticatedSchool) {
+          const verifiedIdentity = await unifiedApiClient.getMySchool();
+          onAuthenticatedSchool(verifiedIdentity);
+        } else {
+          onEnterSchoolWorkspace();
+        }
+        return;
       }
-
-      setPasswordInput('');
-      if (onAuthenticatedSchool) {
-        onAuthenticatedSchool(profile);
-      } else {
-        onEnterSchoolWorkspace();
-      }
+      setSignInError('Unable to sign in with those credentials. Please check your details or open the School Access Portal.');
     } catch (err: unknown) {
-      const message =
-        err instanceof Error
+      const msg =
+        err instanceof Error && err.message
           ? err.message
-          : 'Sign-in failed. Please check your school code, email address, and password.';
-      setLoginError(message);
+          : 'Sign-in failed. Please verify your school code, email, and password.';
+      setSignInError(msg);
     } finally {
-      setIsAuthenticating(false);
+      setSignInBusy(false);
     }
   };
 
+  const headerConfig = centralConfig.header || defaultConfig.header;
+  const heroConfig = centralConfig.hero || defaultConfig.hero;
+  const navLinks =
+    headerConfig.navLinks && headerConfig.navLinks.length > 0
+      ? headerConfig.navLinks
+      : defaultConfig.header.navLinks;
+  const trustHighlights =
+    heroConfig.trustHighlights && heroConfig.trustHighlights.length > 0
+      ? heroConfig.trustHighlights
+      : defaultConfig.hero.trustHighlights;
+
+  const featureSection =
+    centralConfig.sections.find((s) => s.type === 'feature_categories' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.type === 'feature_categories')!;
+  const demoSection =
+    centralConfig.sections.find((s) => s.type === 'product_demo' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.type === 'product_demo')!;
+  const audienceSection =
+    centralConfig.sections.find((s) => s.type === 'target_audiences' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.type === 'target_audiences')!;
+  const faqSection =
+    centralConfig.sections.find((s) => s.type === 'faq' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.type === 'faq')!;
+  const closingSection =
+    centralConfig.sections.find((s) => s.type === 'subscription_cta' && s.enabled) ||
+    defaultConfig.sections.find((s) => s.type === 'subscription_cta')!;
+
+  const featureItems =
+    featureSection.items && featureSection.items.length > 0
+      ? featureSection.items
+      : defaultConfig.sections.find((s) => s.type === 'feature_categories')!.items;
+  const audienceItems =
+    audienceSection.items && audienceSection.items.length > 0
+      ? audienceSection.items
+      : defaultConfig.sections.find((s) => s.type === 'target_audiences')!.items;
+  const faqItems =
+    faqSection.items && faqSection.items.length > 0
+      ? faqSection.items
+      : defaultConfig.sections.find((s) => s.type === 'faq')!.items;
+
+  const activeHeroImage =
+    !heroImageError && (heroConfig.heroImageUrl || DEFAULT_CENTRAL_HERO_IMAGES.curriculum_flow)
+      ? heroConfig.heroImageUrl || DEFAULT_CENTRAL_HERO_IMAGES.curriculum_flow
+      : null;
+
+  const currentDemo = DEMO_TABS.find((t) => t.id === activeDemoTab) || DEMO_TABS[0];
+
+  const brandWords = (headerConfig.brandLabel || 'Curriculum Flow').trim().split(/\s+/);
+  const brandLeading = brandWords.length > 1 ? brandWords.slice(0, -1).join(' ') : headerConfig.brandLabel;
+  const brandTrailing = brandWords.length > 1 ? brandWords[brandWords.length - 1] : '';
+
   return (
-    <div className="min-h-screen bg-[#020617] text-slate-100 antialiased selection:bg-[#10b981]/30 selection:text-white">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-50 border-b border-white/10 bg-[#030b16]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
-          <a
-            href="#top"
-            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-white"
-          >
-            <svg
-              className="h-6 w-6 shrink-0 text-[#34d399]"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 14l9-5-9-5-9 5 9 5z" />
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M12 14l6.16-3.422A12.083 12.083 0 0112 21a12.083 12.083 0 01-6.16-10.422L12 14z"
+    <div id="top" className="min-h-screen w-full bg-white text-slate-900 font-sans antialiased selection:bg-[#1fe374]/25 selection:text-emerald-950">
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-40 border-b border-[#1fe374]/20 bg-[#020b14]/92 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5 sm:px-6 lg:px-8">
+          <a href="#top" className="flex items-center gap-2.5 focus:outline-none">
+            {centralConfig.logoUrl ? (
+              <img
+                src={centralConfig.logoUrl}
+                alt={headerConfig.brandLabel || 'Curriculum Flow'}
+                referrerPolicy="no-referrer"
+                className="h-9 w-9 rounded-lg object-contain"
               />
-            </svg>
-            <span>{centralConfig.header.brandLabel || 'Curriculum Flow'}</span>
+            ) : (
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1fe374]/15 text-[#1fe374] ring-1 ring-[#1fe374]/35">
+                <GraduationCap className="h-5 w-5" />
+              </span>
+            )}
+            <span className="text-lg font-extrabold tracking-tight text-white">
+              {brandLeading}{' '}
+              {brandTrailing && <span className="text-[#1fe374]">{brandTrailing}</span>}
+            </span>
           </a>
 
-          <nav className="hidden items-center gap-7 text-sm font-medium text-slate-300 md:flex">
-            {centralConfig.header.navLinks.map(link => (
-              <a key={link.id} href={link.href} className="transition hover:text-white">
+          <nav aria-label="Primary" className="hidden items-center gap-7 lg:flex">
+            {navLinks.map((link) => (
+              <a
+                key={link.id}
+                href={link.href}
+                className="text-sm font-medium text-slate-200 transition hover:text-[#1fe374]"
+              >
                 {link.label}
               </a>
             ))}
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-3 md:flex">
             <button
               type="button"
               data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
-              onClick={onSwitchToServer}
-              className="hidden rounded-lg border border-white/15 bg-[#0b1626]/80 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-white/25 hover:bg-white/10 hover:text-white sm:inline-flex sm:items-center sm:gap-1.5 sm:text-sm"
+              onClick={handleStartOnboarding}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#1fe374]/45 bg-[#041b1b]/80 px-4 py-2 text-xs font-semibold text-white transition hover:border-[#1fe374] hover:bg-[#062925]"
             >
-              {centralConfig.header.secondaryCtaLabel || 'Curriculum Server ↗'}
+              <span>{headerConfig.secondaryCtaLabel || 'Curriculum Server ↗'}</span>
             </button>
             <button
               type="button"
               data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
               onClick={handleStartOnboarding}
-              className="rounded-lg bg-[#10b981] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.35)] transition hover:bg-[#059669] sm:text-sm"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#1fe374] px-5 py-2 text-xs font-bold text-[#02120b] shadow-[0_0_24px_-4px_rgba(31,227,116,0.65)] transition hover:bg-[#3bf08a]"
             >
-              {centralConfig.header.primaryCtaLabel || 'Onboard School'}
+              <span>{headerConfig.primaryCtaLabel || 'Onboard School'}</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label="Toggle navigation menu"
+            className="inline-flex items-center justify-center rounded-lg border border-white/15 bg-white/5 p-2 text-slate-200 lg:hidden"
+          >
+            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="border-t border-white/10 bg-[#03111c] px-5 py-4 lg:hidden">
+            <div className="flex flex-col gap-3">
+              {navLinks.map((link) => (
+                <a
+                  key={link.id}
+                  href={link.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-sm font-medium text-slate-200 hover:text-[#1fe374]"
+                >
+                  {link.label}
+                </a>
+              ))}
+              <div className="mt-2 flex flex-col gap-2.5 border-t border-white/10 pt-3">
+                <button
+                  type="button"
+                  data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleStartOnboarding();
+                  }}
+                  className="rounded-full border border-[#1fe374]/45 bg-[#041b1b]/80 px-4 py-2 text-center text-xs font-semibold text-white"
+                >
+                  {headerConfig.secondaryCtaLabel || 'Curriculum Server ↗'}
+                </button>
+                <button
+                  type="button"
+                  data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleStartOnboarding();
+                  }}
+                  className="rounded-full bg-[#1fe374] px-4 py-2 text-center text-xs font-bold text-[#02120b]"
+                >
+                  {headerConfig.primaryCtaLabel || 'Onboard School'}
+                </button>
+                <a
+                  href="#portal-login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-full border border-[#1fe374]/40 px-4 py-2 text-center text-xs font-semibold text-emerald-200"
+                >
+                  School Portal Sign In
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleOpenTeachersSuiteAuth('login');
+                  }}
+                  className="rounded-full border border-white/20 bg-white/5 px-4 py-2 text-center text-xs font-semibold text-slate-100"
+                >
+                  Independent Teachers Suite Sign In
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
-      <main id="top">
-        {/* Hero Section with Clean School Sign-In Card */}
-        <section className="relative overflow-hidden border-b border-white/10 bg-[#020814] py-16 sm:py-24 lg:py-28">
-          {/* Ambient emerald radial lighting */}
-          <div className="pointer-events-none absolute -top-24 right-[-4rem] h-[30rem] w-[30rem] rounded-full bg-[#10b981]/18 blur-[125px]" />
-          <div className="pointer-events-none absolute bottom-[-6rem] right-[10%] h-[22rem] w-[26rem] rounded-full bg-[#059669]/18 blur-[115px]" />
-          <div className="pointer-events-none absolute top-1/4 left-[-6rem] h-[22rem] w-[22rem] rounded-full bg-[#0f766e]/12 blur-[120px]" />
+      <main>
+        {/* Hero Section: Deep Emerald Midnight + Classroom Photograph + School Portal Sign In */}
+        <section className="relative overflow-hidden bg-[#020b14] text-white">
+          {/* Background Classroom Visual blended seamlessly into the dark emerald hero */}
+          <div className="pointer-events-none absolute inset-0">
+            {activeHeroImage && (
+              <img
+                src={activeHeroImage}
+                alt="Teacher guiding students on a classroom tablet with Curriculum Flow"
+                referrerPolicy="no-referrer"
+                onError={() => setHeroImageError(true)}
+                className="h-full w-full object-cover object-center opacity-55 lg:object-[56%_28%]"
+              />
+            )}
+            {/* Smooth multi-directional dark-emerald scrims keeping left copy and right login card crisp */}
+            <div className="absolute inset-0 bg-gradient-to-r from-[#020b14] via-[#021219]/82 to-[#021716]/80" />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#020b14]/70 via-transparent to-[#021417]/95" />
+            <div
+              className="absolute -right-24 top-0 h-[460px] w-[460px] rounded-full opacity-35 blur-3xl"
+              style={{ background: 'radial-gradient(circle, rgba(31,227,116,0.45) 0%, transparent 70%)' }}
+            />
 
-          {/* Subtle left circuit-trace illustration */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 360 440"
-            fill="none"
-            className="pointer-events-none absolute top-0 left-0 h-full w-80 select-none opacity-65 sm:w-96"
-          >
-            <path d="M0 78H78L108 108V162" stroke="#10b981" strokeOpacity="0.18" strokeWidth="1.2" />
-            <circle cx="108" cy="162" r="3" fill="#10b981" fillOpacity="0.3" />
-            <path d="M148 0V82L186 120V164" stroke="#10b981" strokeOpacity="0.16" strokeWidth="1.2" />
-            <circle cx="186" cy="164" r="3" fill="#10b981" fillOpacity="0.28" />
-            <path d="M214 0V68L254 108H310" stroke="#10b981" strokeOpacity="0.13" strokeWidth="1.2" />
-            <circle cx="310" cy="108" r="2.5" fill="#10b981" fillOpacity="0.24" />
-            <path d="M0 198H62L92 228V312L64 340H0" stroke="#10b981" strokeOpacity="0.15" strokeWidth="1.2" />
-            <circle cx="92" cy="228" r="2.5" fill="#10b981" fillOpacity="0.25" />
-            <path d="M36 0V52L64 80V146" stroke="#10b981" strokeOpacity="0.13" strokeWidth="1.2" />
-            <circle cx="64" cy="146" r="2.5" fill="#10b981" fillOpacity="0.24" />
-            <path d="M0 302H44L72 274" stroke="#10b981" strokeOpacity="0.14" strokeWidth="1.2" />
-            <circle cx="72" cy="274" r="2.5" fill="#10b981" fillOpacity="0.24" />
-          </svg>
+            {/* Subtle left emerald circuit-trace vector accent matching mockup */}
+            <svg
+              aria-hidden="true"
+              className="absolute left-0 top-0 hidden h-full w-48 text-[#1fe374]/35 md:block"
+              viewBox="0 0 200 560"
+              fill="none"
+            >
+              <path d="M0 40H65L95 70H138" stroke="currentColor" strokeWidth="1.5" />
+              <circle cx="142" cy="70" r="3.5" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M0 95H42L72 125H110" stroke="currentColor" strokeWidth="1.2" />
+              <circle cx="114" cy="125" r="3" stroke="currentColor" strokeWidth="1.2" />
+              <path d="M0 245H28L58 275V330L28 360H0" stroke="currentColor" strokeWidth="1.2" />
+              <circle cx="58" cy="302" r="3" fill="currentColor" />
+              <path d="M0 420H50L75 395" stroke="currentColor" strokeWidth="1.2" />
+              <circle cx="78" cy="392" r="3" stroke="currentColor" strokeWidth="1.2" />
+            </svg>
+          </div>
 
-          <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-5 lg:grid-cols-12">
-            {/* Left Copy */}
-            <div className="lg:col-span-7">
-              <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#10b981]/35 bg-[#072621]/80 px-4 py-1.5 text-[11px] font-semibold tracking-[0.07em] uppercase text-[#6ee7b7]">
-                <span className="h-2 w-2 rounded-full bg-[#34d399]" />
-                {centralConfig.hero.badgeText}
+          <div className="relative z-10 mx-auto max-w-7xl px-5 pb-24 pt-12 sm:px-6 lg:grid lg:grid-cols-12 lg:items-center lg:gap-10 lg:px-8 lg:pb-28 lg:pt-16">
+            {/* Hero Left Copy Column */}
+            <div className="lg:col-span-7 xl:col-span-7">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#1fe374]/45 bg-[#04241c]/85 px-3.5 py-1.5 text-[11px] font-bold tracking-wider text-emerald-100 shadow-sm backdrop-blur-sm">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#1fe374]" />
+                <span>{heroConfig.badgeText}</span>
               </div>
 
-              <h1 className="max-w-xl text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-[3.5rem] lg:leading-[1.08]">
-                {centralConfig.hero.headline}
+              <h1 className="mt-6 max-w-2xl text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-[56px] lg:leading-[1.06]">
+                {heroConfig.headline}
               </h1>
 
-              <p className="mt-6 max-w-lg text-base leading-relaxed text-slate-300/90 sm:text-lg">
-                {centralConfig.hero.subheadline}
+              <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-200/95 sm:text-lg">
+                {heroConfig.subheadline}
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-4">
+              {/* Hero CTAs */}
+              <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <button
                   type="button"
                   data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
                   onClick={handleStartOnboarding}
-                  className="rounded-xl bg-[#10b981] px-6 py-3.5 text-sm font-semibold text-white shadow-[0_0_28px_rgba(16,185,129,0.5)] transition hover:bg-[#059669]"
+                  className="inline-flex items-center justify-center gap-2 rounded-full bg-[#1fe374] px-7 py-3.5 text-sm font-bold text-[#02120b] shadow-[0_0_28px_-4px_rgba(31,227,116,0.75)] transition hover:bg-[#3df08c] sm:text-base"
                 >
-                  {centralConfig.hero.primaryCtaLabel}
+                  <span>{heroConfig.primaryCtaLabel || 'Onboard Your School →'}</span>
                 </button>
                 <a
                   href="#demo"
-                  className="rounded-xl border border-white/15 bg-[#0e1726]/85 px-6 py-3.5 text-sm font-semibold text-slate-100 transition hover:border-white/25 hover:bg-white/10"
+                  className="inline-flex items-center justify-center gap-2 rounded-full border border-[#1fe374]/55 bg-[#03191d]/75 px-7 py-3.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:border-[#1fe374] hover:bg-[#052626] sm:text-base"
                 >
-                  {centralConfig.hero.secondaryCtaLabel}
+                  <span>{heroConfig.secondaryCtaLabel || 'Try Interactive Demo'}</span>
                 </a>
               </div>
 
-              <div className="mt-12 grid max-w-md grid-cols-3 gap-6">
-                {centralConfig.hero.trustHighlights.slice(0, 3).map((item, idx) => (
-                  <div key={`${item.label}-${idx}`}>
-                    <div className="text-base font-bold text-white sm:text-lg">{item.label}</div>
-                    <div className="mt-0.5 text-xs text-slate-400">{item.sublabel}</div>
+              {/* 3-Column Metrics Strip with Vertical Dividers */}
+              <div className="mt-10 grid max-w-xl grid-cols-3 divide-x divide-emerald-300/20 rounded-2xl border border-white/10 bg-[#03121c]/65 py-4 backdrop-blur-md">
+                {trustHighlights.slice(0, 3).map((item, idx) => (
+                  <div key={`${item.label}-${idx}`} className="flex flex-col items-center px-3 text-center">
+                    <div className="mb-1.5">{getTrustIcon(idx)}</div>
+                    <div className="text-sm font-extrabold text-white sm:text-base">{item.label}</div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-slate-300 sm:text-xs">
+                      {item.sublabel}
+                    </div>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Right Sign-In Card */}
-            <aside id="portal-login" className="lg:col-span-5">
-              <div className="rounded-2xl border border-[#10b981]/45 bg-[#0d1726]/95 p-7 shadow-[0_0_60px_rgba(16,185,129,0.28),0_25px_50px_-12px_rgba(0,0,0,0.75)] sm:p-8">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <svg
-                      className="h-5 w-5 shrink-0 text-[#2dd4bf]"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                      viewBox="0 0 24 24"
-                      aria-hidden="true"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                      />
-                    </svg>
-                    <h2 className="text-xl font-bold text-white">School Portal Sign In</h2>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+            {/* Hero Right Column: School Portal Sign In Card */}
+            <div id="portal-login" className="mt-12 lg:col-span-5 lg:mt-0 xl:col-span-5">
+              <div className="mx-auto max-w-md rounded-2xl border border-[#1fe374]/55 bg-[#051521]/92 p-6 shadow-[0_0_50px_-10px_rgba(31,227,116,0.38)] backdrop-blur-xl sm:p-7">
+                <div className="text-center">
+                  <h2 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                    School Portal Sign In
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-300 sm:text-sm">
                     For staff, students, and parents.
                   </p>
                 </div>
 
-                <form id="school-login" onSubmit={handleInstitutionalLogin} className="mt-6 space-y-4">
+                <form onSubmit={handleDirectSchoolSignIn} className="mt-6 space-y-3.5">
                   <div>
-                    <label
-                      htmlFor="schoolId"
-                      className="mb-1.5 block text-xs font-medium text-slate-200"
-                    >
+                    <label htmlFor="cf-school-code" className="sr-only">
                       School Code / ID
                     </label>
-                    <input
-                      id="schoolId"
-                      type="text"
-                      required
-                      value={schoolCodeInput}
-                      onChange={e => setSchoolCodeInput(e.target.value)}
-                      placeholder="e.g. greenfield-academy"
-                      className="w-full rounded-lg border border-white/15 bg-[#1d2738] px-4 py-3 text-sm text-white placeholder-slate-400 focus:border-[#10b981] focus:outline-none focus:ring-2 focus:ring-[#10b981]/25"
-                    />
+                    <div className="relative">
+                      <Building2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="cf-school-code"
+                        type="text"
+                        value={schoolCode}
+                        onChange={(e) => setSchoolCode(e.target.value)}
+                        placeholder="School Code / ID"
+                        className="w-full rounded-xl border border-slate-600/80 bg-[#0b1f2e]/90 py-3 pl-10 pr-4 text-sm text-white placeholder-slate-400 transition focus:border-[#1fe374] focus:outline-none focus:ring-1 focus:ring-[#1fe374]"
+                      />
+                    </div>
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="email"
-                      className="mb-1.5 block text-xs font-medium text-slate-200"
-                    >
+                    <label htmlFor="cf-email" className="sr-only">
                       Email Address
                     </label>
-                    <input
-                      id="email"
-                      type="email"
-                      required
-                      value={emailInput}
-                      onChange={e => setEmailInput(e.target.value)}
-                      placeholder="name@yourschool.edu.ng"
-                      className="w-full rounded-lg border border-white/15 bg-[#1d2738] px-4 py-3 text-sm text-white placeholder-slate-400 focus:border-[#10b981] focus:outline-none focus:ring-2 focus:ring-[#10b981]/25"
-                    />
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="cf-email"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="Email Address"
+                        className="w-full rounded-xl border border-slate-600/80 bg-[#0b1f2e]/90 py-3 pl-10 pr-4 text-sm text-white placeholder-slate-400 transition focus:border-[#1fe374] focus:outline-none focus:ring-1 focus:ring-[#1fe374]"
+                      />
+                    </div>
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="password"
-                      className="mb-1.5 block text-xs font-medium text-slate-200"
-                    >
+                    <label htmlFor="cf-password" className="sr-only">
                       Password
                     </label>
-                    <input
-                      id="password"
-                      type="password"
-                      required
-                      value={passwordInput}
-                      onChange={e => setPasswordInput(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full rounded-lg border border-white/15 bg-[#1d2738] px-4 py-3 text-sm text-white placeholder-slate-400 focus:border-[#10b981] focus:outline-none focus:ring-2 focus:ring-[#10b981]/25"
-                    />
+                    <div className="relative">
+                      <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="cf-password"
+                        type="password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Password"
+                        className="w-full rounded-xl border border-slate-600/80 bg-[#0b1f2e]/90 py-3 pl-10 pr-4 text-sm text-white placeholder-slate-400 transition focus:border-[#1fe374] focus:outline-none focus:ring-1 focus:ring-[#1fe374]"
+                      />
+                    </div>
                   </div>
+
+                  {signInError && (
+                    <p
+                      role="alert"
+                      className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200"
+                    >
+                      {signInError}
+                    </p>
+                  )}
 
                   <button
                     type="submit"
-                    disabled={isAuthenticating}
-                    className="mt-2 w-full rounded-lg bg-[#15b981] py-3.5 text-sm font-semibold text-white shadow-[0_0_26px_rgba(16,185,129,0.42)] transition hover:bg-[#059669] disabled:opacity-60"
+                    className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1fe374] px-5 py-3 text-sm font-bold text-[#02120b] shadow-[0_0_24px_-4px_rgba(31,227,116,0.65)] transition hover:bg-[#3df08c]"
                   >
-                    {isAuthenticating ? 'Signing In...' : 'Sign In to Your School →'}
+                    <LogIn className="h-4 w-4" />
+                    <span>{signInBusy ? 'Signing In...' : 'Sign In to Your School'}</span>
                   </button>
-
-                  {loginError && (
-                    <p
-                      id="login-status"
-                      role="alert"
-                      className="text-xs leading-relaxed text-rose-300"
-                    >
-                      {loginError}
-                    </p>
-                  )}
                 </form>
 
-                <div className="mt-6 text-center text-xs text-slate-400">
-                  <p>First time here or using Google Sign-In?</p>
+                <div className="my-4 flex items-center gap-3">
+                  <span className="h-px flex-1 bg-slate-700/80" />
+                  <span className="text-xs font-medium text-slate-400">or</span>
+                  <span className="h-px flex-1 bg-slate-700/80" />
+                </div>
+
+                <div className="space-y-3 text-center">
                   <button
                     type="button"
-                    onClick={() => openSchoolSignInPortal(schoolCodeInput.trim() || undefined)}
-                    className="mt-1 inline-block font-semibold text-[#34d399] transition hover:text-emerald-200 hover:underline"
+                    onClick={handleOpenSchoolPortal}
+                    className="text-sm font-semibold text-[#1fe374] underline decoration-[#1fe374]/60 underline-offset-4 transition hover:text-emerald-200"
                   >
                     Open School Access Portal
                   </button>
+
+                  <div className="border-t border-white/10 pt-3">
+                    <p className="text-[11px] text-slate-400">
+                      Using a personal educator account without a school code?
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenTeachersSuiteAuth('login')}
+                      className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-200 transition hover:text-[#1fe374]"
+                    >
+                      <NotebookPen className="h-3.5 w-3.5" />
+                      <span>Independent Teachers Suite Sign In</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
-            </aside>
+            </div>
+          </div>
+
+          {/* Sweeping Emerald Glowing Arc Transition into Crisp White Section */}
+          <div className="pointer-events-none relative -mb-px h-14 w-full overflow-hidden sm:h-20">
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 1440 90"
+              preserveAspectRatio="none"
+              className="h-full w-full"
+            >
+              <defs>
+                <linearGradient id="cfArcGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#059669" stopOpacity="0.2" />
+                  <stop offset="50%" stopColor="#1fe374" stopOpacity="0.95" />
+                  <stop offset="100%" stopColor="#10b981" stopOpacity="0.25" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M0,45 Q720,-20 1440,45 L1440,90 L0,90 Z"
+                fill="#ffffff"
+              />
+              <path
+                d="M0,45 Q720,-20 1440,45"
+                fill="none"
+                stroke="url(#cfArcGlow)"
+                strokeWidth="3.5"
+              />
+            </svg>
           </div>
         </section>
 
-        {/* 6 Core Areas (Simple Cards) */}
-        <section id="features" className="border-b border-white/10 bg-[#0f172a]/40 py-20">
-          <div className="mx-auto max-w-6xl px-5">
-            <div className="mx-auto max-w-2xl text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#34d399]">
-                Everything Included
-              </p>
-              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                Every daily school task, connected
+        {/* Section 1: Everything Included — Clean Bright White Section */}
+        <section id="features" className="bg-white pb-20 pt-8 sm:pb-24 sm:pt-12">
+          <div className="mx-auto max-w-7xl px-5 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-3xl text-center">
+              <div className="inline-flex items-center gap-4">
+                <span className="h-[2px] w-12 rounded-full bg-gradient-to-r from-transparent to-[#1fe374] sm:w-20" />
+                <span className="text-base font-extrabold tracking-tight text-slate-900 sm:text-xl">
+                  {featureSection.eyebrow || 'Everything Included'}
+                </span>
+                <span className="h-[2px] w-12 rounded-full bg-gradient-to-l from-transparent to-[#1fe374] sm:w-20" />
+              </div>
+
+              <h2 className="mt-2.5 text-3xl font-extrabold tracking-tight text-slate-950 sm:text-4xl">
+                {featureSection.title || 'Every daily school task, connected'}
               </h2>
-              <p className="mt-3 text-slate-400">
-                Turn on only the tools your school needs—from day schools to full boarding
-                colleges.
-              </p>
+              {featureSection.subtitle && (
+                <p className="mt-3 text-base leading-relaxed text-slate-600">
+                  {featureSection.subtitle}
+                </p>
+              )}
             </div>
 
             <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="rounded-2xl border border-white/10 bg-[#0f172a] p-6">
-                <h3 className="text-lg font-bold text-white">Academics &amp; Exams</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  NERDC-aligned lesson notes with HOD approvals, question banks, computer-based
-                  exams, and automatic report cards.
-                </p>
+              {featureItems.map((item) => {
+                const isTeachersSuite =
+                  item.id.toLowerCase().includes('teacher') ||
+                  item.title.toLowerCase().includes('teacher');
+                return (
+                  <article
+                    key={item.id}
+                    className={
+                      isTeachersSuite
+                        ? 'group relative flex flex-col justify-between rounded-2xl border-2 border-emerald-500/70 bg-gradient-to-b from-emerald-50/85 to-white p-6 shadow-md shadow-emerald-900/5 transition hover:-translate-y-0.5 hover:shadow-lg'
+                        : 'group relative flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50/70 p-6 transition hover:-translate-y-0.5 hover:border-emerald-300 hover:bg-white hover:shadow-md'
+                    }
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <span
+                          className={
+                            isTeachersSuite
+                              ? 'flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm'
+                              : 'flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700'
+                          }
+                        >
+                          {getFeatureCardIcon(item.id, item.title)}
+                        </span>
+                        {item.badge && (
+                          <span
+                            className={
+                              isTeachersSuite
+                                ? 'rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white'
+                                : 'rounded-full bg-emerald-100/90 px-2.5 py-1 text-[11px] font-semibold text-emerald-800'
+                            }
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="mt-4 text-lg font-bold text-slate-950">{item.title}</h3>
+                      {item.subtitle && (
+                        <p className="mt-0.5 text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                          {item.subtitle}
+                        </p>
+                      )}
+                      <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
+                        {item.description}
+                      </p>
+                    </div>
+
+                    {isTeachersSuite && (
+                      <div className="mt-5 pt-3 border-t border-emerald-200/80">
+                        <a
+                          href="#teachers-suite"
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 transition hover:text-emerald-900"
+                        >
+                          <span>See how Teachers Suite connects</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Section 2: Dedicated Teachers Suite Spotlight */}
+        <section id="teachers-suite" className="relative overflow-hidden bg-[#03131c] py-20 text-white sm:py-24">
+          <div
+            className="pointer-events-none absolute right-0 top-1/2 h-96 w-96 -translate-y-1/2 rounded-full opacity-25 blur-3xl"
+            style={{ background: 'radial-gradient(circle, rgba(31,227,116,0.5) 0%, transparent 70%)' }}
+          />
+          <div className="relative mx-auto max-w-7xl px-5 sm:px-6 lg:grid lg:grid-cols-12 lg:items-center lg:gap-12 lg:px-8">
+            <div className="lg:col-span-6">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#1fe374]/40 bg-[#052922] px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#1fe374]">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Integrated Teachers Suite</span>
+              </div>
+              <h2 className="mt-4 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                A personal preparation studio for every educator—connected cleanly to class delivery.
+              </h2>
+              <p className="mt-4 text-base leading-relaxed text-slate-300">
+                Teachers Suite gives every educator their own private, portable workspace for NERDC 2026 lesson notes, lecture guides, voice-assisted drafting, and assignments. Publish approved handouts straight to your Curriculum Flow classes while keeping personal drafts strictly private.
+              </p>
+
+              <div className="mt-7 space-y-4">
+                <div className="flex items-start gap-3.5">
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#1fe374]/15 text-[#1fe374] ring-1 ring-[#1fe374]/30">
+                    <FileText className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-white">NERDC 2026 Lesson Notes &amp; Lecture Studio</h3>
+                    <p className="mt-0.5 text-sm text-slate-400">
+                      Build structured weekly lesson plans, worked examples, and class guides aligned with national schemes of work.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3.5">
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#1fe374]/15 text-[#1fe374] ring-1 ring-[#1fe374]/30">
+                    <Mic className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Voice-Assisted Drafting &amp; Homework Studio</h3>
+                    <p className="mt-0.5 text-sm text-slate-400">
+                      Dictate teaching ideas on the go, create structured homework sets, and organize your personal document library.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3.5">
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#1fe374]/15 text-[#1fe374] ring-1 ring-[#1fe374]/30">
+                    <Send className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Verified Handout Publishing &amp; Portable Ownership</h3>
+                    <p className="mt-0.5 text-sm text-slate-400">
+                      Students only receive handouts you explicitly publish—while your private library stays yours even if you teach across campuses.
+                    </p>
+                  </div>
+                </div>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-[#0f172a] p-6">
-                <h3 className="text-lg font-bold text-white">Admissions &amp; Staff</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Student enrollment, class arms, parent records, staff directories, and simple
-                  leadership approvals in one place.
-                </p>
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleOpenTeachersSuiteAuth('login')}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#1fe374] px-6 py-3 text-sm font-bold text-[#02120b] shadow-[0_0_24px_-4px_rgba(31,227,116,0.55)] transition hover:bg-[#3df08c]"
+                >
+                  <span>Sign In to Teachers Suite</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenTeachersSuiteAuth('register')}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#1fe374]/55 bg-[#052922]/80 px-6 py-3 text-sm font-semibold text-emerald-100 transition hover:border-[#1fe374] hover:bg-[#073a30]"
+                >
+                  <span>Create Educator Account</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveDemoTab('teachers_suite');
+                    const el = document.getElementById('demo');
+                    el?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2 py-2 text-xs font-semibold text-slate-300 underline decoration-slate-500/60 underline-offset-4 transition hover:text-[#1fe374]"
+                >
+                  <span>Preview Teachers Suite</span>
+                </button>
               </div>
+            </div>
 
-              <div className="rounded-2xl border border-white/10 bg-[#0f172a] p-6">
-                <h3 className="text-lg font-bold text-white">Fees &amp; Bursary</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Set term fee schedules, track payments, and keep clear financial records with
-                  Principal and Proprietor sign-off.
-                </p>
-              </div>
+            {/* Clean Educator Studio Preview Card */}
+            <div className="mt-10 lg:col-span-6 lg:mt-0">
+              <div className="rounded-2xl border border-[#1fe374]/35 bg-[#061c28] p-6 shadow-2xl shadow-emerald-950/60">
+                <div className="flex items-center justify-between border-b border-white/10 pb-4">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1fe374]/15 text-[#1fe374]">
+                      <NotebookPen className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-bold text-white">Teachers Suite Workspace</div>
+                      <div className="text-xs text-slate-400">Private Educator Account · Linked to Assigned Classes</div>
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-[#1fe374]/15 px-2.5 py-1 text-[11px] font-semibold text-[#1fe374]">
+                    Private Library
+                  </span>
+                </div>
 
-              <div className="rounded-2xl border border-white/10 bg-[#0f172a] p-6">
-                <h3 className="text-lg font-bold text-white">Campus &amp; Safety</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Daily attendance, verified guardian pickup logs, boarding hostels, exeat passes,
-                  school transport, and digital library.
-                </p>
-              </div>
+                <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-white/10 bg-[#04141d] p-4">
+                    <div className="text-xs font-semibold text-slate-400">Personal Lesson Notes</div>
+                    <div className="mt-1 text-2xl font-extrabold text-white">36 Drafts</div>
+                    <div className="mt-1 text-xs text-emerald-300">Visible only to you</div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-[#04141d] p-4">
+                    <div className="text-xs font-semibold text-slate-400">Published Class Handouts</div>
+                    <div className="mt-1 text-2xl font-extrabold text-white">14 Live</div>
+                    <div className="mt-1 text-xs text-sky-300">Shared to JSS 2A &amp; SS 1B</div>
+                  </div>
+                </div>
 
-              <div className="rounded-2xl border border-white/10 bg-[#0f172a] p-6">
-                <h3 className="text-lg font-bold text-white">Parent Updates</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Give parents a private view of their own child’s attendance, grades, and
-                  fees—plus SMS and WhatsApp alerts.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-[#0f172a] p-6">
-                <h3 className="text-lg font-bold text-white">Reports &amp; Insights</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Live dashboards showing class performance, syllabus progress, and a tamper-proof
-                  history of every important change.
-                </p>
+                <div className="mt-4 space-y-2.5">
+                  <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#082433] px-4 py-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-white">Week 6: Living &amp; Non-Living Systems</div>
+                      <div className="text-slate-400">NERDC 2026 · Lesson Guide + Diagrams</div>
+                    </div>
+                    <span className="rounded-full bg-emerald-500/20 px-2.5 py-1 font-semibold text-emerald-300">
+                      Published
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#082433] px-4 py-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-white">SS 1 Revision Exercise Pack</div>
+                      <div className="text-slate-400">Homework Studio · Auto-syncs to Parent Portal</div>
+                    </div>
+                    <span className="rounded-full bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-300">
+                      Private Draft
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Interactive Product Demo */}
-        <section id="demo" className="border-b border-white/10 py-20">
-          <div className="mx-auto max-w-6xl px-5">
-            <div className="max-w-2xl">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#34d399]">
-                Interactive Tour
+        {/* Section 3: Interactive Tour */}
+        <section id="demo" className="border-t border-slate-200 bg-slate-50 py-20 sm:py-24">
+          <div className="mx-auto max-w-6xl px-5 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-3xl text-center">
+              <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">
+                {demoSection.eyebrow || 'Interactive Tour'}
               </p>
-              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                See how it works day to day
+              <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950 sm:text-4xl">
+                {demoSection.title || 'See how it works day to day'}
               </h2>
-              <p className="mt-3 text-slate-400">
-                Click any area below to preview the workflow. No live school data is shown.
+              <p className="mt-3 text-sm text-slate-600 sm:text-base">
+                {demoSection.subtitle ||
+                  'Click any department to preview how teachers, bursars, students, and parents stay connected. No live school data is shown.'}
               </p>
             </div>
 
-            <div className="mt-10 grid gap-6 lg:grid-cols-12">
-              {/* Tabs */}
-              <div className="grid gap-2 lg:col-span-4" role="tablist">
-                {DEMO_TABS.map(tab => {
-                  const active = tab.id === activeDemoTab;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setActiveDemoTab(tab.id)}
-                      className={
-                        active
-                          ? 'rounded-xl border border-[#10b981]/50 bg-[#059669]/15 px-4 py-3.5 text-left text-sm font-semibold text-emerald-300 transition'
-                          : 'rounded-xl border border-white/10 bg-[#0f172a] px-4 py-3.5 text-left text-sm font-semibold text-slate-300 transition hover:border-white/20'
-                      }
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
+            {/* Department Selector Tabs */}
+            <div className="mt-10 flex flex-wrap justify-center gap-2">
+              {DEMO_TABS.map((tab) => {
+                const active = tab.id === activeDemoTab;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveDemoTab(tab.id)}
+                    className={
+                      active
+                        ? 'rounded-full bg-[#031c18] px-4 py-2 text-xs font-bold text-[#1fe374] shadow-sm ring-1 ring-[#1fe374]/50 sm:text-sm'
+                        : 'rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:border-emerald-400 hover:text-emerald-800 sm:text-sm'
+                    }
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
 
-              {/* Panel */}
-              <div
-                id="demo-panel"
-                role="tabpanel"
-                className="rounded-2xl border border-white/10 bg-[#0f172a] p-6 sm:p-8 lg:col-span-8"
-              >
-                <div className="inline-block rounded-full bg-[#10b981]/15 px-3 py-1 text-xs font-medium text-emerald-300">
-                  {activeDemo.badge}
-                </div>
-                <h3 className="mt-3 text-2xl font-bold text-white">{activeDemo.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-300">{activeDemo.desc}</p>
-                <ol className="mt-5 space-y-3 text-sm text-slate-300">
-                  {activeDemo.steps.map((step, index) => (
-                    <li key={step} className="flex gap-3">
-                      <span className="font-bold text-[#34d399]">{index + 1}.</span> {step}
+            {/* Interactive Preview Panel */}
+            <div className="mt-8 grid gap-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm lg:grid-cols-12 lg:p-8">
+              <div className="lg:col-span-5">
+                <span className="inline-flex rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                  {currentDemo.label}
+                </span>
+                <h3 className="mt-3 text-2xl font-extrabold tracking-tight text-slate-950">
+                  {currentDemo.title}
+                </h3>
+                <p className="mt-3 text-sm leading-relaxed text-slate-600">
+                  {currentDemo.summary}
+                </p>
+                <ul className="mt-5 space-y-2.5">
+                  {currentDemo.highlights.map((bullet) => (
+                    <li key={bullet} className="flex items-start gap-2.5 text-sm text-slate-700">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      <span>{bullet}</span>
                     </li>
                   ))}
-                </ol>
-                <p className="mt-6 rounded-lg border border-white/10 bg-[#020617] p-3 text-xs text-slate-400">
-                  Note: {activeDemo.note}
-                </p>
+                </ul>
+              </div>
+
+              <div className="lg:col-span-7">
+                <div className="h-full rounded-2xl border border-slate-800 bg-[#04131d] p-5 text-white shadow-inner">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3.5">
+                    <div className="text-sm font-bold text-white">{currentDemo.previewHeader}</div>
+                    <span className="rounded-full bg-[#1fe374]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#1fe374]">
+                      {currentDemo.previewBadge}
+                    </span>
+                  </div>
+                  <div className="mt-4 space-y-3">
+                    {currentDemo.previewRows.map((row) => (
+                      <div
+                        key={row.left}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#082030] px-4 py-3.5"
+                      >
+                        <div>
+                          <div className="text-sm font-semibold text-white">{row.left}</div>
+                          <div className="mt-0.5 text-xs text-slate-400">{row.middle}</div>
+                        </div>
+                        <span
+                          className={
+                            row.tone === 'emerald'
+                              ? 'rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-300'
+                              : row.tone === 'amber'
+                                ? 'rounded-full bg-amber-500/20 px-3 py-1 text-xs font-semibold text-amber-300'
+                                : 'rounded-full bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-300'
+                          }
+                        >
+                          {row.right}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-4 text-right text-[11px] text-slate-400">
+                    Sample walkthrough view · No live school data is shown.
+                  </p>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Safety & Roles */}
-        <section id="security" className="border-b border-white/10 bg-[#0f172a]/40 py-20">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-5 lg:grid-cols-2">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#34d399]">
-                Privacy &amp; Control
+        {/* Section 4: Safety & Roles */}
+        <section id="security" className="bg-white py-20 sm:py-24">
+          <div className="mx-auto max-w-6xl px-5 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-3xl text-center">
+              <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">
+                {audienceSection.eyebrow || 'Safety & Roles'}
               </p>
-              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                Everyone sees only what they should
+              <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950 sm:text-4xl">
+                {audienceSection.title || 'Everyone sees only what they should'}
               </h2>
-              <p className="mt-4 leading-relaxed text-slate-400">
-                Permissions are enforced strictly on our servers. A bursar cannot edit grades, a
-                teacher only sees assigned classes, and a parent only sees their own child.
+              <p className="mt-3 text-base text-slate-600">
+                {audienceSection.subtitle}
               </p>
-              <div className="mt-6 inline-flex items-center gap-2 rounded-lg border border-[#10b981]/30 bg-[#10b981]/10 px-3.5 py-2 text-xs font-semibold text-emerald-300">
-                NDPR &amp; FERPA Privacy Aligned
-              </div>
             </div>
 
-            <div className="space-y-3 rounded-2xl border border-white/10 bg-[#0f172a] p-6">
-              <div className="flex flex-col justify-between gap-1 rounded-xl bg-[#020617] p-4 sm:flex-row sm:items-center">
-                <strong className="text-sm text-white">Proprietor &amp; Principal</strong>
-                <span className="text-xs font-medium text-[#34d399]">
-                  Full Oversight &amp; Approvals
-                </span>
-              </div>
-              <div className="flex flex-col justify-between gap-1 rounded-xl bg-[#020617] p-4 sm:flex-row sm:items-center">
-                <strong className="text-sm text-white">Teacher / HOD</strong>
-                <span className="text-xs font-medium text-[#34d399]">
-                  Assigned Classes &amp; Grades
-                </span>
-              </div>
-              <div className="flex flex-col justify-between gap-1 rounded-xl bg-[#020617] p-4 sm:flex-row sm:items-center">
-                <strong className="text-sm text-white">Bursar / Accounts</strong>
-                <span className="text-xs font-medium text-[#34d399]">
-                  Fees &amp; Billing (No Grade Edits)
-                </span>
-              </div>
-              <div className="flex flex-col justify-between gap-1 rounded-xl bg-[#020617] p-4 sm:flex-row sm:items-center">
-                <strong className="text-sm text-white">Parents &amp; Students</strong>
-                <span className="text-xs font-medium text-[#34d399]">
-                  Own Child / Own Records Only
-                </span>
-              </div>
+            <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+              {audienceItems.map((roleItem) => (
+                <div
+                  key={roleItem.id}
+                  className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 transition hover:border-emerald-300 hover:bg-white hover:shadow-sm"
+                >
+                  {roleItem.badge && (
+                    <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      {roleItem.badge}
+                    </span>
+                  )}
+                  <h3 className="mt-3 text-base font-bold text-slate-950">{roleItem.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                    {roleItem.description}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-10 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-6 py-4 text-center text-sm text-emerald-950">
+              <ShieldCheck className="h-5 w-5 text-emerald-700" />
+              <span className="font-semibold">NDPR &amp; FERPA Privacy Aligned</span>
+              <span className="text-emerald-700">•</span>
+              <span className="text-slate-700">
+                School records stay isolated per campus, and teacher personal notes stay private to each educator.
+              </span>
             </div>
           </div>
         </section>
 
-        {/* FAQ */}
-        <section id="faq" className="border-b border-white/10 py-20">
-          <div className="mx-auto max-w-3xl px-5">
+        {/* Section 5: FAQ */}
+        <section id="faq" className="border-t border-slate-200 bg-slate-50 py-20 sm:py-24">
+          <div className="mx-auto max-w-3xl px-5 sm:px-6">
             <div className="text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#34d399]">FAQ</p>
-              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white">
-                Common Questions
+              <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">
+                {faqSection.eyebrow || 'FAQ'}
+              </p>
+              <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950">
+                {faqSection.title || 'Common questions from school leaders'}
               </h2>
+              {faqSection.subtitle && (
+                <p className="mt-2 text-sm text-slate-600">{faqSection.subtitle}</p>
+              )}
             </div>
 
             <div className="mt-10 space-y-3">
-              <details className="group rounded-xl border border-white/10 bg-[#0f172a] p-5" open>
-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-white">
-                  How is Curriculum Flow different from Curriculum Server?
-                  <svg
-                    className="h-5 w-5 text-[#34d399] transition-transform group-open:rotate-180"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                  <strong>Curriculum Server</strong> is where your school registers, chooses a
-                  plan, and gets set up. <strong>Curriculum Flow</strong> is the day-to-day school
-                  workspace where your staff, students, and parents actually work on your own
-                  private web address.
-                </p>
-              </details>
-
-              <details className="group rounded-xl border border-white/10 bg-[#0f172a] p-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-white">
-                  Does it work if our school internet is slow or goes out?
-                  <svg
-                    className="h-5 w-5 text-[#34d399] transition-transform group-open:rotate-180"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                  Yes. It saves eligible work locally and automatically syncs everything safely
-                  once your connection comes back.
-                </p>
-              </details>
-
-              <details className="group rounded-xl border border-white/10 bg-[#0f172a] p-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-white">
-                  Are online payments, SMS alerts, and biometrics included?
-                  <svg
-                    className="h-5 w-5 text-[#34d399] transition-transform group-open:rotate-180"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                  Yes—they are built right in. Online payments (Paystack, OPay, Flutterwave) turn
-                  on once your school bank account is verified. SMS/WhatsApp alerts and
-                  biometric/ID scanners can be activated anytime your school is ready.
-                </p>
-              </details>
-
-              <details className="group rounded-xl border border-white/10 bg-[#0f172a] p-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-white">
-                  How do we get started?
-                  <svg
-                    className="h-5 w-5 text-[#34d399] transition-transform group-open:rotate-180"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                  Click <strong>Onboard Your School</strong> to submit your school details on
-                  Curriculum Server. Once approved, your school administrator receives a secure
-                  link to launch your private workspace.
-                </p>
-              </details>
+              {faqItems.map((faq, idx) => (
+                <details
+                  key={faq.id}
+                  open={idx === 0}
+                  className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-bold text-slate-950">
+                    <span>{faq.title}</span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-emerald-600 transition-transform group-open:rotate-90" />
+                  </summary>
+                  <p className="mt-3 text-sm leading-relaxed text-slate-600">
+                    {faq.description}
+                  </p>
+                </details>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* Closing CTA */}
-        <section className="bg-[#0f172a]/40 py-20">
-          <div className="mx-auto max-w-2xl px-5 text-center">
-            <h2 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
-              Ready to bring your whole school together?
-            </h2>
-            <p className="mt-3 text-slate-400">
-              Start onboarding through Curriculum Server or sign in to your school portal.
+        {/* Section 6: Closing CTA */}
+        <section className="bg-[#020f17] py-20 text-white">
+          <div className="mx-auto max-w-3xl px-5 text-center sm:px-6">
+            <p className="text-xs font-bold uppercase tracking-widest text-[#1fe374]">
+              {closingSection.eyebrow || 'Get Started'}
             </p>
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3.5">
+            <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+              {closingSection.title || 'Ready to bring your whole school together?'}
+            </h2>
+            <p className="mt-3 text-base text-slate-300">
+              {closingSection.subtitle ||
+                'Start onboarding through Curriculum Server or sign in to your school portal.'}
+            </p>
+            <div className="mt-8 flex flex-col items-center justify-center gap-3.5 sm:flex-row">
               <button
                 type="button"
                 data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
                 onClick={handleStartOnboarding}
-                className="rounded-xl bg-[#059669] px-7 py-3.5 text-sm font-semibold text-white shadow-lg shadow-[#059669]/25 transition hover:bg-[#10b981]"
+                className="w-full rounded-full bg-[#1fe374] px-8 py-3.5 text-sm font-bold text-[#02120b] shadow-[0_0_28px_-4px_rgba(31,227,116,0.7)] transition hover:bg-[#3df08c] sm:w-auto sm:text-base"
               >
-                Onboard Your School &rarr;
+                {closingSection.ctaLabel || 'Onboard Your School →'}
               </button>
               <button
                 type="button"
-                onClick={() => openSchoolSignInPortal()}
-                className="rounded-xl border border-white/15 bg-white/5 px-7 py-3.5 text-sm font-semibold text-slate-200 transition hover:bg-white/10"
+                onClick={handleOpenSchoolPortal}
+                className="w-full rounded-full border border-[#1fe374]/50 bg-[#051d24] px-8 py-3.5 text-sm font-semibold text-white transition hover:border-[#1fe374] hover:bg-[#082c33] sm:w-auto sm:text-base"
               >
-                School Sign In
+                {closingSection.secondaryCtaLabel || 'School Sign In'}
               </button>
             </div>
           </div>
@@ -823,9 +1201,9 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
         variant="curriculum_flow"
         footer={footer}
         canEditFooter={false}
-        onSwitchToServer={onSwitchToServer}
-        onOpenSchoolSignIn={() => openSchoolSignInPortal()}
+        onSwitchToServer={handleStartOnboarding}
         onOpenUniversalOnboarding={handleStartOnboarding}
+        onOpenSchoolSignIn={handleOpenSchoolPortal}
       />
     </div>
   );

@@ -130,12 +130,12 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
   {
     grantId: 'iam-backend-secret-accessor',
     principal: `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Read specific runtime secrets (DATABASE_URL, CONTROL_PLANE_SECRET, PSP_WEBHOOK_SECRETS) at resource scope only (Vertex AI uses keyless SA impersonation, not GEMINI_API_KEY)',
+    purpose: 'Read specific canonical runtime secrets at individual secret resource scope only (Vertex AI uses keyless SA impersonation, not GEMINI_API_KEY; zero migration DB URL access)',
     exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
-    resourceScope: `projects/${PROJECT_ID}/secrets/{DATABASE_URL,CONTROL_PLANE_SECRET,PSP_WEBHOOK_SECRETS}`,
+    resourceScope: `projects/${PROJECT_ID}/secrets/{curriculum-postgres-runtime-url,curriculum-control-plane-secret,curriculum-platform-admin-credentials,curriculum-google-oidc-client-id,curriculum-google-oidc-client-secret,curriculum-csiime-worker-auth-secret,curriculum-csiime-piam-verify-endpoint,curriculum-csiime-piam-api-token,curriculum-csiime-piam-signing-secret,curriculum-psp-webhook-secrets}`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
-    verificationProcedure: `gcloud secrets get-iam-policy DATABASE_URL --project=${PROJECT_ID}`,
+    verificationProcedure: `gcloud secrets get-iam-policy curriculum-postgres-runtime-url --project=${PROJECT_ID} && gcloud secrets get-iam-policy curriculum-control-plane-secret --project=${PROJECT_ID}`,
     removalProcedure: 'gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:backend-runtime@... --role=roles/secretmanager.secretAccessor',
     identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
     liveBindingVerified: false
@@ -474,6 +474,513 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
     removalProcedure: `gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:project-factory@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor --project=${PROJECT_ID}`,
     identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
     liveBindingVerified: false
+  },
+  // 12i. SCME Runtime SA — Strictly Resource-Scoped Secret Manager Access (SCME Vault + Runtime DB)
+  {
+    grantId: 'iam-scme-scoped-secrets',
+    principal: `serviceAccount:scme-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Strictly resource-scoped Secret Manager access for internal CS-SCME control-plane runtime DB, HMAC context key, and SCME storage vault keys (ZERO migration DB, payment webhook, or admin bootstrap credentials; never roles/secretmanager.admin)',
+    exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
+    resourceScope: `projects/${PROJECT_ID}/secrets/{curriculum-postgres-runtime-url,curriculum-control-plane-secret,curriculum-scme-storage-vault-keys,curriculum-scme-storage-vault-active-key-id}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud secrets get-iam-policy curriculum-scme-storage-vault-keys --project=${PROJECT_ID} && gcloud secrets get-iam-policy curriculum-postgres-runtime-url --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:scme-runtime@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor --project=${PROJECT_ID}`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12j. Billing & Payments Runtime SA — Platform Subscriptions & Billing Only (Distinct from School Payment Provisioning)
+  {
+    grantId: 'iam-billing-payments-runtime-scoped-secrets',
+    principal: `serviceAccount:billing-payments-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Strictly resource-scoped Secret Manager access for platform-level school subscription billing and payment webhooks (distinct from school-instance-payment-provisioning and payment-prov-job-runtime; ZERO migration DB or SCME secret access)',
+    exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
+    resourceScope: `projects/${PROJECT_ID}/secrets/{curriculum-postgres-runtime-url,curriculum-control-plane-secret,curriculum-psp-webhook-secrets}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud secrets get-iam-policy curriculum-postgres-runtime-url --project=${PROJECT_ID} && gcloud secrets get-iam-policy curriculum-psp-webhook-secrets --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:billing-payments-runtime@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor --project=${PROJECT_ID}`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12k. School Instance Payment Provisioning Service Runtime SA — Per-School Payment Orchestration Only
+  {
+    grantId: 'iam-school-payment-provisioner-scoped-secrets',
+    principal: `serviceAccount:school-payment-provisioner@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Strictly resource-scoped Secret Manager access on central runtime DB URL and control-plane HMAC secret for internal school-instance-payment-provisioning service (ZERO access to migration DB, contract signing key, raw PSP secrets, or SCME master key)',
+    exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
+    resourceScope: `projects/${PROJECT_ID}/secrets/{curriculum-postgres-runtime-url,curriculum-control-plane-secret}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud secrets get-iam-policy curriculum-postgres-runtime-url --project=${PROJECT_ID} && gcloud secrets get-iam-policy curriculum-control-plane-secret --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:school-payment-provisioner@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor --project=${PROJECT_ID}`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12l. Payment Provider Provisioner Job Runtime SA — Scoped Payment Provisioning Contract Secret Only (24-char canonical SA)
+  {
+    grantId: 'iam-payment-prov-job-runtime-scoped-secrets',
+    principal: `serviceAccount:payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Strictly resource-scoped Secret Manager access on payment-provider contract signing key for isolated curriculum-payment-provider-provisioner job (ZERO access to runtime/migration DB URLs, control-plane secret, or SCME secrets)',
+    exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
+    resourceScope: `projects/${PROJECT_ID}/secrets/{curriculum-payment-provider-contract-key}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud secrets get-iam-policy curriculum-payment-provider-contract-key --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud secrets remove-iam-policy-binding curriculum-payment-provider-contract-key --member=serviceAccount:payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor --project=${PROJECT_ID}`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12m. Provisioning Agent Runtime SA — Workflow Invocation & Telemetry Only (Zero Direct DB/SCME/Payment Secret Access)
+  {
+    grantId: 'iam-provisioning-agent-runtime-workflows',
+    principal: `serviceAccount:provisioning-agent-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Invoke governed school-provisioning-orchestrator Cloud Workflow after server-side gate verification (ZERO direct Secret Manager DB, SCME, or payment secret access)',
+    exactPermissionsOrRole: 'roles/workflows.invoker',
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/workflows/school-provisioning-orchestrator`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:provisioning-agent-runtime@"`,
+    removalProcedure: `gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=serviceAccount:provisioning-agent-runtime@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/workflows.invoker`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  }
+];
+
+/**
+ * Canonical distinct runtime identities that must NEVER be conflated or merged.
+ */
+export const DISTINCT_PLATFORM_RUNTIME_IDENTITIES = [
+  `backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `scme-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `domain-manager@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `project-factory@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `billing-payments-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `school-payment-provisioner@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `provisioning-agent-runtime@${PROJECT_ID}.iam.gserviceaccount.com`
+] as const;
+
+export type SecretOwningPlatformBoundary =
+  | 'central_control_plane_supabase'
+  | 'control_plane_auth_security'
+  | 'csiime_orchestration_piam'
+  | 'scme_cryptographic_boundary'
+  | 'payment_billing_boundary';
+
+export interface SecretManagerIamSpecification {
+  readonly secretName: string;
+  readonly purpose: string;
+  readonly owningPlatformBoundary: SecretOwningPlatformBoundary;
+  readonly permittedRuntimeServiceAccounts: readonly string[];
+  readonly permittedDeploymentIdentities: readonly string[];
+  readonly excludedServiceAccounts: readonly string[];
+  readonly exactRole: string;
+  readonly resourceScoped: true;
+  readonly liveBindingVerified: false;
+  readonly required: boolean;
+}
+
+const SA = (name: string): string => `${name}@${PROJECT_ID}.iam.gserviceaccount.com`;
+
+/**
+ * Single source of truth for per-secret Secret Manager IAM policy across all
+ * Curriculum Server services, specialist infrastructure jobs, SCME, and payment workloads.
+ *
+ * Reconciles `docs/infrastructure/IAM_PERMISSION_MATRIX.md`, `IAM_GRANT_SPECIFICATIONS`,
+ * `specialistJobContracts.ts`, and `deploy/cloud-run/job-*.yaml`.
+ *
+ * Every entry is strictly resource-scoped and explicitly marks `liveBindingVerified: false`
+ * until an authorized GCP administrator verifies the live Secret Manager IAM policy.
+ */
+export const SECRET_MANAGER_IAM_SPECIFICATIONS: readonly SecretManagerIamSpecification[] = [
+  {
+    secretName: 'curriculum-postgres-runtime-url',
+    purpose: 'Canonical central control-plane Supabase PostgreSQL Supavisor :6543 URL (non-owner curriculum_runtime role, PGSSLMODE=verify-full). Distinct from standalone school Cloud SQL and dedicated SCME Cloud SQL.',
+    owningPlatformBoundary: 'central_control_plane_supabase',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime'),
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('school-payment-provisioner')
+    ],
+    permittedDeploymentIdentities: [
+      SA('curriculum-ci-deployer')
+    ],
+    excludedServiceAccounts: [
+      SA('cs-frontend-runtime'),
+      SA('cf-frontend-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('provisioning-agent-runtime'),
+      SA('scme-build-validator'),
+      SA('vertex-express')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-postgres-migration-url',
+    purpose: 'Privileged Supabase PostgreSQL direct/session :5432 migration URL. Exclusively for controlled migration jobs executed by curriculum-ci-deployer; strictly forbidden for ALL Cloud Run runtime SAs.',
+    owningPlatformBoundary: 'central_control_plane_supabase',
+    permittedRuntimeServiceAccounts: [],
+    permittedDeploymentIdentities: [
+      SA('curriculum-ci-deployer')
+    ],
+    excludedServiceAccounts: [
+      SA('backend-runtime'),
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('cs-frontend-runtime'),
+      SA('cf-frontend-runtime'),
+      SA('scme-build-validator'),
+      SA('vertex-express')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-control-plane-secret',
+    purpose: '32+ char HMAC key for control_plane.authorization_context_keys and signed PostgreSQL tenant/control-plane execution contexts.',
+    owningPlatformBoundary: 'control_plane_auth_security',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime'),
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('school-payment-provisioner')
+    ],
+    permittedDeploymentIdentities: [
+      SA('curriculum-ci-deployer')
+    ],
+    excludedServiceAccounts: [
+      SA('cs-frontend-runtime'),
+      SA('cf-frontend-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('provisioning-agent-runtime'),
+      SA('scme-build-validator'),
+      SA('vertex-express')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-csiime-piam-verify-endpoint',
+    purpose: 'Path B authoritative PIAM verification endpoint URL for CS-IIME control-plane, infrastructure-deployer, and project-factory.',
+    owningPlatformBoundary: 'csiime_orchestration_piam',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime'),
+      SA('infrastructure-deployer'),
+      SA('project-factory')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('cs-frontend-runtime'),
+      SA('cf-frontend-runtime'),
+      SA('curriculum-ci-deployer'),
+      SA('vertex-express')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-csiime-piam-api-token',
+    purpose: 'Path B PIAM verification bearer token used by CS-IIME control-plane, infrastructure-deployer, and project-factory.',
+    owningPlatformBoundary: 'csiime_orchestration_piam',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime'),
+      SA('infrastructure-deployer'),
+      SA('project-factory')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('cs-frontend-runtime'),
+      SA('cf-frontend-runtime'),
+      SA('curriculum-ci-deployer'),
+      SA('vertex-express')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-csiime-piam-signing-secret',
+    purpose: 'CS-IIME PIAM cryptographic signature verification secret for central unified-backend control plane.',
+    owningPlatformBoundary: 'csiime_orchestration_piam',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: false
+  },
+  {
+    secretName: 'curriculum-csiime-worker-auth-secret',
+    purpose: 'CS-IIME Google Cloud Build worker HMAC callback authentication secret (alias csiime-worker-auth-secret).',
+    owningPlatformBoundary: 'csiime_orchestration_piam',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime')
+    ],
+    permittedDeploymentIdentities: [
+      SA('curriculum-ci-deployer')
+    ],
+    excludedServiceAccounts: [
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-platform-admin-credentials',
+    purpose: 'Central IAM platform administrator recovery/bootstrap credentials (exclusive to backend-runtime).',
+    owningPlatformBoundary: 'control_plane_auth_security',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer'),
+      SA('cs-frontend-runtime'),
+      SA('cf-frontend-runtime'),
+      SA('vertex-express')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-google-oidc-client-id',
+    purpose: 'Shared Google OAuth 2.0 Web Client ID for Administration Plane and Curriculum Flow SSO (exclusive to backend-runtime).',
+    owningPlatformBoundary: 'control_plane_auth_security',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-google-oidc-client-secret',
+    purpose: 'Shared Google OAuth 2.0 Web Client credential for Administration Plane and Curriculum Flow SSO (exclusive to backend-runtime).',
+    owningPlatformBoundary: 'control_plane_auth_security',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-scme-storage-vault-keys',
+    purpose: 'CS-SCME versioned AES-256 storage encryption key map (strictly SCME cryptographic boundary; zero infra-job or payment access).',
+    owningPlatformBoundary: 'scme_cryptographic_boundary',
+    permittedRuntimeServiceAccounts: [
+      SA('scme-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer'),
+      SA('cs-frontend-runtime'),
+      SA('cf-frontend-runtime'),
+      SA('vertex-express')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-scme-storage-vault-active-key-id',
+    purpose: 'CS-SCME active storage vault key identifier (strictly SCME cryptographic boundary).',
+    owningPlatformBoundary: 'scme_cryptographic_boundary',
+    permittedRuntimeServiceAccounts: [
+      SA('scme-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: true
+  },
+  {
+    secretName: 'curriculum-psp-webhook-secrets',
+    purpose: 'Platform subscription/billing PSP webhook verification secrets (deferred third-party payment stage; strictly payment/billing boundary).',
+    owningPlatformBoundary: 'payment_billing_boundary',
+    permittedRuntimeServiceAccounts: [
+      SA('backend-runtime'),
+      SA('billing-payments-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: false
+  },
+  {
+    secretName: 'curriculum-payment-provider-contract-key',
+    purpose: 'Isolated signing key for central payment-provider provisioning job (payment-prov-job-runtime ONLY; strictly excluded from school-payment-provisioner, infra jobs, and SCME).',
+    owningPlatformBoundary: 'payment_billing_boundary',
+    permittedRuntimeServiceAccounts: [
+      SA('payment-prov-job-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('backend-runtime'),
+      SA('scme-runtime'),
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: false
+  },
+  {
+    secretName: 'scme-<env>-<credential-name>',
+    purpose: 'SCME-managed external tenant/platform credentials stored in Google Secret Manager and brokered by scme-runtime (never roles/secretmanager.admin or setIamPolicy).',
+    owningPlatformBoundary: 'scme_cryptographic_boundary',
+    permittedRuntimeServiceAccounts: [
+      SA('scme-runtime')
+    ],
+    permittedDeploymentIdentities: [],
+    excludedServiceAccounts: [
+      SA('domain-manager'),
+      SA('infrastructure-deployer'),
+      SA('project-factory'),
+      SA('billing-payments-runtime'),
+      SA('payment-prov-job-runtime'),
+      SA('school-payment-provisioner'),
+      SA('provisioning-agent-runtime'),
+      SA('curriculum-ci-deployer'),
+      SA('cs-frontend-runtime'),
+      SA('cf-frontend-runtime'),
+      SA('vertex-express')
+    ],
+    exactRole: 'roles/secretmanager.secretAccessor, roles/secretmanager.secretVersionAdder, roles/secretmanager.secretVersionManager, roles/secretmanager.viewer',
+    resourceScoped: true,
+    liveBindingVerified: false,
+    required: false
   }
 ];
 
@@ -665,3 +1172,147 @@ export function validateIamSpecificationRegistry(
     violations
   };
 }
+
+export interface SecretManagerIamConsistencyResult {
+  readonly valid: boolean;
+  readonly secretCount: number;
+  readonly distinctRuntimeIdentitiesVerified: boolean;
+  readonly unverifiedLiveBindingCount: number;
+  readonly violations: readonly string[];
+}
+
+export function extractSecretNamesFromResourceScope(resourceScope: string): string[] {
+  const braced = resourceScope.match(/\/secrets\/\{([^}]+)\}$/);
+  if (braced) {
+    return braced[1]
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  const single = resourceScope.match(/\/secrets\/([a-zA-Z0-9_-]+)$/);
+  return single ? [single[1]] : [];
+}
+
+/**
+ * Automated cross-check ensuring `SECRET_MANAGER_IAM_SPECIFICATIONS` and
+ * `IAM_GRANT_SPECIFICATIONS` agree 100%, all 9 distinct runtime identities remain
+ * separated, no project-wide `roles/secretmanager.*` grants exist, no runtime SA
+ * holds `curriculum-postgres-migration-url`, and no live binding is falsely marked
+ * as verified.
+ */
+export function validateSecretManagerIamConsistency(
+  secrets: readonly SecretManagerIamSpecification[] = SECRET_MANAGER_IAM_SPECIFICATIONS,
+  grants: readonly IamGrantSpecification[] = IAM_GRANT_SPECIFICATIONS
+): SecretManagerIamConsistencyResult {
+  const violations: string[] = [];
+  const seenSecrets = new Set<string>();
+  const secretByName = new Map<string, SecretManagerIamSpecification>();
+
+  for (const spec of secrets) {
+    if (seenSecrets.has(spec.secretName)) {
+      violations.push(`Duplicate secret specification '${spec.secretName}'.`);
+    }
+    seenSecrets.add(spec.secretName);
+    secretByName.set(spec.secretName, spec);
+
+    if (spec.resourceScoped !== true) {
+      violations.push(`[${spec.secretName}] Secret Manager access MUST be resource-scoped.`);
+    }
+    if ((spec.liveBindingVerified as boolean) !== false) {
+      violations.push(`[${spec.secretName}] liveBindingVerified must remain false without live GCP verification evidence.`);
+    }
+    if (/roles\/secretmanager\.admin|setIamPolicy/i.test(spec.exactRole)) {
+      violations.push(`[${spec.secretName}] Forbidden broad Secret Manager admin role '${spec.exactRole}'.`);
+    }
+    // Check overlap between permitted and excluded sets
+    const excluded = new Set(spec.excludedServiceAccounts);
+    for (const allowed of [...spec.permittedRuntimeServiceAccounts, ...spec.permittedDeploymentIdentities]) {
+      if (excluded.has(allowed)) {
+        violations.push(`[${spec.secretName}] Principal '${allowed}' appears in both permitted and excluded sets.`);
+      }
+      if (allowed.startsWith('payment-provider-provisioner-runtime@')) {
+        violations.push(`[${spec.secretName}] Obsolete over-length identity '${allowed}' is prohibited; use payment-prov-job-runtime.`);
+      }
+    }
+  }
+
+  // Migration DB URL must have ZERO runtime service accounts
+  const migrationSpec = secretByName.get('curriculum-postgres-migration-url');
+  if (!migrationSpec) {
+    violations.push("Missing canonical specification for 'curriculum-postgres-migration-url'.");
+  } else if (migrationSpec.permittedRuntimeServiceAccounts.length > 0) {
+    violations.push(
+      `[curriculum-postgres-migration-url] Runtime SAs are strictly forbidden from migration DB URL (found: ${migrationSpec.permittedRuntimeServiceAccounts.join(', ')}).`
+    );
+  }
+
+  // Verify every Secret Manager grant in IAM_GRANT_SPECIFICATIONS is resource-scoped and reconciles with SECRET_MANAGER_IAM_SPECIFICATIONS
+  const secretGrantMap = new Map<string, Set<string>>();
+  for (const g of grants) {
+    if ((g.liveBindingVerified as boolean) !== false) {
+      violations.push(`[${g.grantId}] liveBindingVerified must remain false without live GCP verification.`);
+    }
+    if (g.exactPermissionsOrRole.includes('roles/secretmanager.secretAccessor')) {
+      if (!g.resourceScope.includes('/secrets/')) {
+        violations.push(`[${g.grantId}] Project-wide roles/secretmanager.secretAccessor is forbidden (scope='${g.resourceScope}').`);
+        continue;
+      }
+      const saEmail = g.principal.replace(/^serviceAccount:/, '');
+      const secretNames = extractSecretNamesFromResourceScope(g.resourceScope);
+      if (secretNames.length === 0) {
+        violations.push(`[${g.grantId}] Unable to parse canonical secret names from resourceScope '${g.resourceScope}'.`);
+        continue;
+      }
+      for (const secretName of secretNames) {
+        const spec = secretByName.get(secretName);
+        if (!spec) {
+          violations.push(`[${g.grantId}] References undocumented secret '${secretName}' missing from SECRET_MANAGER_IAM_SPECIFICATIONS.`);
+          continue;
+        }
+        const permittedAll = new Set([
+          ...spec.permittedRuntimeServiceAccounts,
+          ...spec.permittedDeploymentIdentities
+        ]);
+        if (!permittedAll.has(saEmail)) {
+          violations.push(
+            `[${g.grantId}] Principal '${saEmail}' holds grant on '${secretName}' but is NOT permitted in SECRET_MANAGER_IAM_SPECIFICATIONS.`
+          );
+        }
+        if (!secretGrantMap.has(secretName)) secretGrantMap.set(secretName, new Set());
+        secretGrantMap.get(secretName)!.add(saEmail);
+      }
+    }
+  }
+
+  // Verify every permitted runtime SA in SECRET_MANAGER_IAM_SPECIFICATIONS (for concrete non-wildcard secrets) has a corresponding grant in IAM_GRANT_SPECIFICATIONS
+  for (const spec of secrets) {
+    if (spec.secretName.includes('<')) continue; // parameterized template such as scme-<env>-<credential-name>
+    const grantedSas = secretGrantMap.get(spec.secretName) ?? new Set<string>();
+    for (const runtimeSa of spec.permittedRuntimeServiceAccounts) {
+      if (!grantedSas.has(runtimeSa)) {
+        violations.push(
+          `[${spec.secretName}] Permitted runtime SA '${runtimeSa}' lacks a matching resource-scoped Secret Manager grant in IAM_GRANT_SPECIFICATIONS.`
+        );
+      }
+    }
+  }
+
+  // Verify all 9 distinct runtime identities exist distinctly in IAM_GRANT_SPECIFICATIONS
+  const grantPrincipals = new Set(grants.map((g) => g.principal.replace(/^serviceAccount:/, '')));
+  const distinctRuntimeIdentitiesVerified = DISTINCT_PLATFORM_RUNTIME_IDENTITIES.every((id) =>
+    grantPrincipals.has(id)
+  );
+  if (!distinctRuntimeIdentitiesVerified) {
+    const missing = DISTINCT_PLATFORM_RUNTIME_IDENTITIES.filter((id) => !grantPrincipals.has(id));
+    violations.push(`Missing distinct runtime identity specifications in IAM_GRANT_SPECIFICATIONS: ${missing.join(', ')}.`);
+  }
+
+  return {
+    valid: violations.length === 0,
+    secretCount: secrets.length,
+    distinctRuntimeIdentitiesVerified,
+    unverifiedLiveBindingCount: secrets.filter((s) => !s.liveBindingVerified).length,
+    violations
+  };
+}
+

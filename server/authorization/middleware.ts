@@ -317,6 +317,12 @@ function internalServiceOperationForRequest(req: Request): string | undefined {
   if (req.method === 'POST' && /^\/api\/v1\/scme\/access\/authorize\/?$/.test(req.path)) {
     return SCME_PLATFORM_PERMISSIONS.credentialsAccess;
   }
+  if (req.method === 'POST' && /^\/api\/v1\/internal\/provisioning\/verify-gates\/?$/.test(req.path)) {
+    return 'provisioning.verify_gates';
+  }
+  if (req.method === 'POST' && /^\/api\/v1\/internal\/provisioning\/record-checkpoint\/?$/.test(req.path)) {
+    return 'provisioning.record_checkpoint';
+  }
   const match = req.path.match(/^\/api\/v1\/shared\/(curriculum|textbooks|vehicle-tracking|messaging)(?:\/|$)/);
   if (!match) return undefined;
   const service = match[1].replace(/-/g, '_');

@@ -116,6 +116,8 @@ export interface CreateCsIimeRouterOptions {
     userId: string;
     role: string;
     isPlatformAdmin: boolean;
+    mfaVerified?: boolean;
+    grantedPermissions?: readonly string[];
     principal?: VerifiedTenantPrincipal;
   };
 }
@@ -171,18 +173,48 @@ function defaultResolveCaller(req: Request) {
     user?: { id?: string; userId?: string; role?: string };
     trustedTenantContext?: VerifiedTenantPrincipal;
     tenantPrincipal?: VerifiedTenantPrincipal;
-    authPrincipal?: { userId?: string; role?: string };
+    platformPrincipal?: {
+      actorId?: string;
+      email?: string;
+      actorRole?: string;
+      roles?: readonly string[];
+      permissions?: readonly string[];
+      mfaVerified?: boolean;
+    };
+    authPrincipal?: { userId?: string; role?: string; permissions?: readonly string[]; mfaVerified?: boolean };
   };
+  const platformPrincipal = reqAny.platformPrincipal;
   const principal = reqAny.trustedTenantContext || reqAny.tenantPrincipal;
   const fallback = reqAny.authPrincipal || reqAny.user;
-  const role = String(principal?.role || fallback?.role || '');
-  const userId = String(principal?.userId || (fallback as { userId?: string; id?: string } | undefined)?.userId || (fallback as { id?: string } | undefined)?.id || '');
+  const role = String(platformPrincipal?.actorRole || principal?.role || fallback?.role || '');
+  const userId = String(
+    platformPrincipal?.actorId ||
+      principal?.userId ||
+      (fallback as { userId?: string; id?: string } | undefined)?.userId ||
+      (fallback as { id?: string } | undefined)?.id ||
+      ''
+  );
   const authenticated = Boolean(userId);
+  const isPlatformAdmin =
+    authenticated &&
+    (role === PLATFORM_ADMIN_ROLE || Boolean(platformPrincipal?.roles?.includes(PLATFORM_ADMIN_ROLE)));
+  const verifiedPermissions = Array.isArray(platformPrincipal?.permissions)
+    ? platformPrincipal.permissions
+    : Array.isArray(reqAny.authPrincipal?.permissions)
+      ? reqAny.authPrincipal.permissions
+      : isPlatformAdmin
+        ? ['platform.infrastructure.execute']
+        : [];
+  const mfaVerified = Boolean(
+    platformPrincipal?.mfaVerified === true || reqAny.authPrincipal?.mfaVerified === true
+  );
   return {
     authenticated,
     userId,
     role,
-    isPlatformAdmin: authenticated && role === PLATFORM_ADMIN_ROLE,
+    isPlatformAdmin,
+    mfaVerified,
+    grantedPermissions: verifiedPermissions,
     principal
   };
 }
@@ -1901,10 +1933,8 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
             role: caller.role,
             status: 'active',
             authenticated: caller.authenticated,
-            mfaVerified: req.body?.mfaVerified !== false,
-            grantedPermissions: Array.isArray(req.body?.grantedPermissions)
-              ? req.body.grantedPermissions.map(String)
-              : ['platform.infrastructure.execute']
+            mfaVerified: Boolean(caller.mfaVerified),
+            grantedPermissions: caller.grantedPermissions ? [...caller.grantedPermissions] : []
           },
           buildServiceAccount: typeof req.body?.buildServiceAccount === 'string' ? req.body.buildServiceAccount : undefined,
           buildConfigPathOverride: typeof req.body?.buildConfigPathOverride === 'string' ? req.body.buildConfigPathOverride : undefined,
@@ -2180,10 +2210,8 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
             role: caller.role,
             status: 'active',
             authenticated: caller.authenticated,
-            mfaVerified: req.body?.mfaVerified !== false,
-            grantedPermissions: Array.isArray(req.body?.grantedPermissions)
-              ? req.body.grantedPermissions.map(String)
-              : ['platform.infrastructure.execute']
+            mfaVerified: Boolean(caller.mfaVerified),
+            grantedPermissions: caller.grantedPermissions ? [...caller.grantedPermissions] : []
           },
           targetProjectId,
           targetRegion,
@@ -2311,8 +2339,8 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
             role: caller.role,
             status: 'active',
             authenticated: caller.authenticated,
-            mfaVerified: req.body?.mfaVerified !== false,
-            grantedPermissions: ['platform.infrastructure.execute']
+            mfaVerified: Boolean(caller.mfaVerified),
+            grantedPermissions: caller.grantedPermissions ? [...caller.grantedPermissions] : []
           },
           piamApprovalId: String(req.body?.piamApprovalId || ''),
           approverIdentity: String(req.body?.approverIdentity || ''),

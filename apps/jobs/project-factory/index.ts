@@ -43,6 +43,9 @@ import {
   type GovernedProjectProvisioningRequest,
   type GovernedProjectProvisioningResult
 } from '../../../server/csiime/projectProvisioningWorkflow';
+import {
+  verifyOrchestrationPayloadBinding
+} from '../../../server/csiime/jobOrchestrationContracts';
 import type { PiamVerificationAdapter } from '../../../server/piamVerificationAdapter';
 import {
   GoogleRuntimeTokenProvider,
@@ -79,8 +82,12 @@ const FORBIDDEN_BROAD_ROLES = new Set([
 
 export interface ProjectFactoryJobRequest {
   readonly workload?: string;
+  readonly expectedServiceAccount?: string;
   readonly provisioningRequestId?: string;
   readonly correlationId?: string;
+  readonly piamDecisionId?: string | null;
+  readonly piamEvidenceHash?: string | null;
+  readonly payloadBindingDigest?: string | null;
   readonly provisioningRequest: GovernedProjectProvisioningRequest;
   readonly resumeCheckpointId?: string;
 }
@@ -119,6 +126,39 @@ export function validateProjectFactoryRequest(
       'Project Factory request must include a valid provisioningRequest object.',
       2
     );
+  }
+  if (req.workload && req.workload.trim() !== 'curriculum-project-factory') {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      `Cross-job payload substitution blocked: payload workload '${req.workload}' does not match 'curriculum-project-factory'.`,
+      3
+    );
+  }
+  if (
+    req.expectedServiceAccount &&
+    req.expectedServiceAccount.trim().toLowerCase() !== expectedServiceAccount.trim().toLowerCase()
+  ) {
+    throw new InfraJobRuntimeError(
+      'JOB_IDENTITY_MISMATCH',
+      `Payload expectedServiceAccount '${req.expectedServiceAccount}' does not match runtime service account '${expectedServiceAccount}'.`,
+      2
+    );
+  }
+  if (req.payloadBindingDigest) {
+    try {
+      verifyOrchestrationPayloadBinding({
+        expectedWorkload: 'curriculum-project-factory',
+        expectedServiceAccount,
+        payload: req,
+        targetBinding: req.provisioningRequest.projectId
+      });
+    } catch (err: unknown) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        err instanceof Error ? err.message : 'Orchestration payload binding verification failed.',
+        3
+      );
+    }
   }
   const p = req.provisioningRequest;
   if (!p.idempotencyKey?.trim()) {

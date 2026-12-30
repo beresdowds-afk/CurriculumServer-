@@ -29,7 +29,11 @@ import type {
 } from '../../packages/shared-types/src/teachersSuite';
 import type { LanguageCapabilityRecord } from '../../packages/shared-types/src/multilingualCurriculum';
 
-const SESSION_STORAGE_KEY = 'cs_teachers_suite_f0_session_v1';
+const LEGACY_SESSION_STORAGE_KEY = 'cs_teachers_suite_f0_session_v1';
+
+// Held strictly in JS memory (never written to localStorage or sessionStorage);
+// server-issued HttpOnly cookie handles persistence across page reloads.
+let inMemorySessionToken = '';
 
 export interface TeachersSuiteWorkspaceBootstrap {
   csuid: string;
@@ -55,36 +59,31 @@ export class TeachersSuiteApiError extends Error {
 }
 
 export function getStoredSessionToken(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return window.sessionStorage.getItem(SESSION_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
+  return inMemorySessionToken;
 }
 
 export function storeSessionToken(token: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (token) {
-      window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
-    } else {
-      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  inMemorySessionToken = token ? String(token) : '';
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore restricted storage environments
     }
-  } catch {
-    // Ignore storage quota errors in private browsing modes
   }
 }
 
 /**
- * Clears all local Teacher's Suite session tokens, storage keys, and dynamic API caches on logout
+ * Clears all local Teacher's Suite session tokens, legacy storage keys, and dynamic API caches on logout
  * to prevent cross-user exposure on shared school or personal devices.
  */
 export async function wipeLocalTeachersSuiteState(): Promise<void> {
+  inMemorySessionToken = '';
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
-    window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
   } catch {
     // ignore
   }
@@ -108,7 +107,8 @@ async function apiRequest<T>(
 ): Promise<T> {
   const token = options?.token ?? getStoredSessionToken();
   const headers: Record<string, string> = {
-    Accept: 'application/json'
+    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest'
   };
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -120,6 +120,7 @@ async function apiRequest<T>(
   const response = await fetch(path, {
     method: options?.method || 'GET',
     headers,
+    credentials: 'include',
     cache: 'no-store',
     body: options?.body !== undefined ? JSON.stringify(options.body) : undefined
   });
@@ -172,15 +173,26 @@ export const teachersSuiteClient = {
     return res;
   },
 
-  async login(input: { email: string; password: string; deviceLabel?: string }): Promise<{
+  async login(input: {
+    email?: string;
+    password?: string;
+    trcnOnlyAttempt?: string;
+    deviceLabel?: string;
+  }): Promise<{
     identity: CsuidIdentityRecord;
     sessionToken: string;
+    session: TeacherSuiteSessionRecord;
+    hasPersonalWorkspace: boolean;
+    workspaceId: string | null;
     entitlement: TeacherSuiteEntitlementSnapshot;
     subscription: TeacherSuiteSubscriptionRecord | null;
   }> {
     const res = await apiRequest<{
       identity: CsuidIdentityRecord;
       sessionToken: string;
+      session: TeacherSuiteSessionRecord;
+      hasPersonalWorkspace: boolean;
+      workspaceId: string | null;
       entitlement: TeacherSuiteEntitlementSnapshot;
       subscription: TeacherSuiteSubscriptionRecord | null;
     }>('/api/v1/teachers-suite/auth/login', { method: 'POST', body: input, token: '' });
@@ -195,6 +207,30 @@ export const teachersSuiteClient = {
       // Proceed with local state wipe even if network is offline
     }
     await wipeLocalTeachersSuiteState();
+  },
+
+  async initiateRecovery(email: string): Promise<{ recoveryToken: string; expiresAt: string }> {
+    return apiRequest('/api/v1/teachers-suite/auth/recovery/initiate', {
+      method: 'POST',
+      body: { email },
+      token: ''
+    });
+  },
+
+  async completeRecovery(
+    recoveryToken: string,
+    newPassword: string
+  ): Promise<{ allExistingSessionsRevoked: boolean }> {
+    const res = await apiRequest<{ allExistingSessionsRevoked: boolean }>(
+      '/api/v1/teachers-suite/auth/recovery/complete',
+      {
+        method: 'POST',
+        body: { recoveryToken, newPassword },
+        token: ''
+      }
+    );
+    await wipeLocalTeachersSuiteState();
+    return res;
   },
 
   async activateSubscription(input: {
@@ -221,6 +257,13 @@ export const teachersSuiteClient = {
   async listSessions(): Promise<TeacherSuiteSessionRecord[]> {
     const res = await apiRequest<{ sessions: TeacherSuiteSessionRecord[] }>('/api/v1/teachers-suite/auth/sessions');
     return res.sessions;
+  },
+
+  async revokeSession(sessionId: string): Promise<{ revokedSessionId: string }> {
+    return apiRequest<{ revokedSessionId: string }>(
+      `/api/v1/teachers-suite/auth/sessions/${encodeURIComponent(sessionId)}/revoke`,
+      { method: 'POST' }
+    );
   },
 
   async revokeAllSessions(): Promise<{ revokedCount: number }> {
@@ -401,6 +444,7 @@ export const teachersSuiteClient = {
     const token = getStoredSessionToken();
     const response = await fetch(`/api/v1/teachers-suite/documents/${encodeURIComponent(documentId)}/download`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include',
       cache: 'no-store'
     });
     if (!response.ok) {

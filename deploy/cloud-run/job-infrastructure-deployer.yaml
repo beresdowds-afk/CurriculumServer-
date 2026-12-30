@@ -7,13 +7,15 @@
 # Engine:       server/csiime/gcpInfrastructureExecutionService.ts
 #
 # Strict workload scope & authorization governance:
-#   - Shared-platform infrastructure deployment responsibilities ONLY (`ownershipScope: shared_platform`).
-#   - Eligible non-destructive shared-platform operations execute through governed Cloud Build pipelines
-#     with independently verified automated PIAM authorization, SoD, resource-scope validation, and durable audit.
-#   - Destructive / privileged IAM operations retain mandatory independent human approval + recoveryStrategy.
-#   - Standalone school-instance provisioning (`tenant_dedicated`, `standalone_level_1`, `standalone_level_2`)
-#     is strictly FORBIDDEN on this workload and remains an explicit human-approval exception routed to
-#     `curriculum-project-factory`.
+#   - Shared-platform infrastructure deployment responsibilities ONLY (`ownershipScope: shared_platform`,
+#     independently verified via authoritative control-plane ownership records — never caller JSON alone).
+#   - Eligible shared-platform operations (including non-destructive, privileged, IAM/WIF, and destructive
+#     operations WITH declared `recoveryStrategy`) execute through governed Cloud Build pipelines with
+#     independently verified automated PIAM authorization, SoD, resource-scope validation, and durable audit.
+#   - Destructive shared-platform operations without a declared `recoveryStrategy` or independent PIAM fail closed.
+#   - Standalone school-instance provisioning (`standalone_school`, `tenant_dedicated`, `standalone_level_1`,
+#     `standalone_level_2`) is strictly FORBIDDEN on this workload and remains an explicit mandatory independent
+#     human-approval + SoD exception routed exclusively to `curriculum-project-factory`.
 #   - `maxRetries: 0` is intentional: infrastructure mutations are never blindly retried by Cloud Run;
 #     retries require checkpoint inspection and idempotency reconciliation.
 #   - Internal execution deadline (`JOB_INTERNAL_TIMEOUT_MS=1740000`) stops cleanly 60s before Cloud Run `timeoutSeconds: 1800`.

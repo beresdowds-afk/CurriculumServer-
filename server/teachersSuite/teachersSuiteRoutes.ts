@@ -52,22 +52,80 @@ export function createTeachersSuiteRuntime(options?: {
   return { f0Identity, curriculumResolver, contentService };
 }
 
-function extractSessionToken(req: Request): string {
-  const auth = req.headers.authorization;
-  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
-    return auth.slice(7).trim();
+const TEACHER_SESSION_COOKIE_NAME = 'cs_f0_ts_session';
+const TEACHER_SESSION_COOKIE_MAX_AGE_SECONDS = 12 * 60 * 60;
+
+function isSecureCookieRequest(req: Request): boolean {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return Boolean(req.secure || forwardedProto.includes('https') || process.env.NODE_ENV === 'production');
+}
+
+function appendSetCookieHeader(res: Response, cookieValue: string): void {
+  const existing = res.getHeader('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', cookieValue);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookieValue]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), cookieValue]);
   }
+}
+
+function setTeacherSessionCookie(req: Request, res: Response, sessionToken: string): void {
+  const attrs = [
+    `${TEACHER_SESSION_COOKIE_NAME}=${encodeURIComponent(sessionToken)}`,
+    'Path=/api/v1',
+    'HttpOnly',
+    `Max-Age=${TEACHER_SESSION_COOKIE_MAX_AGE_SECONDS}`
+  ];
+  if (isSecureCookieRequest(req)) {
+    attrs.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  appendSetCookieHeader(res, attrs.join('; '));
+}
+
+function clearTeacherSessionCookie(req: Request, res: Response): void {
+  const attrs = [
+    `${TEACHER_SESSION_COOKIE_NAME}=`,
+    'Path=/api/v1',
+    'HttpOnly',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT'
+  ];
+  if (isSecureCookieRequest(req)) {
+    attrs.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  appendSetCookieHeader(res, attrs.join('; '));
+}
+
+function readCookieSessionToken(req: Request): string {
   const cookieHeader = req.headers.cookie;
   if (typeof cookieHeader === 'string') {
     const match = cookieHeader
       .split(';')
       .map(p => p.trim())
-      .find(p => p.startsWith('cs_f0_ts_session='));
+      .find(p => p.startsWith(`${TEACHER_SESSION_COOKIE_NAME}=`));
     if (match) {
-      return decodeURIComponent(match.slice('cs_f0_ts_session='.length));
+      try {
+        return decodeURIComponent(match.slice(`${TEACHER_SESSION_COOKIE_NAME}=`.length));
+      } catch {
+        return '';
+      }
     }
   }
   return '';
+}
+
+function extractSessionToken(req: Request): string {
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return readCookieSessionToken(req);
 }
 
 function readTamperProbes(req: Request): {
@@ -123,9 +181,40 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
   const { f0Identity, curriculumResolver, contentService } = runtime;
 
   // Never allow caching of authenticated Teacher's Suite API responses
-  router.use((_req, res, next) => {
+  // and guard cookie-authenticated mutations against cross-site request forgery.
+  router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store, private');
     res.setHeader('Pragma', 'no-cache');
+
+    const method = req.method.toUpperCase();
+    const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+    const hasBearer =
+      typeof req.headers.authorization === 'string' &&
+      req.headers.authorization.toLowerCase().startsWith('bearer ');
+    const hasCookieSession = Boolean(readCookieSessionToken(req));
+
+    if (isMutating && hasCookieSession && !hasBearer) {
+      const requestedWith = String(req.headers['x-requested-with'] || '');
+      const originHeader = String(req.headers.origin || '');
+      const hostHeader = String(req.headers.host || '');
+      let sameOrigin = false;
+      if (originHeader && hostHeader) {
+        try {
+          sameOrigin = new URL(originHeader).host.toLowerCase() === hostHeader.toLowerCase();
+        } catch {
+          sameOrigin = false;
+        }
+      }
+      if (requestedWith !== 'XMLHttpRequest' && !sameOrigin) {
+        res.status(403).json({
+          success: false,
+          code: 'F0_CSRF_CHECK_FAILED',
+          error: 'Cross-site state-changing request rejected.'
+        });
+        return;
+      }
+    }
+
     next();
   });
 
@@ -174,6 +263,7 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
         ipAddress: req.ip || null,
         userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null
       });
+      setTeacherSessionCookie(req, res, auth.sessionToken);
       res.status(201).json({
         success: true,
         identity: auth.identity,
@@ -199,6 +289,7 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
         userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null
       });
       const { entitlement, subscription } = f0Identity.evaluateSubscriptionEntitlement(auth.identity.csuid);
+      setTeacherSessionCookie(req, res, auth.sessionToken);
       res.json({
         success: true,
         identity: auth.identity,
@@ -220,8 +311,10 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
       if (token) {
         f0Identity.revokeSession(token, 'Explicit teacher sign-out');
       }
+      clearTeacherSessionCookie(req, res);
       res.json({ success: true, clearedLocalStateRequired: true });
     } catch (err) {
+      clearTeacherSessionCookie(req, res);
       handleError(res, err);
     }
   });
@@ -242,6 +335,7 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
       const sessions = f0Identity.listActiveSessions(token);
       const csuid = sessions[0]?.csuid;
       const revokedCount = csuid ? f0Identity.revokeAllSessionsForCsuid(csuid, 'Owner revoked all active devices') : 0;
+      clearTeacherSessionCookie(req, res);
       res.json({ success: true, revokedCount });
     } catch (err) {
       handleError(res, err);
@@ -275,6 +369,7 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
   router.post('/teachers-suite/auth/recovery/complete', (req, res) => {
     try {
       f0Identity.completeAccountRecovery(String(req.body?.recoveryToken || ''), String(req.body?.newPassword || ''));
+      clearTeacherSessionCookie(req, res);
       res.json({ success: true, allExistingSessionsRevoked: true });
     } catch (err) {
       handleError(res, err);
