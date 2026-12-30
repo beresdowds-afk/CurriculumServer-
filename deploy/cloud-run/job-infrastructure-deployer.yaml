@@ -1,16 +1,22 @@
-# STATUS: PENDING IMAGE BUILD, DIGEST PIN & HUMAN APPROVAL
+# STATUS: PENDING IMAGE BUILD & IMMUTABLE DIGEST PIN (TEMPLATE VALID)
 # Standalone Cloud Run Job — curriculum-infrastructure-deployer (Independent Workload)
 # Runtime SA:  infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
-# Deployer SA: infra-deployer-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Deployer SA: infra-deployer-deployer@curious-subject-477114-e4.iam.gserviceaccount.com (pipeline build SA: curriculum-ci-deployer)
 # Build Config: deploy/cloud-build/build-curriculum-infrastructure-deployer.cloudbuild.yaml
 # Dockerfile:   apps/jobs/infrastructure-deployer/Dockerfile
 # Engine:       server/csiime/gcpInfrastructureExecutionService.ts
 #
-# Strict workload scope & human-approval invariant:
-#   - Shared-platform infrastructure deployment responsibilities ONLY.
-#   - MUST NEVER apply the standalone school-instance human-approval exception to this workload;
-#     every mutating operation requires explicit human approval, SoD, and independent PIAM verification.
-#   - Never uses mutable image tags, never embeds secrets, never uses default Compute Engine / curriculum-ci-deployer / vertex-express SAs.
+# Strict workload scope & authorization governance:
+#   - Shared-platform infrastructure deployment responsibilities ONLY (`ownershipScope: shared_platform`).
+#   - Eligible non-destructive shared-platform operations execute through governed Cloud Build pipelines
+#     with independently verified automated PIAM authorization, SoD, resource-scope validation, and durable audit.
+#   - Destructive / privileged IAM operations retain mandatory independent human approval + recoveryStrategy.
+#   - Standalone school-instance provisioning (`tenant_dedicated`, `standalone_level_1`, `standalone_level_2`)
+#     is strictly FORBIDDEN on this workload and remains an explicit human-approval exception routed to
+#     `curriculum-project-factory`.
+#   - `maxRetries: 0` is intentional: infrastructure mutations are never blindly retried by Cloud Run;
+#     retries require checkpoint inspection and idempotency reconciliation.
+#   - Internal execution deadline (`JOB_INTERNAL_TIMEOUT_MS=1740000`) stops cleanly 60s before Cloud Run `timeoutSeconds: 1800`.
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:
@@ -50,19 +56,31 @@ spec:
                   value: europe-west1
                 - name: JOB_EXECUTION_IDENTITY
                   value: infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
-                - name: JOB_TIMEOUT_SECONDS
-                  value: '1740'
+                - name: JOB_INTERNAL_TIMEOUT_MS
+                  value: '1740000'
+                - name: PGSSLMODE
+                  value: verify-full
                 - name: DATABASE_URL
                   valueFrom:
                     secretKeyRef:
-                      name: curriculum-control-plane-database-url
+                      name: curriculum-postgres-runtime-url
                       key: latest
                 - name: CONTROL_PLANE_SECRET
                   valueFrom:
                     secretKeyRef:
                       name: curriculum-control-plane-secret
                       key: latest
+                - name: CSIIME_PIAM_VERIFY_ENDPOINT
+                  valueFrom:
+                    secretKeyRef:
+                      name: curriculum-csiime-piam-verify-endpoint
+                      key: latest
+                - name: CSIIME_PIAM_API_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: curriculum-csiime-piam-api-token
+                      key: latest
                 # Required governed runtime overrides supplied per execution:
                 #   INFRASTRUCTURE_DEPLOYER_REQUEST_JSON
-                #   PIAM_VERIFICATION_URL
-                #   PIAM_VERIFICATION_AUDIENCE
+                #   JOB_CORRELATION_ID
+                #   PROVISIONING_REQUEST_ID

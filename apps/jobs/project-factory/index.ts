@@ -9,6 +9,9 @@
  *     (`server/csiime/projectProvisioningWorkflow.ts`) via `CsIimeOperationDispatcher`,
  *     `CsIimeAuthorizationGovernance`, `PostgresCsIimeLedgerRepository`, and
  *     keyless Google Cloud REST adapters (`CsIimeGcpResourceAdapterRegistry`).
+ *   - Standalone school-instance provisioning (`tenant_dedicated`) strictly retains
+ *     mandatory independent human approval, separation of duties
+ *     (`requestedBy !== humanApprover`), and independent PIAM verification.
  *   - Supports checkpoint-based idempotent resume (`resumeCheckpointId`) and reports
  *     explicit `compensationPlan` on partial failure without fabricating completion.
  *
@@ -30,7 +33,6 @@ import {
   GcpRestTransport
 } from '../../../server/csiime/gcpResourceAdapters';
 import {
-  PostgresCsIimeLedgerRepository,
   type CsIimeLedgerStore
 } from '../../../server/csiime/ledgerRepository';
 import {
@@ -41,23 +43,23 @@ import {
   type GovernedProjectProvisioningRequest,
   type GovernedProjectProvisioningResult
 } from '../../../server/csiime/projectProvisioningWorkflow';
-import {
-  createProductionPiamVerificationAdapter,
-  type PiamVerificationAdapter
-} from '../../../server/piamVerificationAdapter';
+import type { PiamVerificationAdapter } from '../../../server/piamVerificationAdapter';
 import {
   GoogleRuntimeTokenProvider,
   type RuntimeTokenProvider
 } from '../../../server/security/googleRuntimeAuth';
 import type { VerifiedTenantPrincipal } from '../../../server/db/tenantContext';
 import {
+  attestCloudRunRuntimeIdentity,
   createDurableJobPostgresContext,
   createStructuredJobLogger,
   InfraJobRuntimeError,
   parseJsonEnv,
+  resolveJobPiamAdapter,
   runInfraJobCli,
   validateInfraJobBaseConfig,
-  type JobLogger
+  type JobLogger,
+  type RuntimeIdentityAttestor
 } from '../shared/jobRuntime';
 
 const PROJECT_FACTORY_FORBIDDEN_RESOURCE_KINDS = new Set([
@@ -67,7 +69,18 @@ const PROJECT_FACTORY_FORBIDDEN_RESOURCE_KINDS = new Set([
   'school_payment_runtime'
 ]);
 
+const FORBIDDEN_BROAD_ROLES = new Set([
+  'roles/owner',
+  'roles/editor',
+  'roles/iam.securityAdmin',
+  'roles/resourcemanager.organizationAdmin',
+  'roles/billing.admin'
+]);
+
 export interface ProjectFactoryJobRequest {
+  readonly workload?: string;
+  readonly provisioningRequestId?: string;
+  readonly correlationId?: string;
   readonly provisioningRequest: GovernedProjectProvisioningRequest;
   readonly resumeCheckpointId?: string;
 }
@@ -88,175 +101,199 @@ export interface ProjectFactoryJobResult {
 
 export interface ProjectFactoryJobDependencies {
   readonly ledger?: CsIimeLedgerStore;
-  readonly verifiedPrincipal?: VerifiedTenantPrincipal;
-  readonly piamVerifier?: PiamVerificationAdapter;
-  readonly gcpTransport?: GcpRestTransport;
+  readonly piamVerificationAdapter?: PiamVerificationAdapter;
   readonly tokenProvider?: RuntimeTokenProvider;
   readonly workflow?: CsIimeGovernedProjectProvisioningWorkflow;
+  readonly principal?: VerifiedTenantPrincipal;
+  readonly identityAttestor?: RuntimeIdentityAttestor;
   readonly logger?: JobLogger;
 }
 
-/**
- * Contract validator retained for compatibility with CS-IIME orchestration governance tests.
- */
-export function runProjectFactoryJobContract(envelope: SpecialistJobExecutionEnvelope) {
-  if (envelope.jobKind !== 'project-factory') {
-    throw new Error(`Project Factory entrypoint rejected mismatched jobKind '${envelope.jobKind}'.`);
-  }
-  const validated = validateSpecialistJobExecutionEnvelope(envelope);
-  return {
-    status: envelope.liveMutationEnabled ? 'ready_for_approved_execution' : 'validated_dry_run',
-    jobKind: 'project-factory' as const,
-    executionId: envelope.executionId,
-    engineModule: validated.contract.engineModule,
-    serviceAccount: validated.contract.serviceAccount
-  };
-}
-
-function assertProjectFactoryRequestScope(payload: ProjectFactoryJobRequest): void {
-  const req = payload.provisioningRequest;
-  if (!req || typeof req !== 'object') {
+export function validateProjectFactoryRequest(
+  req: ProjectFactoryJobRequest,
+  expectedServiceAccount: string
+): void {
+  if (!req || typeof req !== 'object' || !req.provisioningRequest || typeof req.provisioningRequest !== 'object') {
     throw new InfraJobRuntimeError(
-      'JOB_CONFIG_INVALID',
-      'PROJECT_FACTORY_REQUEST_JSON.provisioningRequest is required.'
+      'JOB_REQUEST_INVALID',
+      'Project Factory request must include a valid provisioningRequest object.',
+      2
     );
   }
-  if (!req.projectId?.trim() || !req.idempotencyKey?.trim()) {
-    throw new InfraJobRuntimeError(
-      'JOB_CONFIG_INVALID',
-      'PROJECT_FACTORY_REQUEST_JSON.provisioningRequest requires projectId and idempotencyKey.'
-    );
+  const p = req.provisioningRequest;
+  if (!p.idempotencyKey?.trim()) {
+    throw new InfraJobRuntimeError('JOB_REQUEST_INVALID', 'provisioningRequest.idempotencyKey is required.', 2);
   }
-  if (!req.requestedBy?.trim() || !req.humanApprover?.trim() || !req.piamApprovalId?.trim()) {
-    throw new InfraJobRuntimeError(
-      'JOB_HUMAN_APPROVAL_REQUIRED',
-      'curriculum-project-factory requires requestedBy, distinct humanApprover, and piamApprovalId.'
-    );
+  if (!p.projectId?.trim()) {
+    throw new InfraJobRuntimeError('JOB_REQUEST_INVALID', 'provisioningRequest.projectId is required.', 2);
   }
-  if (req.requestedBy.trim().toLowerCase() === req.humanApprover.trim().toLowerCase()) {
+  if (!p.organizationOrFolder?.trim() || !p.billingAccountId?.trim()) {
     throw new InfraJobRuntimeError(
-      'JOB_HUMAN_APPROVAL_REQUIRED',
-      'Separation-of-duties violation: requestedBy and humanApprover must be distinct identities.'
+      'JOB_REQUEST_INVALID',
+      'provisioningRequest.organizationOrFolder and billingAccountId are required.',
+      2
     );
   }
 
-  for (const res of req.bootstrapResources ?? []) {
-    const resourceType = String((res as { kind?: unknown }).kind ?? '').toLowerCase();
-    if (PROJECT_FACTORY_FORBIDDEN_RESOURCE_KINDS.has(resourceType)) {
+  // Standalone school-instance provisioning (`tenant_dedicated`) and new GCP project
+  // creation ALWAYS retain mandatory independent human approval + SoD + PIAM approval ID.
+  if (p.ownershipScope === 'tenant_dedicated' && (!p.tenantId?.trim() || !p.schoolId?.trim())) {
+    throw new InfraJobRuntimeError(
+      'JOB_REQUEST_INVALID',
+      'Standalone school project provisioning (ownershipScope=tenant_dedicated) requires both tenantId and schoolId.',
+      2
+    );
+  }
+
+  if (!p.requestedBy?.trim() || !p.humanApprover?.trim()) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      'provisioningRequest.requestedBy and distinct humanApprover are required.',
+      3
+    );
+  }
+  if (p.requestedBy.trim().toLowerCase() === p.humanApprover.trim().toLowerCase()) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      'Separation of duties violation: requestedBy and humanApprover must be distinct identities.',
+      3
+    );
+  }
+  if (!p.piamApprovalId?.trim()) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      'provisioningRequest.piamApprovalId is required for governed project provisioning.',
+      3
+    );
+  }
+  if (
+    p.executionIdentity?.trim() &&
+    p.executionIdentity.trim().toLowerCase() !== expectedServiceAccount.trim().toLowerCase()
+  ) {
+    throw new InfraJobRuntimeError(
+      'JOB_IDENTITY_MISMATCH',
+      `provisioningRequest.executionIdentity '${p.executionIdentity}' does not match canonical Project Factory SA '${expectedServiceAccount}'.`,
+      2
+    );
+  }
+
+  // Reject broad forbidden IAM roles in bootstrap bindings
+  for (const binding of p.iamBindings ?? []) {
+    if (FORBIDDEN_BROAD_ROLES.has((binding.role || '').trim())) {
       throw new InfraJobRuntimeError(
-        'JOB_SCOPE_VIOLATION',
-        `Resource kind '${resourceType}' is outside curriculum-project-factory scope.`
+        'JOB_AUTHORIZATION_DENIED',
+        `Forbidden broad IAM role '${binding.role}' cannot be provisioned by curriculum-project-factory.`,
+        3
+      );
+    }
+  }
+
+  // Reject cross-domain bootstrap resources (DNS / payments)
+  for (const res of p.bootstrapResources ?? []) {
+    if (PROJECT_FACTORY_FORBIDDEN_RESOURCE_KINDS.has(String((res as { kind?: string }).kind || ''))) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        `Resource kind '${String((res as { kind?: string }).kind)}' is prohibited inside curriculum-project-factory.`,
+        3
       );
     }
   }
 }
 
 export async function executeProjectFactoryJob(
-  env: NodeJS.ProcessEnv,
-  deps: ProjectFactoryJobDependencies = {},
-  signal?: AbortSignal
+  req: ProjectFactoryJobRequest,
+  env: NodeJS.ProcessEnv = process.env,
+  deps: ProjectFactoryJobDependencies = {}
 ): Promise<ProjectFactoryJobResult> {
-  const base = validateInfraJobBaseConfig('project-factory', env, [
-    'GOOGLE_CLOUD_DNS_MANAGED_ZONE',
-    'CLOUDFLARE_API_TOKEN'
-  ]);
-  const logger = deps.logger ?? createStructuredJobLogger(base.jobName, base.executionId);
-  const payload = parseJsonEnv<ProjectFactoryJobRequest>(env, 'PROJECT_FACTORY_REQUEST_JSON');
+  const config = validateInfraJobBaseConfig('project-factory', env);
+  const logger = deps.logger ?? createStructuredJobLogger(config.jobName, config.executionId);
 
-  assertProjectFactoryRequestScope(payload);
+  // Cryptographically attest Cloud Run runtime identity in production
+  await attestCloudRunRuntimeIdentity('project-factory', env, {
+    identityAttestor: deps.identityAttestor
+  });
 
-  if (signal?.aborted) {
-    throw new InfraJobRuntimeError(
-      'JOB_SIGNAL_ABORTED',
-      'Project factory job aborted before execution.',
-      143
+  if (env.SPECIALIST_JOB_ENVELOPE_JSON?.trim()) {
+    const envelope = parseJsonEnv<SpecialistJobExecutionEnvelope & Record<string, unknown>>(
+      env,
+      'SPECIALIST_JOB_ENVELOPE_JSON',
+      config.jobName
     );
+    validateSpecialistJobExecutionEnvelope(envelope);
   }
 
-  let closeDb: (() => Promise<void>) | null = null;
+  validateProjectFactoryRequest(req, config.serviceAccount);
+
+  let closePostgres: (() => Promise<void>) | null = null;
+  let ledger: CsIimeLedgerStore;
+  let principal: VerifiedTenantPrincipal | undefined = deps.principal;
+
+  if (deps.ledger) {
+    ledger = deps.ledger;
+  } else {
+    const pgCtx = createDurableJobPostgresContext(config.jobName, env, config.serviceAccount);
+    closePostgres = pgCtx.close;
+    ledger = pgCtx.ledger;
+    principal = principal ?? pgCtx.principal;
+  }
+
   try {
     let workflow = deps.workflow;
-    let verifiedPrincipal = deps.verifiedPrincipal;
-
     if (!workflow) {
-      let ledger = deps.ledger;
-      if (!ledger) {
-        if (base.isProduction) {
-          const dbCtx = createDurableJobPostgresContext(env, base.runtimeServiceAccount);
-          closeDb = dbCtx.close;
-          ledger = new PostgresCsIimeLedgerRepository(dbCtx.pool);
-          verifiedPrincipal = verifiedPrincipal ?? dbCtx.principal;
-        } else {
-          throw new InfraJobRuntimeError(
-            'JOB_DURABLE_LEDGER_REQUIRED',
-            'DATABASE_URL and CONTROL_PLANE_SECRET (or an injected test ledger) are required for curriculum-project-factory.'
-          );
-        }
-      }
-
-      let piamVerifier = deps.piamVerifier;
-      if (!piamVerifier) {
-        const piamUrl = env.PIAM_VERIFICATION_URL?.trim();
-        const piamAudience = env.PIAM_VERIFICATION_AUDIENCE?.trim();
-        if (!piamUrl || !piamAudience) {
-          throw new InfraJobRuntimeError(
-            'JOB_PIAM_CONFIG_REQUIRED',
-            'PIAM_VERIFICATION_URL and PIAM_VERIFICATION_AUDIENCE are required for independent PIAM verification.'
-          );
-        }
-        piamVerifier = createProductionPiamVerificationAdapter({
-          endpointUrl: piamUrl,
-          audience: piamAudience
-        });
-      }
-
-      const authGovernance = new CsIimeAuthorizationGovernance(ledger, {
-        piamAdapter: piamVerifier
+      const piamVerificationAdapter = resolveJobPiamAdapter(
+        config.jobName,
+        env,
+        deps.piamVerificationAdapter
+      );
+      const tokenProvider = deps.tokenProvider ?? new GoogleRuntimeTokenProvider();
+      const transport = new GcpRestTransport({
+        tokenProvider: () => tokenProvider.getAccessToken()
       });
-
-      const transport =
-        deps.gcpTransport ??
-        new GcpRestTransport({
-          tokenProvider: async () => {
-            const tokenProvider = deps.tokenProvider ?? new GoogleRuntimeTokenProvider();
-            return tokenProvider.getAccessToken();
-          }
-        });
-
-      const gcpAdapters = new CsIimeGcpResourceAdapterRegistry(transport);
-      const dispatcher = new CsIimeOperationDispatcher(ledger, authGovernance, gcpAdapters);
-
+      const adapters = new CsIimeGcpResourceAdapterRegistry(transport);
+      const governance = new CsIimeAuthorizationGovernance(ledger, {
+        piamAdapter: piamVerificationAdapter
+      });
+      const dispatcher = new CsIimeOperationDispatcher(ledger, governance, adapters);
       workflow = new CsIimeGovernedProjectProvisioningWorkflow(dispatcher);
     }
 
-    const request: GovernedProjectProvisioningRequest = {
-      ...payload.provisioningRequest,
-      executionIdentity:
-        payload.provisioningRequest.executionIdentity || base.runtimeIdentityShortName
-    };
+    const existingCheckpoint = req.resumeCheckpointId?.trim()
+      ? await ledger.getExecutionCheckpoint(req.resumeCheckpointId.trim(), principal)
+      : null;
 
-    logger.info('project_factory_workflow_starting', {
-      targetProjectId: request.projectId,
-      region: request.region,
-      ownershipScope: request.ownershipScope,
-      resumeCheckpointId: payload.resumeCheckpointId ?? null
+    if (req.resumeCheckpointId?.trim() && !existingCheckpoint) {
+      throw new InfraJobRuntimeError(
+        'JOB_REQUEST_INVALID',
+        `Requested resumeCheckpointId '${req.resumeCheckpointId}' was not found in the durable execution ledger.`,
+        2
+      );
+    }
+
+    logger.info('project_factory.workflow_start', {
+      projectId: req.provisioningRequest.projectId,
+      region: req.provisioningRequest.region,
+      ownershipScope: req.provisioningRequest.ownershipScope,
+      resumingCheckpointId: existingCheckpoint?.checkpointId ?? null
     });
 
-    const result = payload.resumeCheckpointId
-      ? await workflow.resumeProvisioning(payload.resumeCheckpointId, request, verifiedPrincipal)
-      : await workflow.execute(request, verifiedPrincipal);
+    const result = await workflow.execute(
+      {
+        ...req.provisioningRequest,
+        executionIdentity: config.serviceAccount
+      },
+      principal,
+      existingCheckpoint ? { existingCheckpoint } : undefined
+    );
 
     if (result.status !== 'COMPLETED') {
       throw new InfraJobRuntimeError(
-        'JOB_PARTIAL_FAILURE',
-        `Project provisioning workflow for '${result.projectId}' ended in status '${result.status}' (${result.completedStepCount}/${result.totalSteps} steps completed).`,
+        'JOB_EXECUTION_FAILED',
+        `Project provisioning workflow '${result.workflowExecutionId}' ended in state '${result.status}' (${result.completedStepCount}/${result.totalSteps} steps).`,
         1,
         {
           workflowExecutionId: result.workflowExecutionId,
           checkpointId: result.checkpoint.checkpointId,
           status: result.status,
-          completedStepCount: result.completedStepCount,
-          totalSteps: result.totalSteps,
           compensationPlan: result.compensationPlan
         }
       );
@@ -264,8 +301,8 @@ export async function executeProjectFactoryJob(
 
     return {
       jobName: 'curriculum-project-factory',
-      executionId: base.executionId,
-      serviceAccount: base.runtimeServiceAccount,
+      executionId: config.executionId,
+      serviceAccount: config.serviceAccount,
       workflowExecutionId: result.workflowExecutionId,
       projectId: result.projectId,
       region: result.region,
@@ -276,23 +313,40 @@ export async function executeProjectFactoryJob(
       infrastructureReadinessSummary: result.infrastructureReadinessSummary
     };
   } finally {
-    if (closeDb) {
-      await closeDb();
+    if (closePostgres) {
+      await closePostgres();
     }
   }
 }
 
-const isDirectExecution =
-  typeof process.argv[1] === 'string' &&
-  (process.argv[1].endsWith('project-factory/index.ts') ||
-    process.argv[1].endsWith('curriculum-project-factory.cjs'));
-
-if (isDirectExecution) {
-  runInfraJobCli('project-factory', (env, signal, logger) =>
-    executeProjectFactoryJob(env, { logger }, signal)
-  ).then((code) => {
-    process.exitCode = code;
-  });
+export async function runProjectFactoryJobFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: ProjectFactoryJobDependencies = {}
+): Promise<ProjectFactoryJobResult> {
+  const req = parseJsonEnv<ProjectFactoryJobRequest & Record<string, unknown>>(
+    env,
+    'PROJECT_FACTORY_REQUEST_JSON',
+    SPECIALIST_JOB_CONTRACTS['project-factory'].jobName
+  );
+  return executeProjectFactoryJob(req, env, deps);
 }
 
-export { SPECIALIST_JOB_CONTRACTS };
+/** Exported contract validator for tests & governance checks. */
+export function runProjectFactoryJobContract(envelope: SpecialistJobExecutionEnvelope) {
+  return validateSpecialistJobExecutionEnvelope(envelope).contract;
+}
+
+function isCliEntrypoint(): boolean {
+  const entry = process.argv[1] || '';
+  return (
+    entry.endsWith('curriculum-project-factory.cjs') ||
+    entry.endsWith('apps/jobs/project-factory/index.ts') ||
+    entry.endsWith('apps/jobs/project-factory/index.js')
+  );
+}
+
+if (isCliEntrypoint()) {
+  void runInfraJobCli('curriculum-project-factory', async (logger) => {
+    return runProjectFactoryJobFromEnv(process.env, { logger });
+  });
+}

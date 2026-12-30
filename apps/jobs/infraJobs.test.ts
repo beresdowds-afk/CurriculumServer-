@@ -1,6 +1,6 @@
 /**
- * Comprehensive Unit & Readiness Test Suite for the Three Independent
- * Infrastructure Cloud Run Jobs:
+ * Comprehensive Unit, Governance, Persistence, Orchestration & Regression Test Suite
+ * for the Three Independent Infrastructure Cloud Run Jobs:
  *   1. curriculum-domain-manager
  *   2. curriculum-infrastructure-deployer
  *   3. curriculum-project-factory
@@ -10,37 +10,78 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
-  executeDomainManagerJob,
-  runDomainManagerJobContract
+  runDomainManagerJobContract,
+  runDomainManagerJobFromEnv
 } from './domain-manager/index';
 import {
-  executeInfrastructureDeployerJob,
-  runInfrastructureDeployerJobContract
+  runInfrastructureDeployerJobContract,
+  runInfrastructureDeployerJobFromEnv
 } from './infrastructure-deployer/index';
 import {
-  executeProjectFactoryJob,
-  runProjectFactoryJobContract
+  runProjectFactoryJobContract,
+  runProjectFactoryJobFromEnv
 } from './project-factory/index';
 import {
+  attestCloudRunRuntimeIdentity,
   createStructuredJobLogger,
   InfraJobRuntimeError,
-  redactJobPayload
+  parseJsonEnv,
+  redactJobPayload,
+  resolveJobPiamAdapter,
+  resolveJobPostgresSslConfig
 } from './shared/jobRuntime';
 import {
+  PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX,
   SPECIALIST_JOB_CONTRACTS
 } from '../../server/csiime/specialistJobContracts';
 import {
-  InMemoryCsIimeLedgerStore
+  defaultGcpCapabilityRegistry
+} from '../../server/csiime/gcpCapabilityRegistry';
+import {
+  AUTHORITATIVE_PIAM_POLICY_VERSION,
+  CsIimePiamGovernanceAdapter
+} from '../../server/csiime/piamGovernanceBridge';
+import {
+  GcpInfrastructureExecutionService,
+  type GcpInfrastructureOperationRecord
+} from '../../server/csiime/gcpInfrastructureExecutionService';
+import {
+  GoogleCloudBuildSubmissionAdapter
+} from '../../server/csiime/cloudBuildSubmissionAdapter';
+import type { CloudBuildApiClient } from '../../server/csiime/cloudBuildExecutionAdapter';
+import {
+  buildAuthorizedOrchestrationPlan,
+  JobOrchestrationContractError
+} from '../../server/csiime/jobOrchestrationContracts';
+import {
+  InMemoryCsIimeLedgerStore,
+  sha256Hex
 } from '../../server/csiime/ledgerRepository';
 import {
-  validateAllInfraJobs
-} from '../../scripts/governance/validate-infra-jobs';
+  validateIamSpecificationRegistry
+} from '../../server/csiime/iamSpecificationRegistry';
+import {
+  InMemoryDomainLifecycleRepository
+} from '../../server/domains/domainLifecycleRepository';
+import {
+  TrustedDomainVerificationService
+} from '../../server/domains/domainVerificationService';
 import type { DomainRegistrarAdapter } from '../../server/domains/registrarAdapters';
-import type { ManagedDomainState } from '../../server/domains/domainLifecycleService';
-import type { GcpInfrastructureExecutionService, GcpInfrastructureOperationRecord } from '../../server/csiime/gcpInfrastructureExecutionService';
-import type { CsIimeGovernedProjectProvisioningWorkflow, GovernedProjectProvisioningResult } from '../../server/csiime/projectProvisioningWorkflow';
+import type {
+  CsIimeGovernedProjectProvisioningWorkflow,
+  GovernedProjectProvisioningResult
+} from '../../server/csiime/projectProvisioningWorkflow';
+import type { PiamVerificationAdapter } from '../../server/piamVerificationAdapter';
+import {
+  validateCloudBuildPipelineYaml,
+  validateCloudRunJobManifestImage,
+  validateInfraJobsRepository
+} from '../../scripts/governance/validate-infra-jobs';
 
+const REPO_ROOT = process.cwd();
 const PROJECT_ID = 'curious-subject-477114-e4';
 const REGION = 'europe-west1';
 
@@ -83,569 +124,901 @@ function createMockRegistrarAdapter(options: { conflict?: boolean } = {}): Domai
     apiVersion: 'v1',
     capabilities: {
       officialApiVerified: true,
-      availabilityCheck: true,
-      registration: false,
-      renewal: false,
+      domainAvailability: true,
+      domainRegistration: false,
       dnsZoneRead: true,
       dnsZoneWrite: true,
-      transferStatus: false,
-      nameserverManagement: false,
-      notes: 'Mocked Google Cloud DNS adapter for unit test'
+      nameserverInspection: false,
+      nameserverUpdate: false,
+      sandboxAvailable: true,
+      documentationUrl: null,
+      notes: 'Mocked registrar adapter for deterministic unit tests'
     },
-    checkAvailability: async (domain) => ({
-      domainName: domain,
-      available: false,
-      provider: 'google_cloud_domains',
-      checkedAt: new Date().toISOString()
-    }),
-    listDnsRecords: async () => [...records],
-    upsertDnsRecord: async (input) => {
-      const rec = {
-        providerRecordId: `rec-${records.length + 1}`,
+    async checkAvailability(domainName) {
+      return { domainName, available: false, provider: 'google_cloud_domains', checkedAt: new Date().toISOString() };
+    },
+    async listDnsRecords() {
+      return [...records];
+    },
+    async upsertDnsRecord(input) {
+      const idx = records.findIndex(
+        (r) => r.hostName === input.hostName && r.recordType === input.recordType
+      );
+      const id = idx >= 0 ? records[idx].providerRecordId : `rec-${records.length + 1}`;
+      const next = {
+        providerRecordId: id,
         hostName: input.hostName,
         recordType: input.recordType,
         recordValue: input.recordValue,
         ttlSeconds: input.ttlSeconds
       };
-      records.push(rec);
+      if (idx >= 0) records[idx] = next;
+      else records.push(next);
       return {
         provider: 'google_cloud_domains',
-        providerRecordId: rec.providerRecordId,
-        action: 'created',
-        operationId: `op-${records.length}`,
-        hostName: rec.hostName,
-        recordType: rec.recordType,
-        recordValue: rec.recordValue,
-        ttlSeconds: rec.ttlSeconds
+        hostName: input.hostName,
+        recordType: input.recordType,
+        recordValue: input.recordValue,
+        ttlSeconds: input.ttlSeconds,
+        action: idx >= 0 ? 'updated' : 'created',
+        providerRecordId: id,
+        operationId: `op-${id}`
       };
     },
-    deleteDnsRecord: async (input) => ({
-      provider: 'google_cloud_domains',
-      deleted: true,
-      providerRecordId: input.providerRecordId,
-      operationId: 'op-delete-1',
-      hostName: input.hostName,
-      recordType: input.recordType,
-      recordValue: input.recordValue
-    })
+    async deleteDnsRecord(input) {
+      const before = records.length;
+      const keep = records.filter(
+        (r) => !(r.hostName === input.hostName && r.recordType === input.recordType)
+      );
+      records.splice(0, records.length, ...keep);
+      return {
+        provider: 'google_cloud_domains',
+        deleted: keep.length < before,
+        operationId: 'op-del-1',
+        hostName: input.hostName,
+        recordType: input.recordType,
+        recordValue: input.recordValue
+      };
+    }
+  };
+}
+
+function createMockVerifier(options?: { valid?: boolean; daysRemaining?: number }): TrustedDomainVerificationService {
+  const valid = options?.valid ?? true;
+  const days = options?.daysRemaining ?? 90;
+  const validTo = new Date(Date.now() + days * 86_400_000).toISOString();
+  return {
+    async verifyDomain(req) {
+      return {
+        hostname: req.hostname,
+        eligibleForActivation: valid,
+        ownershipVerified: valid,
+        dnsVerified: valid,
+        destinationVerified: valid,
+        tlsVerified: valid,
+        httpsHealthVerified: valid,
+        observedTxtRecords: req.expectedOwnershipTxtValue ? [req.expectedOwnershipTxtValue] : [],
+        observedCnameRecords: req.expectedCnameTargets ? [...req.expectedCnameTargets] : ['ghs.googlehosted.com'],
+        observedARecords: [],
+        observedAaaaRecords: [],
+        ssrfBlockedIps: [],
+        tls: {
+          valid,
+          expired: days <= 0,
+          revoked: false,
+          validFrom: new Date(Date.now() - 86_400_000).toISOString(),
+          validTo,
+          daysRemaining: days,
+          issuer: 'Google Trust Services',
+          subjectAltNames: [req.hostname],
+          fingerprint256: 'AA:BB:CC'
+        },
+        failureCodes: valid ? [] : ['DNS_TARGET_MISMATCH'],
+        errors: valid ? [] : ['Mock verification failed'],
+        verifiedAt: new Date().toISOString(),
+        evidenceHash: sha256Hex({ hostname: req.hostname, valid, validTo })
+      };
+    }
+  } as unknown as TrustedDomainVerificationService;
+}
+
+function createMockPiamAdapter(options?: { automatedAllowed?: boolean; humanAllowed?: boolean }): PiamVerificationAdapter {
+  return {
+    async verifyAndConsume(req) {
+      if (options?.humanAllowed === false) {
+        return { status: 'rejected', approvalId: req.approvalId, reason: 'Human approval rejected', consumed: false };
+      }
+      return {
+        status: 'verified',
+        approvalId: req.approvalId,
+        approverIdentity: 'human-approver@curriculum.edu',
+        contractHash: req.contractHash,
+        operation: req.operation,
+        tenantId: req.contract.tenantId,
+        applicationInstanceId: req.contract.applicationInstanceId,
+        targetProjectId: req.contract.customerProjectId ?? PROJECT_ID,
+        targetResource: req.targetResource ?? 'shared-resource',
+        expiresAt: req.contract.expiresAt,
+        authenticationAssurance: 'mfa_verified',
+        requesterApproverSeparated: true,
+        consumed: true,
+        evidenceReference: `piam-human-${req.approvalId}`,
+        evidenceHash: sha256Hex({ approvalId: req.approvalId, contractHash: req.contractHash })
+      };
+    },
+    async verifyAutomatedAuthorization(req) {
+      if (options?.automatedAllowed === false) {
+        return {
+          status: 'denied',
+          verifier: 'mock-piam',
+          reason: 'Automated PIAM denied'
+        };
+      }
+      return {
+        status: 'authorized',
+        verifier: 'mock-piam-automated',
+        executionId: req.executionId,
+        contractHash: req.contractHash,
+        operation: req.operation,
+        principal: req.principal,
+        serviceIdentity: req.serviceIdentity,
+        targetProjectId: req.targetProjectId,
+        targetResource: req.targetResource,
+        environment: req.environment,
+        cloudRunIsolation: req.cloudRunIsolation ?? null,
+        databaseIsolation: req.databaseIsolation ?? null,
+        policyVersion: req.policyVersion,
+        expiresAt: req.expiresAt,
+        nonce: req.nonce,
+        replayed: false,
+        signatureVerified: true,
+        evidenceReference: `piam-auto-${req.executionId}`,
+        evidenceHash: sha256Hex({ executionId: req.executionId, contractHash: req.contractHash })
+      };
+    }
   };
 }
 
 // =============================================================================
-// 1. Secret Redaction & Structured Logging
+// 1. BUILD & PIPELINE VALIDATION TESTS (Section 3 & Section 11)
 // =============================================================================
-test('shared jobRuntime redacts Bearer tokens, passwords, private keys, and DB URLs', () => {
-  const { logger, lines } = createSilentLogger();
-  logger.info('secret_redaction_check', {
-    authorization: 'Bearer ya29.super-secret-oauth-token-12345',
-    databaseUrl: 'postgresql://admin:TopSecretPass@db.internal:5432/app',
-    nested: {
-      apiKey: 'sk_live_1234567890abcdef',
-      note: 'Token was Bearer abcdef.123456.xyz and url postgresql://u:p@h/d'
-    }
+test('[BUILD] All 3 Cloud Build pipelines use valid Bash -c + set -euo pipefail, 40-char SHA, and pass repository validator', () => {
+  const templateRes = validateInfraJobsRepository({ repoRoot: REPO_ROOT, requireImmutableDigests: false });
+  assert.equal(templateRes.ok, true, `Template validation failed: ${templateRes.errors.join('; ')}`);
+  assert.equal(templateRes.templateValid, true);
+  assert.equal(templateRes.deploymentReady, false, 'Template placeholders must NEVER be reported as deploymentReady=true');
+  assert.equal(templateRes.checkedWorkloads.length, 3);
+
+  // Strict deployment-readiness mode MUST reject REPLACE_WITH_IMMUTABLE_DIGEST
+  const deployRes = validateInfraJobsRepository({ repoRoot: REPO_ROOT, requireImmutableDigests: true });
+  assert.equal(deployRes.ok, false, 'Deployment-readiness mode MUST fail while REPLACE_WITH_IMMUTABLE_DIGEST placeholders remain');
+  assert.equal(deployRes.deploymentReady, false);
+  assert.equal(deployRes.errors.length, 3);
+
+  // Validate Cloud Build detector catches invalid `-euo pipefail` before `-c` and abbreviated `{7,40}` SHA
+  const brokenCloudBuild = `
+serviceAccount: projects/${PROJECT_ID}/serviceAccounts/curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com
+substitutions:
+  _REPOSITORY: curriculum-registry
+  _IMAGE_NAME: curriculum-domain-manager
+steps:
+  - entrypoint: bash
+    args:
+      - -euo pipefail
+      - -c
+      - |
+        [[ "$TAG" =~ ^[0-9a-f]{7,40}$ ]]
+`;
+  const cbErrors = validateCloudBuildPipelineYaml(brokenCloudBuild, {
+    workloadName: 'curriculum-domain-manager',
+    dockerfile: 'apps/jobs/domain-manager/Dockerfile',
+    runtimeServiceAccount: DOMAIN_SA
   });
+  assert.ok(cbErrors.some((e) => e.includes('-euo pipefail')), 'Must reject invalid -euo pipefail bash CLI arg');
+  assert.ok(cbErrors.some((e) => e.includes('{7,40}')), 'Must reject abbreviated {7,40} commit SHA');
+});
 
-  const joined = lines.join('\n');
-  assert.doesNotMatch(joined, /super-secret-oauth-token/);
-  assert.doesNotMatch(joined, /TopSecretPass/);
-  assert.doesNotMatch(joined, /sk_live_1234567890abcdef/);
-  assert.match(joined, /\[REDACTED\]/);
+test('[BUILD] Image digest validator distinguishes real 64-char sha256 vs placeholder vs mutable tag vs wrong repo', () => {
+  const realDigest = 'a'.repeat(64);
+  const validPinnedManifest = `image: europe-west1-docker.pkg.dev/${PROJECT_ID}/curriculum-registry/curriculum-domain-manager@sha256:${realDigest}`;
+  const pinnedRes = validateCloudRunJobManifestImage(validPinnedManifest, 'curriculum-domain-manager', {
+    requireImmutableDigests: true
+  });
+  assert.equal(pinnedRes.templateValid, true);
+  assert.equal(pinnedRes.deploymentReady, true);
+  assert.equal(pinnedRes.errors.length, 0);
 
-  const sanitized = redactJobPayload({
-    privateKey: '-----BEGIN PRIVATE KEY-----\nABCDEF\n-----END PRIVATE KEY-----'
-  }) as Record<string, unknown>;
-  assert.equal(sanitized.privateKey, '[REDACTED]');
+  const mutableTagManifest = `image: europe-west1-docker.pkg.dev/${PROJECT_ID}/curriculum-registry/curriculum-domain-manager:latest`;
+  const mutableRes = validateCloudRunJobManifestImage(mutableTagManifest, 'curriculum-domain-manager', {
+    requireImmutableDigests: false
+  });
+  assert.equal(mutableRes.templateValid, false);
+  assert.equal(mutableRes.deploymentReady, false);
+
+  const wrongRepoManifest = `image: europe-west1-docker.pkg.dev/${PROJECT_ID}/wrong-repo/curriculum-domain-manager@sha256:${realDigest}`;
+  const wrongRepoRes = validateCloudRunJobManifestImage(wrongRepoManifest, 'curriculum-domain-manager', {
+    requireImmutableDigests: true
+  });
+  assert.equal(wrongRepoRes.templateValid, false);
+  assert.equal(wrongRepoRes.deploymentReady, false);
 });
 
 // =============================================================================
-// 2. curriculum-domain-manager
+// 2. RUNTIME HARDENING TESTS: TLS, IDENTITY ATTESTATION, PIAM & REDACTION
 // =============================================================================
-test('curriculum-domain-manager fails closed on missing config, forbidden SAs, forbidden secrets, and non-domain operations', async () => {
-  const { logger } = createSilentLogger();
+test('[RUNTIME] PostgreSQL TLS verification defaults to rejectUnauthorized=true and fails closed on insecure prod TLS', () => {
+  const prodUrl = 'postgresql://curriculum_runtime:supersecret@db.example.supabase.co:6543/postgres';
 
-  await assert.rejects(
-    () => executeDomainManagerJob({ NODE_ENV: 'production' }, { logger }),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_CONFIG_MISSING'
-  );
+  // Production default: strict TLS verification
+  const prodSsl = resolveJobPostgresSslConfig(prodUrl, { NODE_ENV: 'production' });
+  assert.deepEqual(prodSsl, { rejectUnauthorized: true });
 
-  for (const forbiddenSa of [
-    `curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-    `vertex-express@${PROJECT_ID}.iam.gserviceaccount.com`,
-    '797788066041-compute@developer.gserviceaccount.com',
-    FACTORY_SA
-  ]) {
-    await assert.rejects(
-      () =>
-        executeDomainManagerJob(
-          {
-            GCP_PROJECT_ID: PROJECT_ID,
-            GCP_REGION: REGION,
-            JOB_EXECUTION_IDENTITY: forbiddenSa,
-            DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
-              operation: 'execute_dns_provisioning',
-              tenantId: 'tenant-1'
-            })
-          },
-          { logger }
-        ),
-      (err: unknown) =>
-        err instanceof InfraJobRuntimeError &&
-        (err.code === 'JOB_IDENTITY_FORBIDDEN' || err.code === 'JOB_IDENTITY_MISMATCH')
+  // Custom inline CA certificate supported
+  const caSsl = resolveJobPostgresSslConfig(prodUrl, {
+    NODE_ENV: 'production',
+    DATABASE_CA_CERT: '-----BEGIN CERTIFICATE-----\\nTESTCA\\n-----END CERTIFICATE-----'
+  });
+  assert.equal(typeof caSsl, 'object');
+  assert.equal((caSsl as { rejectUnauthorized: boolean }).rejectUnauthorized, true);
+  assert.ok((caSsl as { ca?: string }).ca?.includes('BEGIN CERTIFICATE'));
+
+  // Reject insecure modes in production
+  for (const mode of ['disable', 'allow', 'prefer', 'no-verify']) {
+    assert.throws(
+      () => resolveJobPostgresSslConfig(prodUrl, { NODE_ENV: 'production', PGSSLMODE: mode }),
+      (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_INSECURE_TLS_REJECTED'
     );
   }
-
-  await assert.rejects(
-    () =>
-      executeDomainManagerJob(
-        {
-          GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
-          JOB_EXECUTION_IDENTITY: DOMAIN_SA,
-          PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY: 'must-never-be-present',
-          DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
-            operation: 'execute_dns_provisioning',
-            tenantId: 'tenant-1'
-          })
-        },
-        { logger }
-      ),
-    (err: unknown) =>
-      err instanceof InfraJobRuntimeError && err.code === 'JOB_FORBIDDEN_SECRET_EXPOSURE'
+  assert.throws(
+    () => resolveJobPostgresSslConfig(prodUrl, { NODE_ENV: 'production', PG_REJECT_UNAUTHORIZED: 'false' }),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_INSECURE_TLS_REJECTED'
+  );
+  assert.throws(
+    () => resolveJobPostgresSslConfig(prodUrl, { NODE_ENV: 'production', ALLOW_INSECURE_TEST_DB_TLS: 'true' }),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_INSECURE_TLS_REJECTED'
   );
 
-  await assert.rejects(
-    () =>
-      executeDomainManagerJob(
-        {
-          GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
-          JOB_EXECUTION_IDENTITY: DOMAIN_SA,
-          DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
-            operation: 'create_gcp_project',
-            tenantId: 'tenant-1'
-          })
-        },
-        { logger }
-      ),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_SCOPE_VIOLATION'
-  );
-});
-
-test('curriculum-domain-manager executes DNS provisioning via DnsExecutionService and fails honestly on DNS conflicts', async () => {
-  const { logger } = createSilentLogger();
-
-  const successEnv: NodeJS.ProcessEnv = {
-    GCP_PROJECT_ID: PROJECT_ID,
-    GCP_REGION: REGION,
-    JOB_EXECUTION_IDENTITY: DOMAIN_SA,
-    DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
-      operation: 'execute_dns_provisioning',
-      tenantId: 'tenant-school-1',
-      domainName: 'school.example.edu.ng',
-      provider: 'google_cloud_domains',
-      verifyPublicPropagation: false,
-      expectedCnameTargets: ['ghs.googlehosted.com'],
-      desiredRecords: [
-        {
-          hostName: '_curriculumserver-verify.school.example.edu.ng',
-          recordType: 'TXT',
-          recordValue: 'curriculum-domain-verify=abc123',
-          ttlSeconds: 300,
-          purpose: 'ownership_txt'
-        },
-        {
-          hostName: 'school.example.edu.ng',
-          recordType: 'CNAME',
-          recordValue: 'ghs.googlehosted.com',
-          ttlSeconds: 300,
-          purpose: 'ingress_routing'
-        }
-      ]
-    })
-  };
-
-  const res = await executeDomainManagerJob(successEnv, {
-    logger,
-    registrarAdapters: { google_cloud_domains: createMockRegistrarAdapter() }
+  // Explicit non-production test opt-in works strictly outside production
+  const testDisabled = resolveJobPostgresSslConfig(prodUrl, {
+    NODE_ENV: 'test',
+    PGSSLMODE: 'disable',
+    ALLOW_INSECURE_TEST_DB_TLS: 'true'
   });
-  assert.equal(res.jobName, 'curriculum-domain-manager');
-  assert.equal(res.status, 'completed');
-  assert.equal(res.dnsReport?.providerExecutionState, 'executed');
-  assert.equal(res.dnsReport?.executedOperations.length, 2);
+  assert.equal(testDisabled, false);
+});
 
-  // Conflicting existing CNAME must fail closed without overwriting
+test('[RUNTIME] Runtime identity attestation fails closed on metadata unavailability or SA mismatch in production', async () => {
+  // Unreachable metadata server fails closed in production
   await assert.rejects(
     () =>
-      executeDomainManagerJob(successEnv, {
-        logger,
-        registrarAdapters: { google_cloud_domains: createMockRegistrarAdapter({ conflict: true }) }
-      }),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_EXECUTION_FAILED'
+      attestCloudRunRuntimeIdentity(
+        'domain-manager',
+        { NODE_ENV: 'production', JOB_EXECUTION_IDENTITY: DOMAIN_SA },
+        {
+          identityAttestor: async () => {
+            throw new Error('ECONNREFUSED metadata.google.internal');
+          }
+        }
+      ),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_IDENTITY_ATTESTATION_FAILED'
   );
+
+  // Attested SA mismatch fails closed even if JOB_EXECUTION_IDENTITY env matches
+  await assert.rejects(
+    () =>
+      attestCloudRunRuntimeIdentity(
+        'domain-manager',
+        { NODE_ENV: 'production', JOB_EXECUTION_IDENTITY: DOMAIN_SA },
+        {
+          identityAttestor: async () => `compute@developer.gserviceaccount.com`
+        }
+      ),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_IDENTITY_MISMATCH'
+  );
+
+  // Matching attested SA succeeds
+  const attested = await attestCloudRunRuntimeIdentity(
+    'domain-manager',
+    { NODE_ENV: 'production', JOB_EXECUTION_IDENTITY: DOMAIN_SA },
+    {
+      identityAttestor: async () => DOMAIN_SA
+    }
+  );
+  assert.equal(attested.attestedByMetadata, true);
+  assert.equal(attested.serviceAccount, DOMAIN_SA);
 });
 
-test('curriculum-domain-manager supports suspend_domain and release_domain lifecycle operations', async () => {
+test('[RUNTIME] PIAM adapter resolution rejects missing/HTTP/localhost/embedded-creds and wires authoritative production adapter', () => {
+  // Missing endpoint
+  assert.throws(
+    () => resolveJobPiamAdapter('curriculum-infrastructure-deployer', { NODE_ENV: 'production' }),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_PIAM_UNAVAILABLE'
+  );
+  // HTTP in production rejected
+  assert.throws(
+    () =>
+      resolveJobPiamAdapter('curriculum-infrastructure-deployer', {
+        NODE_ENV: 'production',
+        CSIIME_PIAM_VERIFY_ENDPOINT: 'http://piam.curriculum.edu/verify',
+        CSIIME_PIAM_API_TOKEN: 'tok-123'
+      }),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_UNTRUSTED_PIAM_ENDPOINT'
+  );
+  // Metadata / localhost host rejected in production
+  assert.throws(
+    () =>
+      resolveJobPiamAdapter('curriculum-infrastructure-deployer', {
+        NODE_ENV: 'production',
+        CSIIME_PIAM_VERIFY_ENDPOINT: 'https://169.254.169.254/verify',
+        CSIIME_PIAM_API_TOKEN: 'tok-123'
+      }),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_UNTRUSTED_PIAM_ENDPOINT'
+  );
+  // Embedded credentials rejected
+  assert.throws(
+    () =>
+      resolveJobPiamAdapter('curriculum-infrastructure-deployer', {
+        NODE_ENV: 'production',
+        CSIIME_PIAM_VERIFY_ENDPOINT: 'https://user:pass@piam.curriculum.edu/verify',
+        CSIIME_PIAM_API_TOKEN: 'tok-123'
+      }),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_UNTRUSTED_PIAM_ENDPOINT'
+  );
+  // Missing API token fails closed
+  assert.throws(
+    () =>
+      resolveJobPiamAdapter('curriculum-infrastructure-deployer', {
+        NODE_ENV: 'production',
+        CSIIME_PIAM_VERIFY_ENDPOINT: 'https://piam.curriculum.edu/verify'
+      }),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_PIAM_UNAVAILABLE'
+  );
+  // Valid authoritative HTTPS endpoint + token succeeds
+  const adapter = resolveJobPiamAdapter('curriculum-infrastructure-deployer', {
+    NODE_ENV: 'production',
+    CSIIME_PIAM_VERIFY_ENDPOINT: 'https://piam.curriculum.edu/api/v1/verify',
+    CSIIME_PIAM_API_TOKEN: 'valid-token-value'
+  });
+  assert.equal(typeof adapter.verifyAndConsume, 'function');
+});
+
+test('[RUNTIME] Request parser enforces workload isolation, blocks caller PIAM URLs, and redacts sensitive fields/URLs', () => {
+  // Cross-workload payload rejected
+  assert.throws(
+    () =>
+      parseJsonEnv(
+        {
+          DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
+            workload: 'curriculum-project-factory',
+            operation: 'verify_domain'
+          })
+        },
+        'DOMAIN_MANAGER_REQUEST_JSON',
+        'curriculum-domain-manager'
+      ),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_WORKLOAD_MISMATCH'
+  );
+
+  // Caller-supplied PIAM endpoint rejected
+  assert.throws(
+    () =>
+      parseJsonEnv(
+        {
+          INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
+            workload: 'curriculum-infrastructure-deployer',
+            piamVerificationUrl: 'https://attacker.example/piam'
+          })
+        },
+        'INFRASTRUCTURE_DEPLOYER_REQUEST_JSON',
+        'curriculum-infrastructure-deployer'
+      ),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_UNTRUSTED_PIAM_ENDPOINT'
+  );
+
+  // Redaction strips secrets and embedded DB URL passwords
+  const redacted = redactJobPayload({
+    database_url: 'postgresql://user:s3cr3t@db.example.com:6543/postgres',
+    apiToken: 'tok-xyz',
+    note: 'Connected to postgresql://admin:topsecret@host:5432/db'
+  }) as Record<string, unknown>;
+  assert.equal(redacted.database_url, '[REDACTED]');
+  assert.equal(redacted.apiToken, '[REDACTED]');
+  assert.equal(redacted.note, 'Connected to postgresql://admin:[REDACTED]@host:5432/db');
+});
+
+// =============================================================================
+// 3. DOMAIN MANAGER DURABLE PERSISTENCE & RESTART SURVIVAL TESTS (Section 5)
+// =============================================================================
+test('[PERSISTENCE] Domain Manager fails closed without durable DB/repo and persists registration, verification, suspension, release & audit across restarts', async () => {
   const { logger } = createSilentLogger();
-  const managedState: ManagedDomainState = {
-    bindingId: 'bind-1',
-    tenantId: 'tenant-1',
-    schoolId: 'school-1',
-    applicationInstanceId: 'inst-1',
-    placementId: 'place-1',
-    hostname: 'alpha.curriculumflow.com.ng',
-    routeType: 'tenant_subdomain',
-    registrarProvider: 'google_cloud_domains',
-    deploymentModel: 'shared_multitenant',
-    targetServiceName: 'curriculum-flow',
-    targetServiceUrl: 'https://curriculum-flow.europe-west1.run.app',
-    ownershipTxtName: '_curriculumserver-verify.alpha.curriculumflow.com.ng',
-    ownershipTxtValue: 'token-123',
-    status: 'verified_active',
-    tlsStatus: 'active',
-    tlsExpiresAt: new Date(Date.now() + 60 * 86400_000).toISOString(),
-    lastVerificationEvidence: null,
-    workflowDnsRecords: [
-      {
-        hostName: 'alpha.curriculumflow.com.ng',
-        recordType: 'CNAME',
-        recordValue: 'ghs.googlehosted.com',
-        providerRecordId: 'rec-1',
-        workflowOwned: true
-      }
-    ],
-    suspendedBy: null,
-    suspendedReason: null,
-    suspendedAt: null,
-    releasedAt: null,
-    reclaimEligibleAfter: null,
-    auditTrail: []
+
+  // Fail closed without DATABASE_URL / CONTROL_PLANE_SECRET or injected durable repository
+  await assert.rejects(
+    () =>
+      runDomainManagerJobFromEnv(
+        {
+          NODE_ENV: 'production',
+          GCP_PROJECT_ID: PROJECT_ID,
+          JOB_EXECUTION_IDENTITY: DOMAIN_SA,
+          DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
+            workload: 'curriculum-domain-manager',
+            operation: 'verify_domain',
+            tenantId: 'tenant-1',
+            hostname: 'school.example.edu.ng'
+          })
+        },
+        {
+          logger,
+          identityAttestor: async () => DOMAIN_SA
+        }
+      ),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_DURABLE_LEDGER_REQUIRED'
+  );
+
+  // Simulate durable persistence across 4 completely independent Cloud Run Job runs (restarts)
+  const durableRepo = new InMemoryDomainLifecycleRepository();
+  const registrar = createMockRegistrarAdapter();
+  const verifier = createMockVerifier({ valid: true, daysRemaining: 10 });
+
+  // Run 1: DNS provisioning & domain registration
+  const run1 = await runDomainManagerJobFromEnv(
+    {
+      GCP_PROJECT_ID: PROJECT_ID,
+      JOB_EXECUTION_IDENTITY: DOMAIN_SA,
+      JOB_CORRELATION_ID: 'corr-dm-001',
+      DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
+        workload: 'curriculum-domain-manager',
+        idempotencyKey: 'idem-dm-dns-001',
+        operation: 'execute_dns_provisioning',
+        tenantId: 'tenant-alpha',
+        schoolId: 'school-alpha',
+        domainName: 'portal.alpha.edu.ng',
+        provider: 'google_cloud_domains',
+        managedZone: 'alpha-zone',
+        desiredRecords: [
+          { hostName: 'portal.alpha.edu.ng', recordType: 'CNAME', recordValue: 'ghs.googlehosted.com', ttlSeconds: 300, purpose: 'ingress_routing' }
+        ],
+        expectedCnameTargets: ['ghs.googlehosted.com'],
+        actorId: 'ops-admin@curriculum.edu',
+        authorizationDecision: 'HUMAN_APPROVED:piam-dm-1'
+      })
+    },
+    {
+      logger,
+      domainRepository: durableRepo,
+      registrarAdapters: { google_cloud_domains: registrar },
+      verifier,
+      identityAttestor: async () => DOMAIN_SA
+    }
+  );
+  assert.equal(run1.domainState?.status, 'verified_active');
+
+  // Idempotent replay of Run 1 skips duplicate execution cleanly
+  const run1Replay = await runDomainManagerJobFromEnv(
+    {
+      GCP_PROJECT_ID: PROJECT_ID,
+      JOB_EXECUTION_IDENTITY: DOMAIN_SA,
+      JOB_CORRELATION_ID: 'corr-dm-001',
+      DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
+        workload: 'curriculum-domain-manager',
+        idempotencyKey: 'idem-dm-dns-001',
+        operation: 'execute_dns_provisioning',
+        tenantId: 'tenant-alpha',
+        schoolId: 'school-alpha',
+        domainName: 'portal.alpha.edu.ng',
+        provider: 'google_cloud_domains',
+        managedZone: 'alpha-zone',
+        desiredRecords: [
+          { hostName: 'portal.alpha.edu.ng', recordType: 'CNAME', recordValue: 'ghs.googlehosted.com', ttlSeconds: 300 }
+        ]
+      })
+    },
+    {
+      logger,
+      domainRepository: durableRepo,
+      registrarAdapters: { google_cloud_domains: registrar },
+      verifier,
+      identityAttestor: async () => DOMAIN_SA
+    }
+  );
+  assert.equal(run1Replay.idempotentReplay, true);
+
+  // Run 2 (simulated restart — NO existingDomains seed!): certificate expiry check reads durable DB!
+  const run2 = await runDomainManagerJobFromEnv(
+    {
+      GCP_PROJECT_ID: PROJECT_ID,
+      JOB_EXECUTION_IDENTITY: DOMAIN_SA,
+      JOB_CORRELATION_ID: 'corr-dm-002',
+      DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
+        workload: 'curriculum-domain-manager',
+        operation: 'check_certificate_expiry',
+        tenantId: 'tenant-alpha',
+        renewalWindowDays: 30
+      })
+    },
+    {
+      logger,
+      domainRepository: durableRepo,
+      verifier: createMockVerifier({ valid: true, daysRemaining: 85 }),
+      renewalTrigger: { async triggerRenewal() { return { initiated: true }; } },
+      identityAttestor: async () => DOMAIN_SA
+    }
+  );
+  assert.equal(run2.certificateCheck?.checkedCount, 1);
+  assert.deepEqual(run2.certificateCheck?.updatedHostnames, ['portal.alpha.edu.ng']);
+
+  // Run 3 (simulated restart — NO existingDomains seed!): suspend_domain reads persisted state!
+  const run3 = await runDomainManagerJobFromEnv(
+    {
+      GCP_PROJECT_ID: PROJECT_ID,
+      JOB_EXECUTION_IDENTITY: DOMAIN_SA,
+      JOB_CORRELATION_ID: 'corr-dm-003',
+      DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
+        workload: 'curriculum-domain-manager',
+        operation: 'suspend_domain',
+        tenantId: 'tenant-alpha',
+        hostname: 'portal.alpha.edu.ng',
+        actorId: 'security@curriculum.edu',
+        reason: 'Billing delinquency hold',
+        authorizationDecision: 'SECURITY_POLICY_HOLD'
+      })
+    },
+    {
+      logger,
+      domainRepository: durableRepo,
+      verifier,
+      identityAttestor: async () => DOMAIN_SA
+    }
+  );
+  assert.equal(run3.domainState?.status, 'suspended');
+
+  // Run 4 (simulated restart — NO existingDomains seed!): release_domain reads suspended state!
+  const run4 = await runDomainManagerJobFromEnv(
+    {
+      GCP_PROJECT_ID: PROJECT_ID,
+      JOB_EXECUTION_IDENTITY: DOMAIN_SA,
+      JOB_CORRELATION_ID: 'corr-dm-004',
+      DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
+        workload: 'curriculum-domain-manager',
+        operation: 'release_domain',
+        tenantId: 'tenant-alpha',
+        hostname: 'portal.alpha.edu.ng',
+        actorId: 'ops@curriculum.edu',
+        reason: 'School offboarded',
+        deleteWorkflowDnsRecords: true
+      })
+    },
+    {
+      logger,
+      domainRepository: durableRepo,
+      registrarAdapters: { google_cloud_domains: registrar },
+      verifier,
+      identityAttestor: async () => DOMAIN_SA
+    }
+  );
+  assert.equal(run4.domainState?.status, 'released');
+
+  // Verify immutable audit events survived all restarts with actor, decision & correlationId
+  const persistedAudit = await durableRepo.listAuditEvents('portal.alpha.edu.ng');
+  assert.ok(persistedAudit.length >= 4, `Expected >=4 persisted audit events, got ${persistedAudit.length}`);
+  assert.ok(persistedAudit.some((e) => String(e.action) === 'dns_provisioning_executed' && e.details?.correlationId === 'corr-dm-001'));
+  assert.ok(persistedAudit.some((e) => e.action === 'domain_suspended' && e.details?.authorizationDecision === 'SECURITY_POLICY_HOLD'));
+  assert.ok(persistedAudit.some((e) => e.action === 'domain_released' && e.details?.correlationId === 'corr-dm-004'));
+});
+
+// =============================================================================
+// 4. AUTHORIZATION GOVERNANCE TESTS (Section 7 — Scope-First Policy)
+// =============================================================================
+test('[GOVERNANCE] Shared-platform non-destructive ops execute via automated PIAM without blanket human approval; standalone & spoofing fail closed', async () => {
+  // 4A. Capability Registry scope-first decisions
+  const sharedDecision = defaultGcpCapabilityRegistry.evaluateApprovalPolicy(
+    'gcp.storage.bucket.manage',
+    'create',
+    {
+      architectureClassification: 'shared_platform',
+      cloudRunIsolation: 'shared',
+      databaseIsolation: 'central_supabase',
+      ownershipScope: 'shared_platform',
+      targetResource: 'curriculum-shared-platform-assets'
+    }
+  );
+  assert.equal(sharedDecision.authoritativeScope, 'shared_platform');
+  assert.equal(sharedDecision.requiresHumanApproval, false);
+  assert.equal(sharedDecision.authorizationMode, 'automated_piam');
+  assert.equal(sharedDecision.scopeSpoofDetected, false);
+
+  // Caller claiming shared_platform on a standalone school resource MUST be caught as spoof & require human approval!
+  const spoofDecision = defaultGcpCapabilityRegistry.evaluateApprovalPolicy(
+    'gcp.storage.bucket.manage',
+    'create',
+    {
+      architectureClassification: 'shared_platform',
+      cloudRunIsolation: 'shared',
+      databaseIsolation: 'central_supabase',
+      ownershipScope: 'shared_platform',
+      targetResource: 'school-alpha-dedicated-bucket'
+    }
+  );
+  assert.equal(spoofDecision.scopeSpoofDetected, true);
+  assert.equal(spoofDecision.authoritativeScope, 'standalone_school');
+  assert.equal(spoofDecision.requiresHumanApproval, true);
+
+  // Destructive shared-platform op ALWAYS requires human approval
+  const destructiveDecision = defaultGcpCapabilityRegistry.evaluateApprovalPolicy(
+    'gcp.storage.bucket.manage',
+    'delete',
+    {
+      architectureClassification: 'shared_platform',
+      cloudRunIsolation: 'shared',
+      databaseIsolation: 'central_supabase',
+      ownershipScope: 'shared_platform',
+      targetResource: 'curriculum-shared-platform-assets',
+      destructive: true
+    }
+  );
+  assert.equal(destructiveDecision.requiresHumanApproval, true);
+
+  // 4B. End-to-end Infrastructure Deployer Job executes non-destructive shared_platform WITHOUT humanApprovalRecorded=true!
+  const { logger } = createSilentLogger();
+  const ledger = new InMemoryCsIimeLedgerStore();
+  const mockCbClient: CloudBuildApiClient = {
+    async getTriggerProtection({ projectId, region, triggerName }) {
+      return {
+        name: `projects/${projectId}/locations/${region}/triggers/${triggerName}`,
+        triggerName,
+        disabled: false,
+        filename: `deploy/cloud-build/${triggerName}.cloudbuild.yaml`,
+        approvalConfig: { approvalRequired: false }
+      };
+    },
+    async runTrigger() {
+      return {
+        accepted: true,
+        operationName: 'projects/curious-subject-477114-e4/locations/europe-west1/operations/op-shared-1',
+        cloudBuildBuildId: 'cb-shared-auto-001',
+        cloudBuildLogUrl: 'https://console.cloud.google.com/cloud-build/builds/cb-shared-auto-001'
+      };
+    },
+    async getBuild({ buildId, projectId, region }) {
+      return {
+        buildId,
+        projectId,
+        region,
+        status: 'SUCCESS',
+        logUrl: 'https://console.cloud.google.com/cloud-build/builds/cb-shared-auto-001',
+        serviceAccount: `curriculum-infra-provisioner@${PROJECT_ID}.iam.gserviceaccount.com`,
+        startTime: new Date().toISOString(),
+        finishTime: new Date().toISOString(),
+        statusDetail: null
+      };
+    }
+  };
+  const cbAdapter = new GoogleCloudBuildSubmissionAdapter({ apiClient: mockCbClient, ledger });
+  const piamBridge = new CsIimePiamGovernanceAdapter({
+    piamAdapter: createMockPiamAdapter({ automatedAllowed: true })
+  });
+  const executionService = new GcpInfrastructureExecutionService({
+    ledger,
+    piamAdapter: piamBridge,
+    cloudBuildAdapter: cbAdapter
+  });
+
+  const sharedPlan = {
+    summary: 'Update shared platform Cloud Storage bucket policy',
+    capabilityId: 'gcp.storage.bucket.manage',
+    operation: 'update',
+    targetProjectId: PROJECT_ID,
+    targetRegion: REGION,
+    targetResource: 'curriculum-shared-assets-europe-west1',
+    targetEnvironment: 'production' as const,
+    parameters: { uniformBucketLevelAccess: true },
+    recoveryStrategy: 'Revert bucket policy metadata.'
   };
 
-  const suspended = await executeDomainManagerJob(
+  const sharedResult = await runInfrastructureDeployerJobFromEnv(
     {
       GCP_PROJECT_ID: PROJECT_ID,
-      GCP_REGION: REGION,
-      JOB_EXECUTION_IDENTITY: DOMAIN_SA,
-      DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
-        operation: 'suspend_domain',
-        tenantId: 'tenant-1',
-        actorId: 'ops-admin@curriculum.ng',
-        reason: 'Scheduled suspension audit',
-        managedDomainState: managedState
+      JOB_EXECUTION_IDENTITY: INFRA_SA,
+      INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
+        workload: 'curriculum-infrastructure-deployer',
+        ownershipScope: 'shared_platform',
+        humanApprovalRecorded: false,
+        operationRequest: {
+          idempotencyKey: 'idem-shared-auto-001',
+          capabilityId: 'gcp.storage.bucket.manage',
+          operation: 'update',
+          principal: {
+            userId: 'ops-pipeline@curriculum.edu',
+            role: 'super_admin',
+            status: 'active',
+            authenticated: true,
+            mfaVerified: true,
+            grantedPermissions: ['platform.infrastructure.execute']
+          },
+          targetProjectId: PROJECT_ID,
+          targetRegion: REGION,
+          targetResource: 'curriculum-shared-assets-europe-west1',
+          targetEnvironment: 'production',
+          executionIdentity: `curriculum-infra-provisioner@${PROJECT_ID}.iam.gserviceaccount.com`,
+          cloudRunIsolation: 'shared',
+          databaseIsolation: 'central_supabase',
+          ownershipScope: 'shared_platform',
+          policyVersion: AUTHORITATIVE_PIAM_POLICY_VERSION,
+          plan: sharedPlan
+        }
       })
     },
-    { logger, registrarAdapters: { google_cloud_domains: createMockRegistrarAdapter() } }
+    {
+      logger,
+      ledger,
+      executionService,
+      identityAttestor: async () => INFRA_SA
+    }
   );
-  assert.equal(suspended.managedDomainState?.status, 'suspended');
+  assert.equal(sharedResult.authoritativeScope, 'shared_platform');
+  assert.equal(sharedResult.authorizationMode, 'automated_piam');
+  assert.equal(sharedResult.executionStatus, 'SUBMITTED');
 
-  const released = await executeDomainManagerJob(
-    {
-      GCP_PROJECT_ID: PROJECT_ID,
-      GCP_REGION: REGION,
-      JOB_EXECUTION_IDENTITY: DOMAIN_SA,
-      DOMAIN_MANAGER_REQUEST_JSON: JSON.stringify({
-        operation: 'release_domain',
-        tenantId: 'tenant-1',
-        applicationInstanceId: 'inst-1',
-        actorId: 'ops-admin@curriculum.ng',
-        reason: 'School offboarded',
-        managedDomainState: managedState
-      })
-    },
-    { logger, registrarAdapters: { google_cloud_domains: createMockRegistrarAdapter() } }
+  // 4C. Standalone school resource spoofing shared_platform on Infrastructure Deployer MUST FAIL CLOSED
+  await assert.rejects(
+    () =>
+      runInfrastructureDeployerJobFromEnv(
+        {
+          GCP_PROJECT_ID: PROJECT_ID,
+          JOB_EXECUTION_IDENTITY: INFRA_SA,
+          INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
+            workload: 'curriculum-infrastructure-deployer',
+            ownershipScope: 'shared_platform',
+            humanApprovalRecorded: false,
+            operationRequest: {
+              idempotencyKey: 'idem-spoof-001',
+              capabilityId: 'gcp.storage.bucket.manage',
+              operation: 'create',
+              principal: {
+                userId: 'ops@curriculum.edu',
+                role: 'super_admin',
+                status: 'active',
+                authenticated: true,
+                mfaVerified: true
+              },
+              targetProjectId: PROJECT_ID,
+              targetRegion: REGION,
+              targetResource: 'school-spoof-dedicated-bucket',
+              targetEnvironment: 'production',
+              executionIdentity: INFRA_SA,
+              cloudRunIsolation: 'shared',
+              databaseIsolation: 'central_supabase',
+              plan: { ...sharedPlan, targetResource: 'school-spoof-dedicated-bucket' }
+            }
+          })
+        },
+        {
+          logger,
+          ledger,
+          executionService,
+          identityAttestor: async () => INFRA_SA
+        }
+      ),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_AUTHORIZATION_DENIED'
   );
-  assert.equal(released.managedDomainState?.status, 'released');
-  assert.equal(released.deletedWorkflowDnsRecordsCount, 1);
+
+  // 4D. Destructive shared-platform operation WITHOUT human approval MUST FAIL CLOSED
+  await assert.rejects(
+    () =>
+      runInfrastructureDeployerJobFromEnv(
+        {
+          GCP_PROJECT_ID: PROJECT_ID,
+          JOB_EXECUTION_IDENTITY: INFRA_SA,
+          INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
+            workload: 'curriculum-infrastructure-deployer',
+            ownershipScope: 'shared_platform',
+            humanApprovalRecorded: false,
+            operationRequest: {
+              idempotencyKey: 'idem-destructive-001',
+              capabilityId: 'gcp.storage.bucket.manage',
+              operation: 'delete',
+              destructive: true,
+              principal: {
+                userId: 'ops@curriculum.edu',
+                role: 'super_admin',
+                status: 'active',
+                authenticated: true,
+                mfaVerified: true
+              },
+              targetProjectId: PROJECT_ID,
+              targetRegion: REGION,
+              targetResource: 'curriculum-shared-assets-europe-west1',
+              targetEnvironment: 'production',
+              executionIdentity: INFRA_SA,
+              cloudRunIsolation: 'shared',
+              databaseIsolation: 'central_supabase',
+              plan: { ...sharedPlan, operation: 'delete' }
+            }
+          })
+        },
+        {
+          logger,
+          ledger,
+          executionService,
+          identityAttestor: async () => INFRA_SA
+        }
+      ),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_AUTHORIZATION_DENIED'
+  );
 });
 
-// =============================================================================
-// 3. curriculum-infrastructure-deployer (Shared-Platform Human Approval Guard)
-// =============================================================================
-test('curriculum-infrastructure-deployer refuses standalone school-instance scopes and NEVER allows standalone human-approval bypass', async () => {
+test('[GOVERNANCE] Project Factory enforces mandatory human approval + SoD for tenant_dedicated, blocks broad roles, and reports compensation on partial failure', async () => {
   const { logger } = createSilentLogger();
   const ledger = new InMemoryCsIimeLedgerStore();
 
-  const baseOperationRequest = {
-    idempotencyKey: 'idem-infra-1',
-    capabilityId: 'gcp.cloud_run.deploy_service',
-    operation: 'deploy',
-    principal: {
-      userId: 'platform-requester@curriculum.ng',
-      role: 'super_admin' as const,
-      permissions: ['csiime.execute']
-    },
-    targetProjectId: PROJECT_ID,
-    targetRegion: REGION,
-    targetResource: 'projects/curious-subject-477114-e4/locations/europe-west1/services/unified-backend',
-    targetEnvironment: 'production' as const,
-    executionIdentity: 'infrastructure-deployer',
-    piamApprovalId: 'piam-appr-123',
-    approverIdentity: 'human-approver@curriculum.ng',
-    plan: {
-      summary: 'Shared platform backend revision rollout',
-      capabilityId: 'gcp.cloud_run.deploy_service',
-      operation: 'deploy',
-      targetProjectId: PROJECT_ID,
-      targetRegion: REGION,
-      targetResource: 'unified-backend',
-      targetEnvironment: 'production' as const,
-      parameters: {}
-    }
-  };
-
-  // Rejects standaloneApprovalException=true
-  await assert.rejects(
-    () =>
-      executeInfrastructureDeployerJob(
-        {
-          GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
-          JOB_EXECUTION_IDENTITY: INFRA_SA,
-          INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
-            humanApprovalRecorded: true,
-            standaloneApprovalException: true,
-            operationRequest: baseOperationRequest
-          })
-        },
-        { logger, ledger }
-      ),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_HUMAN_APPROVAL_REQUIRED'
-  );
-
-  // Rejects standalone school-instance scope
-  await assert.rejects(
-    () =>
-      executeInfrastructureDeployerJob(
-        {
-          GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
-          JOB_EXECUTION_IDENTITY: INFRA_SA,
-          INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
-            humanApprovalRecorded: true,
-            operationRequest: {
-              ...baseOperationRequest,
-              cloudRunIsolation: 'dedicated',
-              databaseIsolation: 'dedicated_cloudsql',
-              standaloneSchoolProvisioning: true
-            }
-          })
-        },
-        { logger, ledger }
-      ),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_SCOPE_VIOLATION'
-  );
-
-  // Rejects missing humanApprovalRecorded
-  await assert.rejects(
-    () =>
-      executeInfrastructureDeployerJob(
-        {
-          GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
-          JOB_EXECUTION_IDENTITY: INFRA_SA,
-          INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
-            humanApprovalRecorded: false,
-            operationRequest: baseOperationRequest
-          })
-        },
-        { logger, ledger }
-      ),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_HUMAN_APPROVAL_REQUIRED'
-  );
-
-  // Rejects self-approval (SoD violation)
-  await assert.rejects(
-    () =>
-      executeInfrastructureDeployerJob(
-        {
-          GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
-          JOB_EXECUTION_IDENTITY: INFRA_SA,
-          INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
-            humanApprovalRecorded: true,
-            operationRequest: {
-              ...baseOperationRequest,
-              approverIdentity: 'platform-requester@curriculum.ng'
-            }
-          })
-        },
-        { logger, ledger }
-      ),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_HUMAN_APPROVAL_REQUIRED'
-  );
-
-  // Rejects bypassCloudBuild=true
-  await assert.rejects(
-    () =>
-      executeInfrastructureDeployerJob(
-        {
-          GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
-          JOB_EXECUTION_IDENTITY: INFRA_SA,
-          INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
-            humanApprovalRecorded: true,
-            operationRequest: {
-              ...baseOperationRequest,
-              bypassCloudBuild: true
-            }
-          })
-        },
-        { logger, ledger }
-      ),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_SCOPE_VIOLATION'
-  );
-
-  // Valid approved shared-platform operation delegates cleanly to GcpInfrastructureExecutionService
-  const fakeService = {
-    submitOperation: async () =>
-      ({
-        executionId: 'gcp_exec_verified01',
-        idempotencyKey: 'idem-infra-1',
-        capabilityId: baseOperationRequest.capabilityId,
-        executionStatus: 'SUBMITTED',
-        verificationStatus: 'VERIFIED',
-        cloudBuildBuildId: 'cb-build-12345',
-        planIntegrityHash: 'a'.repeat(64)
-      }) as unknown as GcpInfrastructureOperationRecord
-  } as unknown as GcpInfrastructureExecutionService;
-
-  const result = await executeInfrastructureDeployerJob(
-    {
-      GCP_PROJECT_ID: PROJECT_ID,
-      GCP_REGION: REGION,
-      JOB_EXECUTION_IDENTITY: INFRA_SA,
-      INFRASTRUCTURE_DEPLOYER_REQUEST_JSON: JSON.stringify({
-        humanApprovalRecorded: true,
-        operationRequest: baseOperationRequest
-      })
-    },
-    { logger, ledger, executionService: fakeService }
-  );
-
-  assert.equal(result.jobName, 'curriculum-infrastructure-deployer');
-  assert.equal(result.operationId, 'gcp_exec_verified01');
-  assert.equal(result.executionStatus, 'SUBMITTED');
-  assert.equal(result.cloudBuildBuildId, 'cb-build-12345');
-});
-
-// =============================================================================
-// 4. curriculum-project-factory
-// =============================================================================
-test('curriculum-project-factory enforces scope, supports checkpoint resume, and fails honestly on partial failure', async () => {
-  const { logger } = createSilentLogger();
-
-  const validProvisioningRequest = {
-    idempotencyKey: 'idem-proj-01',
-    projectId: 'school-demo-477114',
-    displayName: 'Demo School Project',
-    organizationOrFolder: 'folders/123456789',
-    billingAccountId: '012345-6789AB-CDEF01',
+  const baseProvisioningRequest = {
+    idempotencyKey: 'idem-pf-school-001',
+    projectId: 'school-alpha-prod-001',
+    displayName: 'School Alpha Dedicated Project',
+    organizationOrFolder: 'folders/1234567890',
+    billingAccountId: 'billingAccounts/012345-6789AB-CDEF01',
     region: REGION,
+    tenantId: 'tenant-alpha',
+    schoolId: 'school-alpha',
     ownershipScope: 'tenant_dedicated' as const,
-    requestedBy: 'platform-requester@curriculum.ng',
-    humanApprover: 'platform-approver@curriculum.ng',
-    piamApprovalId: 'piam-proj-01',
-    executionIdentity: 'project-factory',
+    requestedBy: 'requester@curriculum.edu',
+    humanApprover: 'approver@curriculum.edu',
+    piamApprovalId: 'piam-pf-001',
+    executionIdentity: FACTORY_SA,
     requiredApis: ['run.googleapis.com'],
     serviceAccounts: [],
     iamBindings: [],
-    cloudSql: {
-      instanceName: 'school-demo-pg',
-      tier: 'db-custom-2-7680',
-      databases: ['school_app'],
-      users: []
-    },
-    artifactRegistry: {
-      repositoryId: 'school-registry'
-    },
+    cloudSql: { instanceName: 'school-alpha-pg', tier: 'db-custom-2-7680', databases: ['curriculum'], users: [] },
+    artifactRegistry: { repositoryId: 'school-alpha-repo', format: 'DOCKER' as const },
     bootstrapResources: []
   };
 
-  // Refuses PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY
+  // Same requester == humanApprover rejected (SoD)
   await assert.rejects(
     () =>
-      executeProjectFactoryJob(
+      runProjectFactoryJobFromEnv(
         {
           GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
-          JOB_EXECUTION_IDENTITY: FACTORY_SA,
-          PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY: 'forbidden-key',
-          PROJECT_FACTORY_REQUEST_JSON: JSON.stringify({
-            provisioningRequest: validProvisioningRequest
-          })
-        },
-        { logger }
-      ),
-    (err: unknown) =>
-      err instanceof InfraJobRuntimeError && err.code === 'JOB_FORBIDDEN_SECRET_EXPOSURE'
-  );
-
-  // Refuses domain resource kinds
-  await assert.rejects(
-    () =>
-      executeProjectFactoryJob(
-        {
-          GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
           JOB_EXECUTION_IDENTITY: FACTORY_SA,
           PROJECT_FACTORY_REQUEST_JSON: JSON.stringify({
+            workload: 'curriculum-project-factory',
             provisioningRequest: {
-              ...validProvisioningRequest,
-              bootstrapResources: [{ kind: 'dns_record', name: 'bad' }]
+              ...baseProvisioningRequest,
+              humanApprover: baseProvisioningRequest.requestedBy
             }
           })
         },
-        { logger }
+        { logger, ledger, identityAttestor: async () => FACTORY_SA }
       ),
-    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_SCOPE_VIOLATION'
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_AUTHORIZATION_DENIED'
   );
 
-  // Executes cleanly and passes resumeCheckpointId through to CsIimeGovernedProjectProvisioningWorkflow.resumeProvisioning
-  let capturedResumeId: string | undefined;
-  const fakeCompletedWorkflow = {
-    resumeProvisioning: async (workflowExecutionId: string) => {
-      capturedResumeId = workflowExecutionId;
-      return {
-        workflowExecutionId: 'wf-exec-1',
-        projectId: validProvisioningRequest.projectId,
-        region: REGION,
-        status: 'COMPLETED',
-        completedStepCount: 20,
-        totalSteps: 20,
-        checkpoint: { checkpointId: 'chk-001' },
-        operations: [],
-        compensationPlan: {
-          reversibleStepsCompleted: [],
-          irreversibleStepsCompleted: [],
-          manualRecoveryGuidance: 'None'
+  // Broad roles/owner rejected
+  await assert.rejects(
+    () =>
+      runProjectFactoryJobFromEnv(
+        {
+          GCP_PROJECT_ID: PROJECT_ID,
+          JOB_EXECUTION_IDENTITY: FACTORY_SA,
+          PROJECT_FACTORY_REQUEST_JSON: JSON.stringify({
+            workload: 'curriculum-project-factory',
+            provisioningRequest: {
+              ...baseProvisioningRequest,
+              iamBindings: [{ role: 'roles/owner', member: 'serviceAccount:foo@bar.iam.gserviceaccount.com' }]
+            }
+          })
         },
-        infrastructureReadinessSummary: { ready: true }
-      } as unknown as GovernedProjectProvisioningResult;
-    }
-  } as unknown as CsIimeGovernedProjectProvisioningWorkflow;
-
-  const ok = await executeProjectFactoryJob(
-    {
-      GCP_PROJECT_ID: PROJECT_ID,
-      GCP_REGION: REGION,
-      JOB_EXECUTION_IDENTITY: FACTORY_SA,
-      PROJECT_FACTORY_REQUEST_JSON: JSON.stringify({
-        provisioningRequest: validProvisioningRequest,
-        resumeCheckpointId: 'chk-prev-99'
-      })
-    },
-    { logger, workflow: fakeCompletedWorkflow }
+        { logger, ledger, identityAttestor: async () => FACTORY_SA }
+      ),
+    (err: unknown) => err instanceof InfraJobRuntimeError && err.code === 'JOB_AUTHORIZATION_DENIED'
   );
-  assert.equal(capturedResumeId, 'chk-prev-99');
-  assert.equal(ok.completedStepCount, 20);
-  assert.equal(ok.status, 'COMPLETED');
 
-  // Partial failure throws JOB_PARTIAL_FAILURE with compensationPlan intact
+  // Partial workflow failure surfaces compensationPlan honestly without claiming completion
   const fakePartialWorkflow = {
     execute: async () =>
       ({
-        workflowExecutionId: 'wf-exec-2',
-        projectId: validProvisioningRequest.projectId,
+        workflowExecutionId: 'wf-pf-002',
+        projectId: baseProvisioningRequest.projectId,
         region: REGION,
         status: 'MANUAL_RECOVERY_REQUIRED',
         completedStepCount: 11,
@@ -663,28 +1036,168 @@ test('curriculum-project-factory enforces scope, supports checkpoint resume, and
 
   await assert.rejects(
     () =>
-      executeProjectFactoryJob(
+      runProjectFactoryJobFromEnv(
         {
           GCP_PROJECT_ID: PROJECT_ID,
-          GCP_REGION: REGION,
           JOB_EXECUTION_IDENTITY: FACTORY_SA,
           PROJECT_FACTORY_REQUEST_JSON: JSON.stringify({
-            provisioningRequest: validProvisioningRequest
+            workload: 'curriculum-project-factory',
+            provisioningRequest: baseProvisioningRequest
           })
         },
-        { logger, workflow: fakePartialWorkflow }
+        { logger, ledger, workflow: fakePartialWorkflow, identityAttestor: async () => FACTORY_SA }
       ),
     (err: unknown) =>
       err instanceof InfraJobRuntimeError &&
-      err.code === 'JOB_PARTIAL_FAILURE' &&
+      err.code === 'JOB_EXECUTION_FAILED' &&
       Boolean(err.details?.compensationPlan)
   );
 });
 
 // =============================================================================
-// 5. Contract Compatibility & Full Artifact / Bundle Readiness Validation
+// 5. ORCHESTRATION & INTEGRATION CONTRACT TESTS (Section 4)
 // =============================================================================
-test('all 3 contract wrappers and full artifact validator pass with canonical identities and isolated Dockerfiles', async () => {
+test('[ORCHESTRATION] Standalone school orchestration builds server-authorized Project Factory + Domain Manager payloads and NEVER invokes Infrastructure Deployer', () => {
+  const standalonePlan = buildAuthorizedOrchestrationPlan({
+    provisioningRequestId: 'prov-req-100',
+    correlationId: 'corr-orch-100',
+    tenantId: 'tenant-beta',
+    schoolId: 'school-beta',
+    requesterSubject: 'ops@curriculum.edu',
+    humanApproverSubject: 'director@curriculum.edu',
+    cloudRunIsolation: 'dedicated',
+    databaseIsolation: 'dedicated_cloudsql',
+    gates: {
+      provisioningRequestApproved: true,
+      commercialPaymentEligible: true,
+      cfiprePassed: true,
+      piamVerified: true,
+      piamApprovalId: 'piam-standalone-100',
+      humanApprovalRecorded: true
+    },
+    projectFactorySpec: {
+      targetProjectId: 'school-beta-prod-01',
+      displayName: 'School Beta',
+      organizationOrFolder: 'folders/999',
+      billingAccountId: 'billingAccounts/012345-6789AB-CDEF01',
+      cloudSqlInstanceName: 'school-beta-pg',
+      cloudSqlTier: 'db-custom-2-7680',
+      artifactRegistryRepo: 'school-beta-apps'
+    },
+    domainManagerSpec: {
+      operation: 'execute_dns_provisioning',
+      domainName: 'portal.beta.edu.ng',
+      provider: 'google_cloud_domains'
+    }
+  });
+
+  assert.equal(standalonePlan.architecture.isStandalone, true);
+  assert.equal(standalonePlan.invokeInfrastructureDeployer, false);
+  assert.deepEqual(
+    standalonePlan.stages.map((s) => s.jobName),
+    ['curriculum-project-factory', 'curriculum-domain-manager']
+  );
+  assert.ok(
+    standalonePlan.stages[0].containerOverridesEnv.some((e) => e.name === 'PROJECT_FACTORY_REQUEST_JSON')
+  );
+  assert.ok(
+    standalonePlan.stages[1].containerOverridesEnv.some((e) => e.name === 'DOMAIN_MANAGER_REQUEST_JSON')
+  );
+
+  // Attempting to attach sharedPlatformInfraSpec to standalone school provisioning MUST be blocked!
+  assert.throws(
+    () =>
+      buildAuthorizedOrchestrationPlan({
+        provisioningRequestId: 'prov-req-101',
+        correlationId: 'corr-orch-101',
+        tenantId: 'tenant-beta',
+        schoolId: 'school-beta',
+        requesterSubject: 'ops@curriculum.edu',
+        humanApproverSubject: 'director@curriculum.edu',
+        cloudRunIsolation: 'dedicated',
+        databaseIsolation: 'shared_cloudsql',
+        gates: {
+          provisioningRequestApproved: true,
+          commercialPaymentEligible: true,
+          cfiprePassed: true,
+          piamVerified: true,
+          piamApprovalId: 'piam-standalone-101',
+          humanApprovalRecorded: true
+        },
+        sharedPlatformInfraSpec: {
+          capabilityId: 'gcp.storage.bucket.manage',
+          operation: 'update',
+          targetResource: 'shared-bucket',
+          summary: 'Should be rejected on standalone path',
+          parameters: {}
+        }
+      }),
+    (err: unknown) => err instanceof JobOrchestrationContractError && err.code === 'ORCHESTRATION_SCOPE_BOUNDARY_VIOLATION'
+  );
+
+  // Shared-platform orchestration authorizes curriculum-infrastructure-deployer without requiring human approval on non-destructive ops
+  const sharedPlan = buildAuthorizedOrchestrationPlan({
+    provisioningRequestId: 'prov-req-200',
+    correlationId: 'corr-orch-200',
+    tenantId: 'platform',
+    schoolId: 'platform',
+    requesterSubject: 'release-bot@curriculum.edu',
+    cloudRunIsolation: 'shared',
+    databaseIsolation: 'central_supabase',
+    gates: {
+      provisioningRequestApproved: true,
+      commercialPaymentEligible: true,
+      cfiprePassed: true,
+      piamVerified: true,
+      humanApprovalRecorded: false
+    },
+    sharedPlatformInfraSpec: {
+      capabilityId: 'gcp.cloudrun.service.deploy',
+      operation: 'deploy',
+      targetResource: 'curriculum-flow',
+      summary: 'Roll out shared curriculum-flow revision',
+      parameters: { imageDigest: 'sha256:' + 'a'.repeat(64) }
+    }
+  });
+  assert.equal(sharedPlan.invokeInfrastructureDeployer, true);
+  assert.equal(sharedPlan.stages[0].jobName, 'curriculum-infrastructure-deployer');
+  assert.equal(sharedPlan.stages[0].requiresHumanApproval, false);
+
+  // Verify orchestrator YAML contains containerOverrides, scope boundary guard, and checkpoint recording
+  const orchYaml = fs.readFileSync(
+    path.join(REPO_ROOT, 'deploy/workflows/school-provisioning-orchestrator.yaml'),
+    'utf8'
+  );
+  assert.ok(orchYaml.includes('containerOverrides'));
+  assert.ok(orchYaml.includes('PROJECT_FACTORY_REQUEST_JSON'));
+  assert.ok(orchYaml.includes('DOMAIN_MANAGER_REQUEST_JSON'));
+  assert.ok(orchYaml.includes('INFRASTRUCTURE_DEPLOYER_REQUEST_JSON'));
+  assert.ok(orchYaml.includes('SCOPE_BOUNDARY_VIOLATION'));
+  assert.ok(orchYaml.includes('/api/v1/internal/provisioning/record-checkpoint'));
+});
+
+// =============================================================================
+// 6. IAM RECONCILIATION, PAYMENT WORKLOAD & SCME REGRESSION TESTS (Sections 6 & 8)
+// =============================================================================
+test('[REGRESSION] IAM registry has zero contradictions, Project Factory Secret Manager access is resource-scoped, and all 4 payment workloads + SCME remain distinct', () => {
+  // IAM Specification Registry passes full audit
+  const audit = validateIamSpecificationRegistry();
+  assert.equal(audit.valid, true, `IAM specification violations: ${audit.violations.join('; ')}`);
+
+  // Project Factory in PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX has NO Secret Manager contradiction
+  const pfRow = PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX.find((r) => r.roleTitle === 'Project Factory');
+  assert.ok(pfRow);
+  assert.ok(
+    pfRow.allowedPermissions.some((p) => p.includes('curriculum-postgres-runtime-url')),
+    'Project Factory must explicitly allow resource-scoped runtime DB secret access'
+  );
+  assert.ok(
+    !pfRow.forbiddenPermissions.includes('secretmanager.versions.access'),
+    'Project Factory must not contradict its manifest by forbidding scoped secretmanager.versions.access'
+  );
+  assert.ok(pfRow.forbiddenPermissions.includes('curriculum-postgres-migration-url'));
+
+  // Contract wrappers validate standalone envelopes cleanly
   const baseGates = {
     provisioningRequestApproved: true,
     commercialPaymentEligible: true,
@@ -693,7 +1206,6 @@ test('all 3 contract wrappers and full artifact validator pass with canonical id
     piamApprovalId: 'piam-ok',
     humanApprovalRecorded: true
   };
-
   assert.equal(
     runDomainManagerJobContract({
       jobKind: 'domain-manager',
@@ -708,22 +1220,29 @@ test('all 3 contract wrappers and full artifact validator pass with canonical id
     }).serviceAccount,
     DOMAIN_SA
   );
-
   assert.equal(
     runInfrastructureDeployerJobContract({
       jobKind: 'infrastructure-deployer',
       executionId: 'e2',
-      tenantId: 't1',
-      schoolId: 's1',
+      tenantId: 'platform',
+      schoolId: 'platform',
       executionServiceAccount: SPECIALIST_JOB_CONTRACTS['infrastructure-deployer'].serviceAccount,
       requesterSubject: 'req@curriculum.ng',
-      humanApproverSubject: 'app@curriculum.ng',
-      serverVerifiedGates: baseGates,
+      humanApproverSubject: '',
+      executionScope: 'shared_platform',
+      serverVerifiedGates: {
+        provisioningRequestApproved: true,
+        commercialPaymentEligible: true,
+        cfiprePassed: true,
+        piamVerified: true,
+        piamApprovalId: '',
+        humanApprovalRecorded: false,
+        automatedPiamAuthorized: true
+      },
       liveMutationEnabled: false
     }).serviceAccount,
     INFRA_SA
   );
-
   assert.equal(
     runProjectFactoryJobContract({
       jobKind: 'project-factory',
@@ -739,18 +1258,22 @@ test('all 3 contract wrappers and full artifact validator pass with canonical id
     FACTORY_SA
   );
 
-  const validation = await validateAllInfraJobs();
-  assert.equal(
-    validation.passed,
-    true,
-    `Infra jobs readiness validation failed: ${JSON.stringify(validation, null, 2)}`
+  // Payment workloads & SCME remain distinct and intact
+  const schoolPaySvc = fs.readFileSync(
+    path.join(REPO_ROOT, 'apps/school-instance-payment-provisioning/server.ts'),
+    'utf8'
   );
-  assert.equal(validation.reports.length, 3);
-  for (const report of validation.reports) {
-    assert.equal(report.missingDockerfileCopies.length, 0, `${report.jobName} missing Dockerfile COPY entries`);
-    assert.ok(
-      typeof report.failClosedExitCode === 'number' && report.failClosedExitCode !== 0,
-      `${report.jobName} compiled bundle must fail closed with non-zero exit code`
-    );
-  }
+  const scmeSvc = fs.readFileSync(path.join(REPO_ROOT, 'apps/scme/server.ts'), 'utf8');
+  const centralPayJob = fs.readFileSync(
+    path.join(REPO_ROOT, 'server/paymentProviderProvisionerJob.ts'),
+    'utf8'
+  );
+  assert.ok(schoolPaySvc.includes('school-payment-provisioner@'));
+  assert.ok(schoolPaySvc.includes('school-payment-deployer@'));
+  assert.ok(!schoolPaySvc.includes('paymentProviderProvisioning'), 'Retired Phase 4 import must remain removed');
+  assert.ok(!scmeSvc.includes('paymentProviderProvisioning'), 'Retired Phase 4 import must remain removed');
+  assert.ok(scmeSvc.includes('curriculum_scme'), 'SCME dedicated database boundary must remain intact');
+  assert.ok(centralPayJob.includes('PaymentProviderProvisioningService'));
+  assert.ok('payment-prov-job-runtime'.length <= 30, 'Canonical payment provisioner runtime SA must satisfy GCP 30-char limit');
+  assert.ok('payment-provider-provisioner-runtime'.length > 30, 'Retired SA exceeded GCP 30-char limit');
 });

@@ -1,14 +1,18 @@
-# STATUS: PENDING IMAGE BUILD, DIGEST PIN & HUMAN APPROVAL
+# STATUS: PENDING IMAGE BUILD & IMMUTABLE DIGEST PIN (TEMPLATE VALID)
 # Standalone Cloud Run Job — curriculum-domain-manager (Independent Workload)
 # Runtime SA:  domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
-# Deployer SA: domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Deployer SA: domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com (pipeline build SA: curriculum-ci-deployer)
 # Build Config: deploy/cloud-build/build-curriculum-domain-manager.cloudbuild.yaml
 # Dockerfile:   apps/jobs/domain-manager/Dockerfile
-# Engine:       server/domains/{dnsExecutionService,domainVerificationService,domainLifecycleService,registrarAdapters}.ts
+# Engine:       server/domains/{dnsExecutionService,domainVerificationService,domainLifecycleService,domainLifecycleRepository,registrarAdapters}.ts
 #
-# Strict workload scope:
+# Strict workload scope & operational policy:
 #   - Domain-management responsibilities ONLY (DNS execution, verification, suspension, release, cert monitoring).
-#   - Must NOT perform GCP project creation, Cloud SQL provisioning, or payment-provider credential provisioning.
+#   - Durable PostgreSQL persistence (`production.custom_domain_bindings`, `custom_domain_dns_records`,
+#     `custom_domain_audit_events`, and `control_plane.cs_iime_tenant_workload_routes`); silent in-memory fallback forbidden.
+#   - `maxRetries: 0` is intentional: DNS/registrar mutations are non-atomic externally; retries are controlled
+#     explicitly by the orchestrator / operator using durable `idempotencyKey` checkpoints.
+#   - Internal execution deadline (`JOB_INTERNAL_TIMEOUT_MS=1740000`) stops cleanly 60s before Cloud Run `timeoutSeconds: 1800`.
 #   - Never uses mutable image tags, never embeds secrets, never uses default Compute Engine / curriculum-ci-deployer / vertex-express SAs.
 apiVersion: run.googleapis.com/v1
 kind: Job
@@ -41,16 +45,32 @@ spec:
                   value: production
                 - name: SPECIALIST_JOB_KIND
                   value: domain-manager
+                - name: CSIIME_REQUIRE_DURABLE_LEDGER
+                  value: 'true'
                 - name: GCP_PROJECT_ID
                   value: curious-subject-477114-e4
                 - name: GCP_REGION
                   value: europe-west1
                 - name: JOB_EXECUTION_IDENTITY
                   value: domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
-                - name: JOB_TIMEOUT_SECONDS
-                  value: '1740'
+                - name: JOB_INTERNAL_TIMEOUT_MS
+                  value: '1740000'
+                - name: PGSSLMODE
+                  value: verify-full
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: curriculum-postgres-runtime-url
+                      key: latest
+                - name: CONTROL_PLANE_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: curriculum-control-plane-secret
+                      key: latest
                 # Per-execution payload is injected at governed run-time via Cloud Run execution overrides:
                 #   DOMAIN_MANAGER_REQUEST_JSON
+                #   JOB_CORRELATION_ID
+                #   PROVISIONING_REQUEST_ID
                 # Optional non-secret Cloud DNS zone routing:
                 #   GOOGLE_CLOUD_DNS_MANAGED_ZONE
                 # Optional external registrar secrets (if enabled) MUST be injected exclusively via

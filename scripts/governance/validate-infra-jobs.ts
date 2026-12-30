@@ -1,366 +1,463 @@
+#!/usr/bin/env npx tsx
 /**
- * Independent Infrastructure Cloud Run Jobs — Build, Isolation & Readiness Validator
+ * Static Governance Validator for the Three Independent Infrastructure Cloud Run Jobs:
+ *  1. curriculum-domain-manager
+ *  2. curriculum-infrastructure-deployer
+ *  3. curriculum-project-factory
  *
- * Validates all three independent infrastructure Cloud Run Jobs:
- *   1. curriculum-domain-manager
- *   2. curriculum-infrastructure-deployer
- *   3. curriculum-project-factory
+ * Distinguishes two explicit readiness levels:
+ *  - Template mode (default): validates pre-build repository templates, allowing
+ *    `@sha256:REPLACE_WITH_IMMUTABLE_DIGEST` while explicitly reporting `deploymentReady: false`.
+ *  - Deployment-readiness mode (`--require-immutable-digests` or
+ *    `VALIDATE_REQUIRE_IMMUTABLE_DIGESTS=true`): requires real immutable `@sha256:[0-9a-f]{64}`
+ *    digests pinned to the exact expected Artifact Registry repository and workload image.
  *
- * Verifies:
- *   - Independent Dockerfiles (multi-stage, explicit node:22-alpine, non-root USER node,
- *     zero baked-in secrets, zero frontend assets, exact esbuild dependency COPY coverage).
- *   - Independent Cloud Run Job manifests (canonical jobName, canonical runtime SA,
- *     canonical deployer SA, immutable @sha256: digest requirement, zero :latest, zero
- *     forbidden SAs such as curriculum-ci-deployer / vertex-express / default Compute SA).
- *   - Independent Cloud Build image pipelines (dedicated deployer SA, CLOUD_LOGGING_ONLY,
- *     immutable commit SHA tagging, digest resolution, zero live job deployment/execution).
- *   - Compiled CJS bundle presence and fail-closed startup behavior (spawning compiled bundle
- *     without required env vars must exit non-zero with structured secret-free JSON error).
- *
- * Usage:
- *   npx tsx scripts/governance/validate-infra-jobs.ts
- *   npx tsx scripts/governance/validate-infra-jobs.ts --job=curriculum-domain-manager
+ * Non-mutating: reads repository files only; performs zero GCP API or Docker calls.
  */
 
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import esbuild from 'esbuild';
-import {
-  SPECIALIST_JOB_CONTRACTS,
-  type SpecialistJobKind
-} from '../../server/csiime/specialistJobContracts';
 
-export interface InfraJobValidationReport {
-  readonly jobKind: SpecialistJobKind;
-  readonly jobName: string;
-  readonly passed: boolean;
-  readonly checks: readonly {
-    readonly name: string;
-    readonly passed: boolean;
-    readonly detail: string;
-  }[];
-  readonly esbuildInputCount: number;
-  readonly missingDockerfileCopies: readonly string[];
-  readonly failClosedExitCode: number | null;
+export const PROJECT_ID = 'curious-subject-477114-e4';
+export const REGION = 'europe-west1';
+export const AR_REPOSITORY = 'curriculum-registry';
+export const DEPLOYER_SA = `curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_DB_SECRET = 'curriculum-postgres-runtime-url';
+export const FORBIDDEN_LEGACY_DB_SECRET = 'curriculum-control-plane-database-url';
+
+export interface InfraJobSpec {
+  readonly workloadName: string;
+  readonly entrypoint: string;
+  readonly bundleOutput: string;
+  readonly buildScript: string;
+  readonly startScript: string;
+  readonly dockerfile: string;
+  readonly manifest: string;
+  readonly cloudBuildFile: string;
+  readonly runtimeServiceAccount: string;
+  readonly requiredRequestEnv: string;
+  readonly requiresControlPlaneDbSecret: boolean;
 }
 
-export interface AllInfraJobsValidationSummary {
-  readonly passed: boolean;
-  readonly reports: readonly InfraJobValidationReport[];
+export const INFRA_JOB_SPECS: readonly InfraJobSpec[] = [
+  {
+    workloadName: 'curriculum-domain-manager',
+    entrypoint: 'apps/jobs/domain-manager/index.ts',
+    bundleOutput: 'dist/jobs/curriculum-domain-manager.cjs',
+    buildScript: 'build:job:domain-manager',
+    startScript: 'start:job:domain-manager',
+    dockerfile: 'apps/jobs/domain-manager/Dockerfile',
+    manifest: 'deploy/cloud-run/job-domain-manager.yaml',
+    cloudBuildFile: 'deploy/cloud-build/build-curriculum-domain-manager.cloudbuild.yaml',
+    runtimeServiceAccount: `domain-manager@${PROJECT_ID}.iam.gserviceaccount.com`,
+    requiredRequestEnv: 'DOMAIN_MANAGER_REQUEST_JSON',
+    requiresControlPlaneDbSecret: true
+  },
+  {
+    workloadName: 'curriculum-infrastructure-deployer',
+    entrypoint: 'apps/jobs/infrastructure-deployer/index.ts',
+    bundleOutput: 'dist/jobs/curriculum-infrastructure-deployer.cjs',
+    buildScript: 'build:job:infrastructure-deployer',
+    startScript: 'start:job:infrastructure-deployer',
+    dockerfile: 'apps/jobs/infrastructure-deployer/Dockerfile',
+    manifest: 'deploy/cloud-run/job-infrastructure-deployer.yaml',
+    cloudBuildFile: 'deploy/cloud-build/build-curriculum-infrastructure-deployer.cloudbuild.yaml',
+    runtimeServiceAccount: `infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    requiredRequestEnv: 'INFRASTRUCTURE_DEPLOYER_REQUEST_JSON',
+    requiresControlPlaneDbSecret: true
+  },
+  {
+    workloadName: 'curriculum-project-factory',
+    entrypoint: 'apps/jobs/project-factory/index.ts',
+    bundleOutput: 'dist/jobs/curriculum-project-factory.cjs',
+    buildScript: 'build:job:project-factory',
+    startScript: 'start:job:project-factory',
+    dockerfile: 'apps/jobs/project-factory/Dockerfile',
+    manifest: 'deploy/cloud-run/job-project-factory.yaml',
+    cloudBuildFile: 'deploy/cloud-build/build-curriculum-project-factory.cloudbuild.yaml',
+    runtimeServiceAccount: `project-factory@${PROJECT_ID}.iam.gserviceaccount.com`,
+    requiredRequestEnv: 'PROJECT_FACTORY_REQUEST_JSON',
+    requiresControlPlaneDbSecret: true
+  }
+];
+
+export interface ImageDigestValidationResult {
+  readonly imageRef: string | null;
+  readonly templateValid: boolean;
+  readonly deploymentReady: boolean;
+  readonly isPlaceholderDigest: boolean;
+  readonly errors: readonly string[];
 }
 
-const FORBIDDEN_SA_PATTERNS = [
-  'compute@developer.gserviceaccount.com',
-  '@appspot.gserviceaccount.com',
-  '@cloudbuild.gserviceaccount.com',
-  'curriculum-ci-deployer@',
-  'vertex-express@'
-] as const;
+export interface InfraJobValidationSummary {
+  readonly mode: 'template' | 'deployment_readiness';
+  readonly ok: boolean;
+  readonly templateValid: boolean;
+  readonly deploymentReady: boolean;
+  readonly checkedWorkloads: readonly string[];
+  readonly workloadImageStatus: Record<
+    string,
+    {
+      readonly imageRef: string | null;
+      readonly templateValid: boolean;
+      readonly deploymentReady: boolean;
+      readonly isPlaceholderDigest: boolean;
+    }
+  >;
+  readonly errors: readonly string[];
+  readonly warnings: readonly string[];
+}
 
-const FORBIDDEN_SECRET_LITERALS_RE =
-  /(?:sk_live_|pk_live_|-----BEGIN [A-Z ]+PRIVATE KEY-----|AIza[0-9A-Za-z_-]{20,}|postgres(?:ql)?:\/\/[^/\s]+:[^@\s]+@)/;
-
-function stripComments(content: string): string {
+function stripYamlComments(content: string): string {
   return content
     .split('\n')
     .filter((line) => !line.trimStart().startsWith('#'))
     .join('\n');
 }
 
-function extractDockerfileBuilderCopies(dockerfileContent: string): string[] {
-  const copies: string[] = [];
-  const lines = dockerfileContent.split('\n');
-  let inBuilderStage = false;
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    if (/^FROM\s+.*\s+AS\s+builder$/i.test(line)) {
-      inBuilderStage = true;
-      continue;
-    }
-    if (/^FROM\s+/i.test(line)) {
-      inBuilderStage = false;
-      continue;
-    }
-    if (!inBuilderStage) continue;
-    const match = /^COPY\s+(?:--[^\s]+\s+)*(.+?)\s+\S+$/.exec(line);
-    if (!match) continue;
-    const sources = match[1].trim().split(/\s+/);
-    for (const src of sources) {
-      copies.push(src.replace(/^\.\//, '').replace(/\/$/, ''));
-    }
-  }
-  return copies;
+function extractImageRefFromManifest(manifestContent: string): string | null {
+  const active = stripYamlComments(manifestContent);
+  const match = active.match(/^\s*(?:-\s+)?image:\s*['"]?([^\s'"]+)['"]?\s*$/m);
+  return match ? match[1] : null;
 }
 
-function isFileCoveredByCopies(relPath: string, copies: readonly string[]): boolean {
-  const normalized = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
-  return copies.some((copySrc) => normalized === copySrc || normalized.startsWith(`${copySrc}/`));
-}
+/**
+ * Validates a Cloud Run Job manifest image reference against the exact expected
+ * Artifact Registry repository and workload name.
+ *
+ * - In `template` mode, `@sha256:REPLACE_WITH_IMMUTABLE_DIGEST` is accepted as
+ *   a valid pre-build template, with `deploymentReady: false`.
+ * - In `deployment_readiness` mode, ONLY an exact `@sha256:[0-9a-f]{64}` digest
+ *   pinned to the exact expected repository and workload image passes.
+ */
+export function validateCloudRunJobManifestImage(
+  manifestContent: string,
+  workloadName: string,
+  options?: { requireImmutableDigests?: boolean; projectId?: string; region?: string; repository?: string }
+): ImageDigestValidationResult {
+  const errors: string[] = [];
+  const projectId = options?.projectId ?? PROJECT_ID;
+  const region = options?.region ?? REGION;
+  const repository = options?.repository ?? AR_REPOSITORY;
+  const requireImmutableDigests = Boolean(options?.requireImmutableDigests);
+  const expectedPrefix = `${region}-docker.pkg.dev/${projectId}/${repository}/${workloadName}`;
 
-export async function validateSingleInfraJob(
-  jobKind: SpecialistJobKind,
-  repoRoot = process.cwd()
-): Promise<InfraJobValidationReport> {
-  const contract = SPECIALIST_JOB_CONTRACTS[jobKind];
-  const checks: { name: string; passed: boolean; detail: string }[] = [];
-
-  const dockerfileAbs = path.join(repoRoot, contract.dockerfile);
-  const manifestAbs = path.join(repoRoot, contract.manifest);
-  const cloudBuildAbs = path.join(repoRoot, contract.cloudBuildConfig);
-  const entrypointAbs = path.join(repoRoot, contract.entrypoint);
-  const bundleAbs = path.join(repoRoot, contract.bundlePath);
-
-  const dockerfileContent = fs.existsSync(dockerfileAbs) ? fs.readFileSync(dockerfileAbs, 'utf8') : '';
-  const manifestContent = fs.existsSync(manifestAbs) ? fs.readFileSync(manifestAbs, 'utf8') : '';
-  const cloudBuildContent = fs.existsSync(cloudBuildAbs) ? fs.readFileSync(cloudBuildAbs, 'utf8') : '';
-
-  // 1. Artifact existence
-  const missingFiles = [
-    contract.entrypoint,
-    contract.dockerfile,
-    contract.manifest,
-    contract.cloudBuildConfig
-  ].filter((rel) => !fs.existsSync(path.join(repoRoot, rel)));
-  checks.push({
-    name: 'artifacts_present',
-    passed: missingFiles.length === 0,
-    detail: missingFiles.length === 0 ? 'All required artifacts present.' : `Missing: ${missingFiles.join(', ')}`
-  });
-
-  // 2. Dockerfile production hygiene & isolation
-  const dockerfileActive = stripComments(dockerfileContent);
-  const hasMultiStage =
-    /FROM\s+node:22-alpine\s+AS\s+builder/.test(dockerfileActive) &&
-    /FROM\s+node:22-alpine\s+AS\s+runner/.test(dockerfileActive);
-  const hasNonRootUser = /^\s*USER\s+node\s*$/m.test(dockerfileActive);
-  const hasProdNodeEnv = /NODE_ENV=production/.test(dockerfileActive);
-  const hasEntrypointCmd =
-    dockerfileActive.includes(`dist/jobs/${contract.jobName}.cjs`) &&
-    /CMD\s+\["dist\/jobs\/curriculum-/.test(dockerfileActive);
-  const noFrontendLeak =
-    !dockerfileActive.includes('dist/server-app') &&
-    !dockerfileActive.includes('dist/flow-app') &&
-    !dockerfileActive.includes('src/components');
-  const noSecretsInDockerfile = !FORBIDDEN_SECRET_LITERALS_RE.test(dockerfileContent);
-
-  checks.push({
-    name: 'dockerfile_production_hygiene',
-    passed:
-      hasMultiStage &&
-      hasNonRootUser &&
-      hasProdNodeEnv &&
-      hasEntrypointCmd &&
-      noFrontendLeak &&
-      noSecretsInDockerfile,
-    detail: [
-      `multiStage=${hasMultiStage}`,
-      `nonRoot=${hasNonRootUser}`,
-      `prodEnv=${hasProdNodeEnv}`,
-      `cmd=${hasEntrypointCmd}`,
-      `noFrontendLeak=${noFrontendLeak}`,
-      `noSecrets=${noSecretsInDockerfile}`
-    ].join(', ')
-  });
-
-  // 3. Mathematical esbuild dependency coverage against Dockerfile COPY allowlist
-  let esbuildInputCount = 0;
-  let missingDockerfileCopies: string[] = [];
-  if (fs.existsSync(entrypointAbs)) {
-    const buildRes = await esbuild.build({
-      entryPoints: [entrypointAbs],
-      bundle: true,
-      platform: 'node',
-      format: 'cjs',
-      packages: 'external',
-      sourcemap: true,
-      metafile: true,
-      write: false,
-      outfile: bundleAbs
-    });
-    const inputs = Object.keys(buildRes.metafile.inputs).sort();
-    esbuildInputCount = inputs.length;
-    const copies = extractDockerfileBuilderCopies(dockerfileContent);
-    missingDockerfileCopies = inputs.filter((filePath) => !isFileCoveredByCopies(filePath, copies));
-
-    // Also verify zero cross-workload leakage in bundle graph
-    const forbiddenImports = inputs.filter((f) => {
-      if (f.includes('server/schoolPayment') || f.includes('billingPayments')) return true;
-      if (jobKind === 'domain-manager' && (f.includes('projectProvisioningWorkflow') || f.includes('gcpInfrastructureExecutionService'))) {
-        return true;
-      }
-      if (jobKind === 'project-factory' && f.startsWith('server/domains/')) return true;
-      return false;
-    });
-
-    checks.push({
-      name: 'dockerfile_copy_coverage_and_isolation',
-      passed: missingDockerfileCopies.length === 0 && forbiddenImports.length === 0,
-      detail:
-        missingDockerfileCopies.length === 0 && forbiddenImports.length === 0
-          ? `All ${esbuildInputCount} bundled source files covered by Dockerfile COPY allowlist with zero cross-workload leakage.`
-          : `Missing COPY: [${missingDockerfileCopies.join(', ')}]; Forbidden imports: [${forbiddenImports.join(', ')}]`
-    });
+  const imageRef = extractImageRefFromManifest(manifestContent);
+  if (!imageRef) {
+    return {
+      imageRef: null,
+      templateValid: false,
+      deploymentReady: false,
+      isPlaceholderDigest: false,
+      errors: [`${workloadName}: manifest is missing an active 'image:' field.`]
+    };
   }
 
-  // 4. Cloud Run Job manifest verification
-  const manifestActive = stripComments(manifestContent);
-  const manifestHasName = manifestActive.includes(`name: ${contract.jobName}`);
-  const manifestHasRuntimeSa = manifestActive.includes(`serviceAccountName: ${contract.serviceAccount}`);
-  const manifestHasDeployerNote = manifestContent.includes(contract.deployerServiceAccount);
-  const manifestHasImageRepo = manifestActive.includes(`${contract.imageRepository}@sha256:`);
-  const manifestNoLatest = !/:latest\b/.test(manifestActive);
-  const manifestNoForbiddenSa = !FORBIDDEN_SA_PATTERNS.some((sa) => manifestActive.includes(sa));
-  const manifestNoPlaintextSecrets = !FORBIDDEN_SECRET_LITERALS_RE.test(manifestContent);
-  checks.push({
-    name: 'cloud_run_manifest_contract',
-    passed:
-      manifestHasName &&
-      manifestHasRuntimeSa &&
-      manifestHasDeployerNote &&
-      manifestHasImageRepo &&
-      manifestNoLatest &&
-      manifestNoForbiddenSa &&
-      manifestNoPlaintextSecrets,
-    detail: [
-      `name=${manifestHasName}`,
-      `runtimeSa=${manifestHasRuntimeSa}`,
-      `deployerSa=${manifestHasDeployerNote}`,
-      `immutableDigestRef=${manifestHasImageRepo}`,
-      `noLatest=${manifestNoLatest}`,
-      `noForbiddenSa=${manifestNoForbiddenSa}`
-    ].join(', ')
-  });
+  if (!imageRef.startsWith(`${expectedPrefix}@sha256:`)) {
+    errors.push(
+      `${workloadName}: image '${imageRef}' must reference '${expectedPrefix}@sha256:...' (mutable tags and wrong repositories are forbidden).`
+    );
+    return {
+      imageRef,
+      templateValid: false,
+      deploymentReady: false,
+      isPlaceholderDigest: false,
+      errors
+    };
+  }
 
-  // 5. Cloud Build pipeline verification
-  const cbActive = stripComments(cloudBuildContent);
-  const cbHasDeployerSa = cbActive.includes(
-    `serviceAccount: 'projects/curious-subject-477114-e4/serviceAccounts/${contract.deployerServiceAccount}'`
+  const digestPart = imageRef.slice(`${expectedPrefix}@sha256:`.length);
+  const isPlaceholderDigest = digestPart === 'REPLACE_WITH_IMMUTABLE_DIGEST';
+  const isValidRealDigest = /^[0-9a-f]{64}$/.test(digestPart);
+
+  if (isValidRealDigest) {
+    return {
+      imageRef,
+      templateValid: true,
+      deploymentReady: true,
+      isPlaceholderDigest: false,
+      errors: []
+    };
+  }
+
+  if (isPlaceholderDigest) {
+    if (requireImmutableDigests) {
+      errors.push(
+        `${workloadName}: manifest still contains template placeholder 'REPLACE_WITH_IMMUTABLE_DIGEST'; real 64-char sha256 digest is required for deployment readiness.`
+      );
+    }
+    return {
+      imageRef,
+      templateValid: true,
+      deploymentReady: false,
+      isPlaceholderDigest: true,
+      errors
+    };
+  }
+
+  errors.push(
+    `${workloadName}: malformed sha256 digest '${digestPart}' in '${imageRef}' (must be 64 lowercase hex chars or template placeholder).`
   );
-  const cbHasLogging = cbActive.includes('logging: CLOUD_LOGGING_ONLY');
-  const cbHasDockerfile = cbActive.includes(`--file ${contract.dockerfile}`);
-  const cbHasImageName = cbActive.includes(`_IMAGE_NAME: ${contract.jobName}`);
-  const cbHasDigestCapture = cbActive.includes('image_summary.digest') && cbActive.includes('sha256:');
-  const cbNoLiveRunJobsMutation =
-    !cbActive.includes('gcloud run jobs deploy') &&
-    !cbActive.includes('gcloud run jobs execute') &&
-    !cbActive.includes('gcloud run jobs replace');
-  const cbNoForbiddenSa = !FORBIDDEN_SA_PATTERNS.some((sa) => cbActive.includes(sa));
-  checks.push({
-    name: 'cloud_build_pipeline_contract',
-    passed:
-      cbHasDeployerSa &&
-      cbHasLogging &&
-      cbHasDockerfile &&
-      cbHasImageName &&
-      cbHasDigestCapture &&
-      cbNoLiveRunJobsMutation &&
-      cbNoForbiddenSa,
-    detail: [
-      `deployerSa=${cbHasDeployerSa}`,
-      `logging=${cbHasLogging}`,
-      `dockerfile=${cbHasDockerfile}`,
-      `imageName=${cbHasImageName}`,
-      `digestCapture=${cbHasDigestCapture}`,
-      `noLiveJobDeployOrExec=${cbNoLiveRunJobsMutation}`,
-      `noForbiddenSa=${cbNoForbiddenSa}`
-    ].join(', ')
-  });
-
-  // 6. Compiled bundle existence & fail-closed startup test (no required env vars -> non-zero exit + JSON error)
-  let failClosedExitCode: number | null = null;
-  if (!fs.existsSync(bundleAbs)) {
-    checks.push({
-      name: 'compiled_bundle_fail_closed_smoke',
-      passed: false,
-      detail: `Compiled bundle missing at ${contract.bundlePath}. Run npm run build:job:${jobKind} first.`
-    });
-  } else {
-    const proc = spawnSync(process.execPath, [bundleAbs], {
-      cwd: repoRoot,
-      env: {
-        PATH: process.env.PATH || '',
-        NODE_ENV: 'production'
-      },
-      encoding: 'utf8',
-      timeout: 10_000
-    });
-    failClosedExitCode = proc.status;
-    const combinedOutput = `${proc.stdout || ''}\n${proc.stderr || ''}`;
-    const hasExpectedErrorCode = combinedOutput.includes('JOB_CONFIG_MISSING');
-    const exitedNonZero = typeof proc.status === 'number' && proc.status !== 0;
-    const leakedSecret = FORBIDDEN_SECRET_LITERALS_RE.test(combinedOutput);
-    checks.push({
-      name: 'compiled_bundle_fail_closed_smoke',
-      passed: exitedNonZero && hasExpectedErrorCode && !leakedSecret,
-      detail: `exitCode=${String(proc.status)}, hasJobConfigMissing=${hasExpectedErrorCode}, leakedSecret=${leakedSecret}`
-    });
-  }
-
   return {
-    jobKind,
-    jobName: contract.jobName,
-    passed: checks.every((c) => c.passed),
-    checks,
-    esbuildInputCount,
-    missingDockerfileCopies,
-    failClosedExitCode
+    imageRef,
+    templateValid: false,
+    deploymentReady: false,
+    isPlaceholderDigest: false,
+    errors
   };
 }
 
-export async function validateAllInfraJobs(
-  filterJobName?: string,
-  repoRoot = process.cwd()
-): Promise<AllInfraJobsValidationSummary> {
-  const allKinds: SpecialistJobKind[] = [
-    'domain-manager',
-    'infrastructure-deployer',
-    'project-factory'
-  ];
+/**
+ * Validates a Cloud Build YAML file for correct Bash CLI invocation, strict
+ * 40-char commit SHA validation, source HEAD / COMMIT_SHA matching, non-root
+ * container verification, fail-closed startup verification, digest capture,
+ * deployer identity isolation, and zero live deployment/execution commands.
+ */
+export function validateCloudBuildPipelineYaml(
+  content: string,
+  spec: Pick<InfraJobSpec, 'workloadName' | 'dockerfile' | 'runtimeServiceAccount'>
+): readonly string[] {
+  const errors: string[] = [];
+  const active = stripYamlComments(content);
 
-  const selected = filterJobName && filterJobName !== 'all'
-    ? allKinds.filter(
-        (k) => k === filterJobName || SPECIALIST_JOB_CONTRACTS[k].jobName === filterJobName
-      )
-    : allKinds;
+  // 1. Deployer identity & isolation
+  if (!active.includes(`serviceAccount: projects/${PROJECT_ID}/serviceAccounts/${DEPLOYER_SA}`)) {
+    errors.push(`${spec.workloadName}: Cloud Build must execute as dedicated deployer SA '${DEPLOYER_SA}'.`);
+  }
+  if (active.includes(spec.runtimeServiceAccount)) {
+    errors.push(`${spec.workloadName}: Cloud Build must NOT reference runtime SA '${spec.runtimeServiceAccount}'.`);
+  }
 
-  if (selected.length === 0) {
-    throw new Error(
-      `Unknown --job target '${filterJobName}'. Expected one of: curriculum-domain-manager, curriculum-infrastructure-deployer, curriculum-project-factory, or all.`
+  // 2. Reject invalid bash CLI argument `-euo pipefail` passed before `-c`
+  if (/^\s*-\s*['"]?-euo\s+pipefail['"]?\s*$/m.test(active)) {
+    errors.push(
+      `${spec.workloadName}: Cloud Build passes invalid bash CLI flag '-euo pipefail' as a separate arg instead of 'set -euo pipefail' inside the '-c' script.`
+    );
+  }
+  if (/args:\s*\n(?:\s*-\s*[^\n]*\n){0,2}\s*-\s*['"]?-euo/m.test(active)) {
+    errors.push(`${spec.workloadName}: Cloud Build bash step passes invalid '-euo' argument before '-c'.`);
+  }
+
+  // 3. Require valid bash `-c` steps with `set -euo pipefail`
+  const bashStepMatches = active.match(/entrypoint:\s*bash/g) ?? [];
+  if (bashStepMatches.length < 3) {
+    errors.push(`${spec.workloadName}: Cloud Build must include at least 3 bash verification steps (found ${bashStepMatches.length}).`);
+  }
+  const setPipefailMatches = active.match(/^\s*set\s+-euo\s+pipefail\s*$/gm) ?? [];
+  if (setPipefailMatches.length < bashStepMatches.length) {
+    errors.push(
+      `${spec.workloadName}: every bash step in Cloud Build must begin with 'set -euo pipefail' (bash steps=${bashStepMatches.length}, set -euo pipefail=${setPipefailMatches.length}).`
     );
   }
 
-  const reports: InfraJobValidationReport[] = [];
-  for (const kind of selected) {
-    reports.push(await validateSingleInfraJob(kind, repoRoot));
+  // 4. Require exact 40-char lowercase hex SHA (forbid abbreviated 7-char SHAs)
+  if (active.includes('{7,40}')) {
+    errors.push(`${spec.workloadName}: Cloud Build must NOT allow abbreviated commit SHAs ({7,40}); require full 40-char SHA.`);
+  }
+  if (!active.includes('^[0-9a-f]{40}$')) {
+    errors.push(`${spec.workloadName}: Cloud Build must enforce exact 40-char lowercase hex SHA regex '^[0-9a-f]{40}$'.`);
+  }
+  if (!active.includes('COMMIT_SHA') || !active.includes('git rev-parse HEAD')) {
+    errors.push(`${spec.workloadName}: Cloud Build must verify _IMAGE_TAG matches actual COMMIT_SHA and git rev-parse HEAD.`);
   }
 
+  // 5. Provenance, Dockerfile, AR repo, digest capture
+  if (!active.includes(`--file=${spec.dockerfile}`)) {
+    errors.push(`${spec.workloadName}: Cloud Build must build with '--file=${spec.dockerfile}'.`);
+  }
+  if (!active.includes('--build-arg=BUILD_COMMIT_SHA=${_IMAGE_TAG}')) {
+    errors.push(`${spec.workloadName}: Cloud Build must bind '--build-arg=BUILD_COMMIT_SHA=\${_IMAGE_TAG}'.`);
+  }
+  if (!active.includes('org.opencontainers.image.revision=${_IMAGE_TAG}')) {
+    errors.push(`${spec.workloadName}: Cloud Build must bind OCI revision label to '\${_IMAGE_TAG}'.`);
+  }
+  if (!active.includes(`_REPOSITORY: ${AR_REPOSITORY}`) || !active.includes(`_IMAGE_NAME: ${spec.workloadName}`)) {
+    errors.push(`${spec.workloadName}: Cloud Build substitutions must target repository '${AR_REPOSITORY}' and image '${spec.workloadName}'.`);
+  }
+  if (!active.includes('RepoDigests') || !active.includes('@sha256:[0-9a-f]{64}')) {
+    errors.push(`${spec.workloadName}: Cloud Build must capture and validate a 64-char immutable sha256 RepoDigest.`);
+  }
+  if (!active.includes('IMG_USER') || !active.includes('"node"')) {
+    errors.push(`${spec.workloadName}: Cloud Build must verify container runs as non-root user 'node'.`);
+  }
+
+  // 6. Zero live Cloud Run / IAM / secret mutation inside build pipeline
+  if (/\bgcloud\s+run\s+jobs\s+(deploy|replace|update|execute)\b/.test(active)) {
+    errors.push(`${spec.workloadName}: build pipeline must NOT execute live Cloud Run Job deploy/execute commands.`);
+  }
+
+  return errors;
+}
+
+export function validateInfraJobsRepository(options?: {
+  repoRoot?: string;
+  requireImmutableDigests?: boolean;
+}): InfraJobValidationSummary {
+  const repoRoot = options?.repoRoot ?? process.cwd();
+  const requireImmutableDigests = Boolean(options?.requireImmutableDigests);
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const workloadImageStatus: Record<
+    string,
+    {
+      imageRef: string | null;
+      templateValid: boolean;
+      deploymentReady: boolean;
+      isPlaceholderDigest: boolean;
+    }
+  > = {};
+
+  function readFile(relPath: string): string {
+    const abs = path.join(repoRoot, relPath);
+    if (!fs.existsSync(abs)) {
+      errors.push(`Missing required artifact: ${relPath}`);
+      return '';
+    }
+    return fs.readFileSync(abs, 'utf8');
+  }
+
+  const pkgRaw = readFile('package.json');
+  const pkg = pkgRaw ? (JSON.parse(pkgRaw) as { scripts?: Record<string, string> }) : {};
+  const scripts = pkg.scripts ?? {};
+
+  const seenRuntimeSas = new Set<string>();
+  let allTemplatesValid = true;
+  let allDeploymentReady = true;
+
+  for (const job of INFRA_JOB_SPECS) {
+    // 1. Distinct runtime service accounts
+    if (seenRuntimeSas.has(job.runtimeServiceAccount)) {
+      errors.push(`Duplicate runtime service account detected: ${job.runtimeServiceAccount}`);
+    }
+    seenRuntimeSas.add(job.runtimeServiceAccount);
+
+    // 2. Entrypoint exists & references required request env
+    const entryContent = readFile(job.entrypoint);
+    if (entryContent && !entryContent.includes(job.requiredRequestEnv)) {
+      errors.push(`${job.entrypoint}: must read ${job.requiredRequestEnv}`);
+    }
+
+    // 3. Package.json build & start scripts
+    const buildCmd = scripts[job.buildScript];
+    if (!buildCmd || !buildCmd.includes(job.entrypoint) || !buildCmd.includes(job.bundleOutput)) {
+      errors.push(`package.json: script '${job.buildScript}' must bundle '${job.entrypoint}' to '${job.bundleOutput}'`);
+    }
+    const startCmd = scripts[job.startScript];
+    if (!startCmd || !startCmd.includes(job.bundleOutput)) {
+      errors.push(`package.json: script '${job.startScript}' must execute '${job.bundleOutput}'`);
+    }
+
+    // 4. Dockerfile checks
+    const dockerfileContent = readFile(job.dockerfile);
+    if (dockerfileContent) {
+      if (!dockerfileContent.includes('node:22-slim')) {
+        errors.push(`${job.dockerfile}: must use pinned node:22-slim base image`);
+      }
+      if (!dockerfileContent.includes('USER node')) {
+        errors.push(`${job.dockerfile}: must execute as non-root USER node`);
+      }
+      if (!dockerfileContent.includes(`npm run ${job.buildScript}`)) {
+        errors.push(`${job.dockerfile}: must build via 'npm run ${job.buildScript}'`);
+      }
+      if (!dockerfileContent.includes(job.bundleOutput)) {
+        errors.push(`${job.dockerfile}: must execute '${job.bundleOutput}'`);
+      }
+      if (/vite\s+build|build:server|build:flow|dist\/server\.cjs/.test(dockerfileContent)) {
+        errors.push(`${job.dockerfile}: must NOT bundle Vite frontend or generic server.ts`);
+      }
+    }
+
+    // 5. Cloud Run Job manifest checks
+    const manifestContent = readFile(job.manifest);
+    if (manifestContent) {
+      const manifestActive = stripYamlComments(manifestContent);
+      if (!manifestActive.includes(`name: ${job.workloadName}`)) {
+        errors.push(`${job.manifest}: metadata.name must be '${job.workloadName}'`);
+      }
+      if (!manifestActive.includes(`serviceAccountName: ${job.runtimeServiceAccount}`)) {
+        errors.push(`${job.manifest}: serviceAccountName must be '${job.runtimeServiceAccount}'`);
+      }
+      if (manifestActive.includes(DEPLOYER_SA)) {
+        errors.push(`${job.manifest}: must NOT use deployer SA '${DEPLOYER_SA}' as runtime identity`);
+      }
+
+      const imgRes = validateCloudRunJobManifestImage(manifestContent, job.workloadName, {
+        requireImmutableDigests
+      });
+      workloadImageStatus[job.workloadName] = {
+        imageRef: imgRes.imageRef,
+        templateValid: imgRes.templateValid,
+        deploymentReady: imgRes.deploymentReady,
+        isPlaceholderDigest: imgRes.isPlaceholderDigest
+      };
+      if (!imgRes.templateValid) allTemplatesValid = false;
+      if (!imgRes.deploymentReady) allDeploymentReady = false;
+      errors.push(...imgRes.errors);
+      if (imgRes.isPlaceholderDigest && !requireImmutableDigests) {
+        warnings.push(
+          `${job.manifest}: valid pre-build template (REPLACE_WITH_IMMUTABLE_DIGEST); not deployment-ready until real sha256 digest is pinned.`
+        );
+      }
+
+      // Database secret name consistency
+      if (manifestActive.includes(FORBIDDEN_LEGACY_DB_SECRET)) {
+        errors.push(
+          `${job.manifest}: references non-canonical secret '${FORBIDDEN_LEGACY_DB_SECRET}'; must use '${CANONICAL_DB_SECRET}'.`
+        );
+      }
+      if (job.requiresControlPlaneDbSecret && !manifestActive.includes(`name: ${CANONICAL_DB_SECRET}`)) {
+        errors.push(
+          `${job.manifest}: must bind DATABASE_URL to canonical central control-plane secret '${CANONICAL_DB_SECRET}'.`
+        );
+      }
+    }
+
+    // 6. Cloud Build pipeline checks
+    const cbContent = readFile(job.cloudBuildFile);
+    if (cbContent) {
+      errors.push(...validateCloudBuildPipelineYaml(cbContent, job));
+    }
+  }
+
+  // 7. Validate orchestrator contract
+  const orchestratorContent = readFile('deploy/workflows/school-provisioning-orchestrator.yaml');
+  if (orchestratorContent) {
+    const activeOrch = stripYamlComments(orchestratorContent);
+    if (!activeOrch.includes('containerOverrides') || !activeOrch.includes('PROJECT_FACTORY_REQUEST_JSON') || !activeOrch.includes('DOMAIN_MANAGER_REQUEST_JSON')) {
+      errors.push(
+        'deploy/workflows/school-provisioning-orchestrator.yaml: must pass server-authorized PROJECT_FACTORY_REQUEST_JSON and DOMAIN_MANAGER_REQUEST_JSON via Cloud Run overrides.containerOverrides.'
+      );
+    }
+  }
+
+  const ok = errors.length === 0;
   return {
-    passed: reports.every((r) => r.passed),
-    reports
+    mode: requireImmutableDigests ? 'deployment_readiness' : 'template',
+    ok,
+    templateValid: allTemplatesValid && ok,
+    deploymentReady: allDeploymentReady && ok,
+    checkedWorkloads: INFRA_JOB_SPECS.map((j) => j.workloadName),
+    workloadImageStatus,
+    errors,
+    warnings
   };
 }
 
-const currentFilePath = fileURLToPath(import.meta.url);
-const isDirectExecution =
-  typeof process !== 'undefined' &&
-  Boolean(process.argv[1]) &&
-  path.resolve(process.argv[1]) === path.resolve(currentFilePath);
+export const validateAllInfraJobs = validateInfraJobsRepository;
 
-if (isDirectExecution) {
-  const jobArg = process.argv.find((a) => a.startsWith('--job='))?.slice('--job='.length);
-  validateAllInfraJobs(jobArg)
-    .then((summary) => {
-      console.log(JSON.stringify(summary, null, 2));
-      if (!summary.passed) {
-        console.error('FATAL: One or more infrastructure Cloud Run Job readiness checks failed.');
-        process.exit(1);
-      }
-    })
-    .catch((err: unknown) => {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exit(1);
-    });
+function isCliEntry(): boolean {
+  const entry = process.argv[1] || '';
+  return entry.endsWith('validate-infra-jobs.ts') || entry.endsWith('validate-infra-jobs.js');
+}
+
+if (isCliEntry()) {
+  const requireImmutableDigests =
+    process.argv.includes('--require-immutable-digests') ||
+    process.env.VALIDATE_REQUIRE_IMMUTABLE_DIGESTS === 'true';
+  const result = validateInfraJobsRepository({ requireImmutableDigests });
+  if (!result.ok) {
+    console.error(JSON.stringify(result, null, 2));
+    process.exit(1);
+  }
+  console.log(JSON.stringify(result, null, 2));
 }

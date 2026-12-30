@@ -432,6 +432,48 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
     removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding payment-prov-job-runtime@${PROJECT_ID}.iam.gserviceaccount.com --member=serviceAccount:payment-prov-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
     identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
     liveBindingVerified: false
+  },
+  // 12f. Domain Manager Runtime SA — Strictly Resource-Scoped Secret Manager Access (Control-Plane Durable DB)
+  {
+    grantId: 'iam-domain-manager-scoped-secrets',
+    principal: `serviceAccount:domain-manager@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Strictly resource-scoped Secret Manager read access on central runtime DB URL and control-plane HMAC secret for durable custom domain lifecycle persistence (ZERO access to migration DB, SCME secrets, or payment secrets)',
+    exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
+    resourceScope: `projects/${PROJECT_ID}/secrets/{curriculum-postgres-runtime-url,curriculum-control-plane-secret}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud secrets get-iam-policy curriculum-postgres-runtime-url --project=${PROJECT_ID} && gcloud secrets get-iam-policy curriculum-control-plane-secret --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:domain-manager@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor --project=${PROJECT_ID}`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12g. Infrastructure Deployer Runtime SA — Strictly Resource-Scoped Secret Manager Access (Control-Plane Ledger + PIAM)
+  {
+    grantId: 'iam-infrastructure-deployer-scoped-secrets',
+    principal: `serviceAccount:infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Strictly resource-scoped Secret Manager read access on central runtime DB URL, control-plane HMAC secret, and PIAM verification endpoint/token for shared-platform infrastructure execution (ZERO access to migration DB, SCME secrets, or payment secrets)',
+    exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
+    resourceScope: `projects/${PROJECT_ID}/secrets/{curriculum-postgres-runtime-url,curriculum-control-plane-secret,curriculum-csiime-piam-verify-endpoint,curriculum-csiime-piam-api-token}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud secrets get-iam-policy curriculum-postgres-runtime-url --project=${PROJECT_ID} && gcloud secrets get-iam-policy curriculum-csiime-piam-api-token --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor --project=${PROJECT_ID}`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 12h. Project Factory Runtime SA — Strictly Resource-Scoped Secret Manager Access (Control-Plane Ledger + PIAM)
+  {
+    grantId: 'iam-project-factory-scoped-secrets',
+    principal: `serviceAccount:project-factory@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Strictly resource-scoped Secret Manager read access on central runtime DB URL, control-plane HMAC secret, and PIAM verification endpoint/token for 20-step standalone school project provisioning (ZERO access to migration DB, SCME secrets, or payment secrets)',
+    exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
+    resourceScope: `projects/${PROJECT_ID}/secrets/{curriculum-postgres-runtime-url,curriculum-control-plane-secret,curriculum-csiime-piam-verify-endpoint,curriculum-csiime-piam-api-token}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud secrets get-iam-policy curriculum-postgres-runtime-url --project=${PROJECT_ID} && gcloud secrets get-iam-policy curriculum-csiime-piam-api-token --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:project-factory@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor --project=${PROJECT_ID}`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
   }
 ];
 

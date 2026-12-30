@@ -8,9 +8,10 @@
  *  - Specialist execution engines remain strictly separated:
  *      1. Project Factory          (`server/csiime/projectProvisioningWorkflow.ts`)
  *      2. Infrastructure Deployer  (`server/csiime/gcpInfrastructureExecutionService.ts`)
- *      3. Domain Manager           (`server/domains/dnsExecutionService.ts`, `domainVerificationService.ts`, `domainLifecycleService.ts`)
- *  - `curriculum-billing-payments` (runtime service) and `school-instance-payment-provisioning`
- *    remain completely distinct from all three infrastructure specialist jobs.
+ *      3. Domain Manager           (`server/domains/dnsExecutionService.ts`, `domainVerificationService.ts`, `domainLifecycleService.ts`, `domainLifecycleRepository.ts`)
+ *  - `curriculum-billing-payments` (runtime service), `curriculum-payment-provider-provisioner`
+ *    (central onboarding job), `school-instance-payment-provisioning` (per-school payment job manager),
+ *    and `school-payment-provider-runtime` remain completely distinct from all three infrastructure jobs.
  */
 
 export type SpecialistJobKind =
@@ -55,39 +56,75 @@ export const PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX: readonly ProvisioningIamMa
   {
     roleTitle: 'Project Factory',
     serviceAccountEmail: 'project-factory@curious-subject-477114-e4.iam.gserviceaccount.com',
-    responsibility: 'Creates/verifies GCP projects, billing linkage, required APIs, and least-privilege project SAs.',
+    responsibility: 'Creates/verifies standalone school GCP projects, billing linkage, required APIs, and least-privilege project SAs under mandatory human approval + PIAM.',
     allowedPermissions: [
       'resourcemanager.projects.create',
       'resourcemanager.projects.get',
       'billing.resourceAssociations.create',
       'serviceusage.services.enable',
-      'iam.serviceAccounts.create'
+      'iam.serviceAccounts.create',
+      'secretmanager.versions.access (resource-scoped: curriculum-postgres-runtime-url, curriculum-control-plane-secret, curriculum-csiime-piam-verify-endpoint, curriculum-csiime-piam-api-token)'
     ],
-    forbiddenPermissions: ['roles/owner', 'roles/editor', 'dns.changes.create', 'secretmanager.versions.access']
+    forbiddenPermissions: [
+      'roles/owner',
+      'roles/editor',
+      'dns.changes.create',
+      'roles/secretmanager.admin',
+      'project-wide roles/secretmanager.secretAccessor',
+      'curriculum-postgres-migration-url',
+      'SCME secrets',
+      'payment secrets'
+    ]
   },
   {
     roleTitle: 'Infrastructure Deployer',
     serviceAccountEmail: 'infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
-    responsibility: 'Deploys approved shared-platform infrastructure operations via governed Cloud Build and PIAM + human approval gates.',
+    responsibility: 'Executes governed shared-platform infrastructure operations via Cloud Build + automated PIAM (non-destructive) or human-approved PIAM (destructive/IAM); strictly excluded from standalone school provisioning.',
     allowedPermissions: [
       'run.services.create',
       'run.services.update',
       'cloudsql.databases.create',
-      'storage.buckets.create'
+      'storage.buckets.create',
+      'secretmanager.versions.access (resource-scoped: curriculum-postgres-runtime-url, curriculum-control-plane-secret, curriculum-csiime-piam-verify-endpoint, curriculum-csiime-piam-api-token)'
     ],
-    forbiddenPermissions: ['roles/owner', 'roles/editor', 'resourcemanager.projects.create', 'dns.changes.create']
+    forbiddenPermissions: [
+      'roles/owner',
+      'roles/editor',
+      'resourcemanager.projects.create',
+      'dns.changes.create',
+      'roles/secretmanager.admin',
+      'project-wide roles/secretmanager.secretAccessor',
+      'curriculum-postgres-migration-url',
+      'SCME secrets',
+      'payment secrets'
+    ]
   },
   {
     roleTitle: 'Domain Manager',
     serviceAccountEmail: 'domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com',
-    responsibility: 'Manages Cloud DNS zones/records, TLS certificate mapping, and custom school domain verification.',
-    allowedPermissions: ['dns.changes.create', 'dns.resourceRecordSets.update', 'certificatemanager.certs.create'],
-    forbiddenPermissions: ['roles/owner', 'roles/editor', 'cloudsql.instances.create', 'resourcemanager.projects.create']
+    responsibility: 'Manages Cloud DNS zones/records, TLS certificate mapping, custom school domain verification, and durable PostgreSQL domain lifecycle persistence.',
+    allowedPermissions: [
+      'dns.changes.create',
+      'dns.resourceRecordSets.update',
+      'certificatemanager.certs.create',
+      'secretmanager.versions.access (resource-scoped: curriculum-postgres-runtime-url, curriculum-control-plane-secret)'
+    ],
+    forbiddenPermissions: [
+      'roles/owner',
+      'roles/editor',
+      'cloudsql.instances.create',
+      'resourcemanager.projects.create',
+      'roles/secretmanager.admin',
+      'project-wide roles/secretmanager.secretAccessor',
+      'curriculum-postgres-migration-url',
+      'SCME secrets',
+      'payment secrets'
+    ]
   },
   {
     roleTitle: 'Payment-Provider Provisioner',
     serviceAccountEmail: 'school-payment-provisioner@curious-subject-477114-e4.iam.gserviceaccount.com',
-    responsibility: 'Provisions per-school payment provider runtime Jobs strictly separated from billing runtime and infrastructure jobs.',
+    responsibility: 'Provisions per-school payment provider runtime Jobs strictly separated from billing runtime, central payment provisioner, and infrastructure jobs.',
     allowedPermissions: ['secretmanager.versions.access (scoped payment secrets)', 'logging.logEntries.create'],
     forbiddenPermissions: ['roles/owner', 'roles/editor', 'resourcemanager.projects.create', 'cloudsql.instances.create']
   },
@@ -161,6 +198,12 @@ export interface SpecialistJobExecutionEnvelope {
   readonly executionServiceAccount: string;
   readonly requesterSubject: string;
   readonly humanApproverSubject: string;
+  /**
+   * Authoritative execution scope. Omitting defaults fail-closed to requiring
+   * independent human approval (standalone / tenant_dedicated semantics).
+   */
+  readonly executionScope?: 'shared_platform' | 'tenant_dedicated';
+  readonly destructive?: boolean;
   readonly serverVerifiedGates: {
     readonly provisioningRequestApproved: boolean;
     readonly commercialPaymentEligible: boolean;
@@ -168,6 +211,7 @@ export interface SpecialistJobExecutionEnvelope {
     readonly piamVerified: boolean;
     readonly piamApprovalId: string;
     readonly humanApprovalRecorded: boolean;
+    readonly automatedPiamAuthorized?: boolean;
   };
   readonly liveMutationEnabled: boolean;
 }
@@ -189,14 +233,22 @@ export class SpecialistJobContractError extends Error {
 
 /**
  * Validates that a specialist job invocation satisfies identity isolation, separation of duties,
- * and every server-verified commercial/CFIPRE/PIAM/human-approval gate (never trusting raw payloads).
+ * and every server-verified commercial/CFIPRE/PIAM gate.
+ *
+ * Scope-aware policy:
+ *  - Standalone / tenant_dedicated (and default omitted scope) + destructive operations:
+ *    MUST present `humanApprovalRecorded: true`, distinct `requesterSubject !== humanApproverSubject`,
+ *    and a valid `piamApprovalId`.
+ *  - Eligible non-destructive `shared_platform` operations on `infrastructure-deployer`:
+ *    MAY execute with independent `automatedPiamAuthorized: true` + `piamVerified: true` without
+ *    a routine human approval record.
  */
 export function validateSpecialistJobExecutionEnvelope(
   envelope: SpecialistJobExecutionEnvelope
 ): { valid: true; contract: (typeof SPECIALIST_JOB_CONTRACTS)[SpecialistJobKind] } {
   const contract = SPECIALIST_JOB_CONTRACTS[envelope.jobKind];
 
-  if (FORBIDDEN_DEFAULT_SA_PATTERNS.some(re => re.test(envelope.executionServiceAccount.trim()))) {
+  if (FORBIDDEN_DEFAULT_SA_PATTERNS.some((re) => re.test(envelope.executionServiceAccount.trim()))) {
     throw new SpecialistJobContractError(
       'JOB_DEFAULT_SA_FORBIDDEN',
       `Prohibited default or generic service account '${envelope.executionServiceAccount}' cannot execute specialist Cloud Run Job '${contract.jobName}'.`
@@ -210,6 +262,30 @@ export function validateSpecialistJobExecutionEnvelope(
     );
   }
 
+  const g = envelope.serverVerifiedGates;
+  const isSharedPlatformAutomatedEligible = Boolean(
+    envelope.jobKind === 'infrastructure-deployer' &&
+    envelope.executionScope === 'shared_platform' &&
+    !envelope.destructive &&
+    g.automatedPiamAuthorized === true
+  );
+
+  if (isSharedPlatformAutomatedEligible) {
+    if (!envelope.requesterSubject.trim()) {
+      throw new SpecialistJobContractError(
+        'JOB_SOD_VIOLATION',
+        'Authenticated requesterSubject is required for shared-platform governed execution.'
+      );
+    }
+    if (!g.provisioningRequestApproved || !g.cfiprePassed || !g.piamVerified) {
+      throw new SpecialistJobContractError(
+        'JOB_GATE_NOT_VERIFIED',
+        'Shared-platform automated execution requires server-verified request approval, CFIPRE, and independent PIAM authorization.'
+      );
+    }
+    return { valid: true, contract };
+  }
+
   if (
     !envelope.requesterSubject.trim() ||
     !envelope.humanApproverSubject.trim() ||
@@ -221,7 +297,6 @@ export function validateSpecialistJobExecutionEnvelope(
     );
   }
 
-  const g = envelope.serverVerifiedGates;
   if (
     !g.provisioningRequestApproved ||
     !g.commercialPaymentEligible ||

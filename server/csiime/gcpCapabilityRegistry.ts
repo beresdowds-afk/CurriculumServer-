@@ -438,8 +438,9 @@ const DEFAULT_GCP_INFRASTRUCTURE_CAPABILITIES: readonly GcpInfrastructureCapabil
     riskClassification: 'medium',
     rollbackCapability: 'COMPENSATING_ACTION_WITH_PIAM_APPROVAL',
     verificationProcedure: 'Read Artifact Registry repository metadata and confirm DOCKER format and regional confinement.',
-    requiredPreconditions: ['piam_authorization_valid', 'independent_human_approval', 'cloud_build_controlled_execution'],
+    requiredPreconditions: ['piam_authorization_valid', 'cloud_build_controlled_execution'],
     requiredExecutionIdentity: CURRICULUM_INFRA_PROVISIONER_IDENTITY,
+    supportsSharedPlatformAutomation: true,
     description: 'Governed creation or update of regional Artifact Registry repositories.'
   },
   {
@@ -493,8 +494,9 @@ const DEFAULT_GCP_INFRASTRUCTURE_CAPABILITIES: readonly GcpInfrastructureCapabil
     riskClassification: 'high',
     rollbackCapability: 'COMPENSATING_ACTION_WITH_PIAM_APPROVAL',
     verificationProcedure: 'Inspect VPC Access connector READY state, CIDR range, and network attachment via VPC Access v1.',
-    requiredPreconditions: ['piam_authorization_valid', 'independent_human_approval', 'cloud_build_controlled_execution'],
+    requiredPreconditions: ['piam_authorization_valid', 'cloud_build_controlled_execution'],
     requiredExecutionIdentity: CURRICULUM_INFRA_PROVISIONER_IDENTITY,
+    supportsSharedPlatformAutomation: true,
     description: 'Governed Serverless VPC Access connector and subnet networking management via Cloud Build.'
   },
   {
@@ -513,11 +515,11 @@ const DEFAULT_GCP_INFRASTRUCTURE_CAPABILITIES: readonly GcpInfrastructureCapabil
     verificationProcedure: 'Verify bucket location, uniform bucket-level access enabled, and enforced public access prevention.',
     requiredPreconditions: [
       'piam_authorization_valid',
-      'independent_human_approval',
       'adopt_before_create_verified',
       'cloud_build_controlled_execution'
     ],
     requiredExecutionIdentity: CURRICULUM_INFRA_PROVISIONER_IDENTITY,
+    supportsSharedPlatformAutomation: true,
     description: 'Governed Cloud Storage bucket creation and security configuration via Cloud Build.'
   },
   {
@@ -536,11 +538,11 @@ const DEFAULT_GCP_INFRASTRUCTURE_CAPABILITIES: readonly GcpInfrastructureCapabil
     verificationProcedure: 'Verify secret resource container exists with approved replication labels; secret payload writes remain exclusively with SCME.',
     requiredPreconditions: [
       'piam_authorization_valid',
-      'independent_human_approval',
       'scme_boundary_enforced',
       'cloud_build_controlled_execution'
     ],
     requiredExecutionIdentity: CURRICULUM_INFRA_PROVISIONER_IDENTITY,
+    supportsSharedPlatformAutomation: true,
     scmeBoundaryProtected: true,
     description: 'Governed creation of empty Secret Manager container metadata only; secret values and cryptographic handling remain exclusively with SCME.'
   }
@@ -647,6 +649,125 @@ export class GcpInfrastructureCapabilityRegistry {
     return this.require(capabilityId).requiredIamPermissions;
   }
 
+  evaluateApprovalPolicy(
+    capabilityId: string,
+    operation: GcpCapabilityOperation | string,
+    scope?: {
+      readonly architectureClassification?: 'shared_platform' | 'standalone_level_1' | 'standalone_level_2';
+      readonly cloudRunIsolation?: 'shared' | 'dedicated';
+      readonly databaseIsolation?: 'central_supabase' | 'shared_cloudsql' | 'dedicated_cloudsql';
+      readonly ownershipScope?: 'shared_platform' | 'tenant_dedicated';
+      readonly targetResource?: string;
+      readonly destructive?: boolean;
+      readonly privilegedIamModification?: boolean;
+    }
+  ): {
+    readonly authoritativeScope: 'read_only' | 'shared_platform' | 'standalone_school' | 'unspecified_fail_closed';
+    readonly requiresHumanApproval: boolean;
+    readonly authorizationMode: 'read_only' | 'automated_piam' | 'human_approval_piam';
+    readonly scopeSpoofDetected: boolean;
+    readonly reason: string;
+  } {
+    const cap = this.require(capabilityId);
+    const op = (operation || '').trim().toLowerCase() as GcpCapabilityOperation;
+
+    // 1. Read-only inspection requires no human approval
+    if (cap.readOnly && ['inspect', 'list', 'verify', 'monitor'].includes(op)) {
+      return {
+        authoritativeScope: 'read_only',
+        requiresHumanApproval: false,
+        authorizationMode: 'read_only',
+        scopeSpoofDetected: false,
+        reason: 'Read-only inspection capability.'
+      };
+    }
+
+    // 2. Establish authoritative ownership scope FIRST (never blindly trust caller-declared shared_platform)
+    const targetLower = (scope?.targetResource || '').trim().toLowerCase();
+    const resourceIndicatesStandalone =
+      /(?:^|[/:_-])(school|standalone|tenant)[-_][a-z0-9]/i.test(targetLower) ||
+      targetLower.startsWith('school-') ||
+      targetLower.startsWith('tenant-');
+
+    const isolationIndicatesStandalone = Boolean(
+      scope?.architectureClassification === 'standalone_level_1' ||
+      scope?.architectureClassification === 'standalone_level_2' ||
+      scope?.cloudRunIsolation === 'dedicated' ||
+      scope?.databaseIsolation === 'dedicated_cloudsql' ||
+      scope?.databaseIsolation === 'shared_cloudsql' ||
+      scope?.ownershipScope === 'tenant_dedicated' ||
+      cap.executionCategory === 'standalone_school'
+    );
+
+    const callerClaimedSharedPlatform = Boolean(
+      scope?.architectureClassification === 'shared_platform' ||
+      scope?.ownershipScope === 'shared_platform'
+    );
+
+    const scopeSpoofDetected = callerClaimedSharedPlatform && (isolationIndicatesStandalone || resourceIndicatesStandalone);
+    const isStandaloneAuthoritative = isolationIndicatesStandalone || resourceIndicatesStandalone;
+
+    // 3. Destructive & privileged IAM/WIF safeguards always require independent human approval
+    if (
+      scope?.destructive === true ||
+      scope?.privilegedIamModification === true ||
+      ['delete', 'decommission', 'bind_iam', 'configure_wif'].includes(op) ||
+      cap.domain === 'iam_and_service_accounts'
+    ) {
+      return {
+        authoritativeScope: isStandaloneAuthoritative
+          ? 'standalone_school'
+          : callerClaimedSharedPlatform && !scopeSpoofDetected
+            ? 'shared_platform'
+            : 'unspecified_fail_closed',
+        requiresHumanApproval: true,
+        authorizationMode: 'human_approval_piam',
+        scopeSpoofDetected,
+        reason: 'Destructive or privileged IAM/WIF operations require mandatory independent human approval and recovery safeguards.'
+      };
+    }
+
+    // 4. Standalone school provisioning is the explicit mandatory human-approval exception
+    if (isStandaloneAuthoritative) {
+      return {
+        authoritativeScope: 'standalone_school',
+        requiresHumanApproval: true,
+        authorizationMode: 'human_approval_piam',
+        scopeSpoofDetected,
+        reason: scopeSpoofDetected
+          ? 'Caller-declared shared_platform rejected: target resource or isolation metadata indicates standalone school infrastructure.'
+          : 'Standalone school-instance infrastructure requires mandatory independent human approval.'
+      };
+    }
+
+    // 5. Eligible shared-platform infrastructure executes via governed Cloud Build + automated PIAM
+    if (
+      cap.supportsSharedPlatformAutomation === true &&
+      scope?.architectureClassification === 'shared_platform' &&
+      scope?.cloudRunIsolation === 'shared' &&
+      scope?.databaseIsolation === 'central_supabase'
+    ) {
+      return {
+        authoritativeScope: 'shared_platform',
+        requiresHumanApproval: false,
+        authorizationMode: 'automated_piam',
+        scopeSpoofDetected: false,
+        reason: 'Authoritatively validated non-destructive shared-platform capability eligible for governed Cloud Build + automated PIAM execution.'
+      };
+    }
+
+    // 6. Ambiguous / unspecified scope fails closed to human approval
+    return {
+      authoritativeScope: 'unspecified_fail_closed',
+      requiresHumanApproval:
+        cap.approvalClassification === 'MANDATORY_HUMAN_APPROVAL' ||
+        ['create', 'delete', 'decommission', 'bind_iam', 'configure_wif', 'deploy'].includes(op),
+      authorizationMode: 'human_approval_piam',
+      scopeSpoofDetected: false,
+      reason: 'Ownership scope was not authoritatively validated as shared_platform; failing closed to mandatory human approval.'
+    };
+  }
+
   requiresHumanApproval(
     capabilityId: string,
     operation: GcpCapabilityOperation | string,
@@ -654,50 +775,13 @@ export class GcpInfrastructureCapabilityRegistry {
       readonly architectureClassification?: 'shared_platform' | 'standalone_level_1' | 'standalone_level_2';
       readonly cloudRunIsolation?: 'shared' | 'dedicated';
       readonly databaseIsolation?: 'central_supabase' | 'shared_cloudsql' | 'dedicated_cloudsql';
+      readonly ownershipScope?: 'shared_platform' | 'tenant_dedicated';
+      readonly targetResource?: string;
       readonly destructive?: boolean;
       readonly privilegedIamModification?: boolean;
     }
   ): boolean {
-    const cap = this.require(capabilityId);
-    const op = (operation || '').trim().toLowerCase() as GcpCapabilityOperation;
-    if (cap.readOnly && ['inspect', 'list', 'verify', 'monitor'].includes(op)) {
-      return false;
-    }
-    // Always require independent human approval for destructive, privileged IAM/WIF, or standalone scopes.
-    if (
-      scope?.destructive === true ||
-      scope?.privilegedIamModification === true ||
-      ['delete', 'decommission', 'bind_iam', 'configure_wif'].includes(op) ||
-      cap.domain === 'iam_and_service_accounts'
-    ) {
-      return true;
-    }
-    if (
-      scope?.architectureClassification === 'standalone_level_1' ||
-      scope?.architectureClassification === 'standalone_level_2' ||
-      scope?.cloudRunIsolation === 'dedicated' ||
-      scope?.databaseIsolation === 'dedicated_cloudsql' ||
-      cap.executionCategory === 'standalone_school'
-    ) {
-      return true;
-    }
-    // Shared-platform Cloud Run / governed automation is eligible without routine human approval
-    // ONLY when the capability explicitly permits it AND validated scope is shared_platform.
-    if (
-      cap.supportsSharedPlatformAutomation === true &&
-      scope?.architectureClassification === 'shared_platform' &&
-      scope?.cloudRunIsolation === 'shared' &&
-      scope?.databaseIsolation === 'central_supabase'
-    ) {
-      return false;
-    }
-    if (cap.approvalClassification === 'MANDATORY_HUMAN_APPROVAL') {
-      return true;
-    }
-    if (['create', 'delete', 'decommission', 'bind_iam', 'configure_wif', 'deploy'].includes(op)) {
-      return true;
-    }
-    return false;
+    return this.evaluateApprovalPolicy(capabilityId, operation, scope).requiresHumanApproval;
   }
 }
 

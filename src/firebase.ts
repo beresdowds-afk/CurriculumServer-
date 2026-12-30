@@ -12,11 +12,11 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
-  initializeFirestore,
   limit,
   query,
   serverTimestamp,
   setDoc,
+  setLogLevel,
   where,
   type Firestore,
 } from 'firebase/firestore';
@@ -31,30 +31,10 @@ const hasValidFirebaseConfig = Boolean(
 
 const app = initializeApp(firebaseConfig);
 
-function createFirestoreClient(): Firestore {
-  const databaseId = firebaseConfig.firestoreDatabaseId;
-  if (typeof window === 'undefined') {
-    return getFirestore(app, databaseId);
-  }
-  try {
-    // Use long-polling in browser/iframe environments to prevent WebChannel
-    // streaming responses from stalling behind buffering proxies (10s timeout).
-    return initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 15,
-        },
-      },
-      databaseId,
-    );
-  } catch {
-    return getFirestore(app, databaseId);
-  }
-}
-
-export const db = createFirestoreClient();
+// Use standard Firestore initialization with the provisioned named database.
+// Firebase JS SDK v13 enables experimentalAutoDetectLongPolling by default,
+// avoiding forced XHR long-polling failures while still adapting to proxies.
+export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
@@ -114,13 +94,35 @@ export function handleFirestoreError(
 
 // Startup connectivity verification against provisioned Firestore database
 let connectionChecked = false;
+let onlineRetryScheduled = false;
+
 export async function testConnection(): Promise<void> {
   if (connectionChecked) return;
-  connectionChecked = true;
   if (!hasValidFirebaseConfig) {
+    connectionChecked = true;
     console.error('Please check your Firebase configuration.');
     return;
   }
+  if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (!onlineRetryScheduled) {
+      onlineRetryScheduled = true;
+      window.addEventListener(
+        'online',
+        () => {
+          onlineRetryScheduled = false;
+          void testConnection();
+        },
+        { once: true },
+      );
+    }
+    return;
+  }
+
+  connectionChecked = true;
+  // Suppress @firebase/firestore's internal OnlineStateTracker console.error during
+  // the initial boot probe so a transient browser/proxy WebChannel hiccup does not
+  // surface as an unhandled error banner; restore normal error logging immediately after.
+  setLogLevel('silent');
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -128,11 +130,17 @@ export async function testConnection(): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     // Reaching the backend with permission-denied confirms live connectivity & active rules.
     if (code === 'permission-denied') return;
+    if (code === 'not-found') {
+      console.error('Please check your Firebase configuration: Cloud Firestore database not found.');
+      return;
+    }
     if (code === 'unavailable' || message.includes('the client is offline')) {
       console.warn(
         'Cloud Firestore is temporarily unreachable; operating in offline mode until connectivity resumes.',
       );
     }
+  } finally {
+    setLogLevel('error');
   }
 }
 

@@ -196,6 +196,8 @@ export interface GcpInfrastructureOperationRequest {
   readonly schoolId?: string | null;
   readonly cloudRunIsolation?: CloudRunIsolation | null;
   readonly databaseIsolation?: DatabaseIsolation | null;
+  readonly ownershipScope?: 'shared_platform' | 'tenant_dedicated' | null;
+  readonly automatedAuthNonce?: string | null;
   /** Legacy compatibility hint only — NEVER authoritative. Mismatches are rejected. */
   readonly standaloneSchoolProvisioning?: boolean;
   readonly centralPlatformDatabaseTarget?: boolean;
@@ -492,17 +494,27 @@ export class GcpInfrastructureExecutionService {
       });
     }
 
+    const approvalPolicy = this.capabilities.evaluateApprovalPolicy(capability.capabilityId, input.operation, {
+      architectureClassification: validatedScope?.architectureClassification,
+      cloudRunIsolation: validatedScope?.cloudRunIsolation,
+      databaseIsolation: validatedScope?.databaseIsolation,
+      ownershipScope: input.ownershipScope ?? undefined,
+      targetResource: input.targetResource,
+      destructive: Boolean(input.destructive),
+      privilegedIamModification: Boolean(input.privilegedIamModification)
+    });
+
     const humanApprovalRequired =
-      this.capabilities.requiresHumanApproval(capability.capabilityId, input.operation, {
-        architectureClassification: validatedScope?.architectureClassification,
-        cloudRunIsolation: validatedScope?.cloudRunIsolation,
-        databaseIsolation: validatedScope?.databaseIsolation,
-        destructive: Boolean(input.destructive),
-        privilegedIamModification: Boolean(input.privilegedIamModification)
-      }) ||
+      approvalPolicy.requiresHumanApproval ||
       Boolean(effectiveStandalone) ||
       Boolean(input.privilegedIamModification) ||
       Boolean(input.destructive);
+
+    const isSharedPlatformAutomatedEligible =
+      !humanApprovalRequired &&
+      approvalPolicy.authoritativeScope === 'shared_platform' &&
+      !approvalPolicy.scopeSpoofDetected &&
+      validatedScope?.architectureClassification === 'shared_platform';
 
     const operationClassification: GcpInfrastructureOperationRecord['operationClassification'] =
       capability.readOnly && !humanApprovalRequired
@@ -674,7 +686,16 @@ export class GcpInfrastructureExecutionService {
     }
 
     // 7. Execution identity & IAM permission validation (Security Negative Tests #8 & #9)
-    if (shortSa(input.executionIdentity) !== shortSa(capability.requiredExecutionIdentity)) {
+    const identityMatchesCapability =
+      shortSa(input.executionIdentity) === shortSa(capability.requiredExecutionIdentity) ||
+      (shortSa(input.executionIdentity) === 'infrastructure-deployer' &&
+        capability.supportsSharedPlatformAutomation === true &&
+        !capability.prohibitsCentralSupabaseReplacement &&
+        capability.executionCategory !== 'standalone_school' &&
+        approvalPolicy.authoritativeScope === 'shared_platform' &&
+        !approvalPolicy.scopeSpoofDetected);
+
+    if (!identityMatchesCapability) {
       const msg = `UNAUTHORIZED_EXECUTION_IDENTITY: Capability '${capability.capabilityId}' requires '${capability.requiredExecutionIdentity}', got '${input.executionIdentity}'.`;
       record = this.transition(
         record,
@@ -777,13 +798,21 @@ export class GcpInfrastructureExecutionService {
         destructive: Boolean(input.destructive),
         cloudRunIsolation: validatedScope?.cloudRunIsolation ?? null,
         databaseIsolation: validatedScope?.databaseIsolation ?? null,
-        standaloneSchoolProvisioning: Boolean(effectiveStandalone),
+        ownershipScope:
+          approvalPolicy.authoritativeScope === 'shared_platform'
+            ? 'shared_platform'
+            : approvalPolicy.authoritativeScope === 'standalone_school'
+              ? 'tenant_dedicated'
+              : (input.ownershipScope ?? null),
+        sharedPlatformAutomationEligible: isSharedPlatformAutomatedEligible,
+        standaloneSchoolProvisioning: Boolean(effectiveStandalone || approvalPolicy.authoritativeScope === 'standalone_school'),
         privilegedIamModification: Boolean(input.privilegedIamModification || (capability.domain === 'iam_and_service_accounts' && !capability.readOnly)),
         requestedRoles: input.requestedRoles,
         piamApprovalId: input.piamApprovalId ?? null,
         approvalBoundPlanHash: input.approvalBoundPlanHash ?? null,
         approvalExpiresAt: input.approvalExpiresAt ?? null,
         authorizationId: input.authorizationId ?? null,
+        automatedAuthNonce: input.automatedAuthNonce ?? `auto_${executionId}`,
         nowMs
       },
       verifiedPrincipal

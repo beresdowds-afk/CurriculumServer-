@@ -10,16 +10,24 @@
  *     backed by durable `PostgresCsIimeLedgerRepository`, `CsIimePiamGovernanceAdapter`,
  *     and `GoogleCloudBuildSubmissionAdapter`.
  *
- * Critical Governance Invariants:
- *   1. NEVER applies the standalone school-instance human-approval exception to this
- *      shared-platform workload. Every mutating operation MUST present explicit human
- *      approval (`humanApprovalRecorded: true`), a distinct `approverIdentity` (SoD),
- *      and a valid `piamApprovalId`.
- *   2. Rejects standalone school-instance scopes (`standaloneSchoolProvisioning: true`,
- *      `cloudRunIsolation: 'standalone_school_instance'`,
- *      `databaseIsolation: 'dedicated_school_cloud_sql'`).
- *   3. Rejects direct Cloud Build bypass (`bypassCloudBuild: true`).
- *   4. Rejects payment-provider signing keys and unrelated domain/project-creation scopes.
+ * Authoritative Authorization Governance:
+ *   1. Scope-First Evaluation: Establishes authoritative ownership scope BEFORE
+ *      evaluating approval policy. Rejects ANY standalone school-instance scope
+ *      (`standaloneSchoolProvisioning: true`, `cloudRunIsolation: 'dedicated'`,
+ *      `databaseIsolation: 'dedicated_cloudsql' | 'shared_cloudsql'`,
+ *      `ownershipScope: 'tenant_dedicated'`, or `school-*`/`tenant-*` resources
+ *      spoofing `shared_platform`).
+ *   2. Shared-Platform Infrastructure (Non-Destructive): Eligible shared-platform
+ *      operations (`cloudRunIsolation: 'shared'` + `databaseIsolation: 'central_supabase'`)
+ *      MAY execute automatically through governed Cloud Build pipelines and
+ *      independently verified automated PIAM authorization — WITHOUT requiring
+ *      a routine blanket human approval record.
+ *   3. Destructive & Privileged IAM Operations: ALWAYS require explicit human
+ *      approval (`humanApprovalRecorded: true`), distinct `approverIdentity` (SoD),
+ *      valid `piamApprovalId`, and declared `recoveryStrategy`.
+ *   4. Rejects direct Cloud Build bypass (`bypassCloudBuild: true`), legacy bypass
+ *      flags (`standaloneApprovalException`, `humanApprovalBypassRequested`),
+ *      payment-provider signing keys, and domain/project-creation capabilities.
  */
 
 import {
@@ -31,6 +39,9 @@ import {
   GoogleCloudBuildSubmissionAdapter
 } from '../../../server/csiime/cloudBuildSubmissionAdapter';
 import {
+  defaultGcpCapabilityRegistry
+} from '../../../server/csiime/gcpCapabilityRegistry';
+import {
   createDefaultGcpDomainAdapterRegistry,
   type GcpDomainAdapterRegistry
 } from '../../../server/csiime/gcpDomainAdapters';
@@ -40,25 +51,24 @@ import {
   type GcpInfrastructureOperationRequest
 } from '../../../server/csiime/gcpInfrastructureExecutionService';
 import {
-  PostgresCsIimeLedgerRepository,
   type CsIimeLedgerStore
 } from '../../../server/csiime/ledgerRepository';
 import {
   CsIimePiamGovernanceAdapter
 } from '../../../server/csiime/piamGovernanceBridge';
-import {
-  createProductionPiamVerificationAdapter,
-  type PiamVerificationAdapter
-} from '../../../server/piamVerificationAdapter';
+import type { PiamVerificationAdapter } from '../../../server/piamVerificationAdapter';
 import type { VerifiedTenantPrincipal } from '../../../server/db/tenantContext';
 import {
+  attestCloudRunRuntimeIdentity,
   createDurableJobPostgresContext,
   createStructuredJobLogger,
   InfraJobRuntimeError,
   parseJsonEnv,
+  resolveJobPiamAdapter,
   runInfraJobCli,
   validateInfraJobBaseConfig,
-  type JobLogger
+  type JobLogger,
+  type RuntimeIdentityAttestor
 } from '../shared/jobRuntime';
 
 const FORBIDDEN_CAPABILITY_PREFIXES = [
@@ -68,9 +78,20 @@ const FORBIDDEN_CAPABILITY_PREFIXES = [
   'payment.'
 ] as const;
 
+const STANDALONE_CLOUD_RUN_ISOLATIONS = new Set(['dedicated', 'standalone_school_instance']);
+const STANDALONE_DB_ISOLATIONS = new Set([
+  'dedicated_cloudsql',
+  'shared_cloudsql',
+  'dedicated_school_cloud_sql'
+]);
+
 export interface InfrastructureDeployerJobRequest {
+  readonly workload?: string;
+  readonly provisioningRequestId?: string;
+  readonly correlationId?: string;
+  readonly ownershipScope?: 'shared_platform' | 'tenant_dedicated';
   readonly operationRequest: GcpInfrastructureOperationRequest;
-  readonly humanApprovalRecorded: boolean;
+  readonly humanApprovalRecorded?: boolean;
   /** Must NEVER be set true on this shared-platform workload. */
   readonly standaloneApprovalException?: boolean;
   /** Must NEVER be set true on this shared-platform workload. */
@@ -83,6 +104,8 @@ export interface InfrastructureDeployerJobResult {
   readonly serviceAccount: string;
   readonly operationId: string;
   readonly capabilityId: string;
+  readonly authoritativeScope: 'read_only' | 'shared_platform' | 'standalone_school' | 'unspecified_fail_closed';
+  readonly authorizationMode: 'read_only' | 'automated_piam' | 'human_approval_piam';
   readonly executionStatus: GcpInfrastructureOperationRecord['executionStatus'];
   readonly verificationStatus: GcpInfrastructureOperationRecord['verificationStatus'];
   readonly cloudBuildBuildId: string | null;
@@ -91,257 +114,327 @@ export interface InfrastructureDeployerJobResult {
 
 export interface InfrastructureDeployerJobDependencies {
   readonly ledger?: CsIimeLedgerStore;
-  readonly verifiedPrincipal?: VerifiedTenantPrincipal;
-  readonly piamVerifier?: PiamVerificationAdapter;
-  readonly piamAdapter?: CsIimePiamGovernanceAdapter;
-  readonly cloudBuildAdapter?: GoogleCloudBuildSubmissionAdapter;
+  readonly piamVerificationAdapter?: PiamVerificationAdapter;
   readonly domainAdapters?: GcpDomainAdapterRegistry;
+  readonly cloudBuildAdapter?: GoogleCloudBuildSubmissionAdapter;
   readonly executionService?: GcpInfrastructureExecutionService;
+  readonly principal?: VerifiedTenantPrincipal;
+  readonly identityAttestor?: RuntimeIdentityAttestor;
   readonly logger?: JobLogger;
 }
 
-/**
- * Contract validator retained for compatibility with CS-IIME orchestration governance tests.
- */
-export function runInfrastructureDeployerJobContract(envelope: SpecialistJobExecutionEnvelope) {
-  if (envelope.jobKind !== 'infrastructure-deployer') {
-    throw new Error(`Infrastructure Deployer entrypoint rejected mismatched jobKind '${envelope.jobKind}'.`);
+function isStandaloneResourceIdentifier(targetResource: string): boolean {
+  const lower = (targetResource || '').trim().toLowerCase();
+  return (
+    /(?:^|[/:_-])(school|standalone|tenant)[-_][a-z0-9]/i.test(lower) ||
+    lower.startsWith('school-') ||
+    lower.startsWith('tenant-')
+  );
+}
+
+export function validateInfrastructureDeployerRequest(
+  req: InfrastructureDeployerJobRequest,
+  expectedServiceAccount: string
+): {
+  readonly authoritativeScope: 'read_only' | 'shared_platform' | 'standalone_school' | 'unspecified_fail_closed';
+  readonly requiresHumanApproval: boolean;
+  readonly authorizationMode: 'read_only' | 'automated_piam' | 'human_approval_piam';
+} {
+  if (!req || typeof req !== 'object' || !req.operationRequest || typeof req.operationRequest !== 'object') {
+    throw new InfraJobRuntimeError(
+      'JOB_REQUEST_INVALID',
+      'Infrastructure Deployer request must include a valid operationRequest object.',
+      2
+    );
   }
-  const validated = validateSpecialistJobExecutionEnvelope(envelope);
+
+  // Explicitly block legacy/untrusted bypass flags
+  if (req.standaloneApprovalException === true || req.humanApprovalBypassRequested === true) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      'Explicit bypass flags (standaloneApprovalException / humanApprovalBypassRequested) are prohibited on curriculum-infrastructure-deployer.',
+      3
+    );
+  }
+
+  const op = req.operationRequest;
+  const capabilityId = (op.capabilityId || '').trim();
+  if (!capabilityId) {
+    throw new InfraJobRuntimeError('JOB_REQUEST_INVALID', 'operationRequest.capabilityId is required.', 2);
+  }
+  if (FORBIDDEN_CAPABILITY_PREFIXES.some((prefix) => capabilityId.toLowerCase().startsWith(prefix))) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      `Capability '${capabilityId}' is outside the shared-platform scope of curriculum-infrastructure-deployer.`,
+      3
+    );
+  }
+
+  if (op.bypassCloudBuild === true) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      'bypassCloudBuild=true is forbidden; all infrastructure mutations must execute through governed Cloud Build.',
+      3
+    );
+  }
+
+  // 1. Authoritative Ownership Scope check FIRST — reject ANY standalone school scope on shared-platform job
+  const cloudRunIso = String(op.cloudRunIsolation ?? '').trim().toLowerCase();
+  const dbIso = String(op.databaseIsolation ?? '').trim().toLowerCase();
+  const declaredScope = (req.ownershipScope ?? op.ownershipScope ?? '').trim().toLowerCase();
+  const resourceLooksStandalone = isStandaloneResourceIdentifier(op.targetResource);
+
+  if (
+    op.standaloneSchoolProvisioning === true ||
+    declaredScope === 'tenant_dedicated' ||
+    STANDALONE_CLOUD_RUN_ISOLATIONS.has(cloudRunIso) ||
+    STANDALONE_DB_ISOLATIONS.has(dbIso) ||
+    resourceLooksStandalone
+  ) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      `Standalone school-instance provisioning scope (resource='${op.targetResource}', cloudRunIsolation='${cloudRunIso || 'unset'}', databaseIsolation='${dbIso || 'unset'}') is prohibited on shared-platform curriculum-infrastructure-deployer; route standalone school provisioning through curriculum-project-factory with mandatory human approval.`,
+      3
+    );
+  }
+
+  if (!op.idempotencyKey?.trim()) {
+    throw new InfraJobRuntimeError('JOB_REQUEST_INVALID', 'operationRequest.idempotencyKey is required.', 2);
+  }
+  if (!op.executionIdentity?.trim()) {
+    throw new InfraJobRuntimeError('JOB_REQUEST_INVALID', 'operationRequest.executionIdentity is required.', 2);
+  }
+
+  // Enforce execution identity belongs to this workload or its authorized Cloud Build deployer SA
+  const execIdLower = op.executionIdentity.trim().toLowerCase();
+  const expectedLower = expectedServiceAccount.trim().toLowerCase();
+  if (
+    execIdLower !== expectedLower &&
+    !execIdLower.startsWith('infra-deployer-deployer@') &&
+    !execIdLower.startsWith('curriculum-infra-provisioner@') &&
+    !execIdLower.startsWith('curriculum-ci-deployer@')
+  ) {
+    throw new InfraJobRuntimeError(
+      'JOB_IDENTITY_MISMATCH',
+      `operationRequest.executionIdentity '${op.executionIdentity}' is not permitted for curriculum-infrastructure-deployer (expected '${expectedServiceAccount}' or authorized Cloud Build deployer SA).`,
+      2
+    );
+  }
+
+  // 2. Scope-first approval policy evaluation via authoritative Capability Registry
+  const isValidatedSharedPlatform =
+    cloudRunIso === 'shared' &&
+    dbIso === 'central_supabase' &&
+    (declaredScope === '' || declaredScope === 'shared_platform');
+
+  const policyDecision = defaultGcpCapabilityRegistry.evaluateApprovalPolicy(
+    capabilityId,
+    op.operation,
+    {
+      architectureClassification: isValidatedSharedPlatform ? 'shared_platform' : undefined,
+      cloudRunIsolation: isValidatedSharedPlatform ? 'shared' : undefined,
+      databaseIsolation: isValidatedSharedPlatform ? 'central_supabase' : undefined,
+      ownershipScope: isValidatedSharedPlatform ? 'shared_platform' : undefined,
+      targetResource: op.targetResource,
+      destructive: Boolean(op.destructive),
+      privilegedIamModification: Boolean(op.privilegedIamModification)
+    }
+  );
+
+  if (policyDecision.scopeSpoofDetected) {
+    throw new InfraJobRuntimeError(
+      'JOB_AUTHORIZATION_DENIED',
+      `Ownership scope spoofing detected: ${policyDecision.reason}`,
+      3
+    );
+  }
+
+  // 3. Enforce human approval ONLY when policy requires it (destructive, privileged IAM, or unvalidated scope)
+  if (policyDecision.requiresHumanApproval) {
+    if (req.humanApprovalRecorded !== true) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        `${policyDecision.reason} Explicit humanApprovalRecorded=true is required.`,
+        3
+      );
+    }
+    const requester = (op.principal?.userId || '').trim();
+    const approver = (op.approverIdentity || '').trim();
+    if (!requester || !approver || requester.toLowerCase() === approver.toLowerCase()) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        'Separation of duties violation: requester and human approver must be distinct authenticated identities.',
+        3
+      );
+    }
+    if (!op.piamApprovalId?.trim()) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        'Valid piamApprovalId is required for operations requiring independent human approval.',
+        3
+      );
+    }
+  }
+
   return {
-    status: envelope.liveMutationEnabled ? 'ready_for_approved_execution' : 'validated_dry_run',
-    jobKind: 'infrastructure-deployer' as const,
-    executionId: envelope.executionId,
-    engineModule: validated.contract.engineModule,
-    serviceAccount: validated.contract.serviceAccount
+    authoritativeScope: policyDecision.authoritativeScope,
+    requiresHumanApproval: policyDecision.requiresHumanApproval,
+    authorizationMode: policyDecision.authorizationMode
   };
 }
 
-function assertSharedPlatformHumanApprovalInvariants(
-  payload: InfrastructureDeployerJobRequest
-): void {
-  const req = payload.operationRequest;
-  if (!req || typeof req !== 'object') {
-    throw new InfraJobRuntimeError(
-      'JOB_CONFIG_INVALID',
-      'INFRASTRUCTURE_DEPLOYER_REQUEST_JSON.operationRequest is required.'
-    );
-  }
-
-  if (payload.standaloneApprovalException === true || payload.humanApprovalBypassRequested === true) {
-    throw new InfraJobRuntimeError(
-      'JOB_HUMAN_APPROVAL_REQUIRED',
-      'Shared-platform curriculum-infrastructure-deployer strictly prohibits the standalone school-instance human-approval exception or any human-approval bypass.'
-    );
-  }
-
-  if (
-    req.standaloneSchoolProvisioning === true ||
-    req.cloudRunIsolation === 'dedicated' ||
-    req.databaseIsolation === 'dedicated_cloudsql' ||
-    req.databaseIsolation === 'shared_cloudsql'
-  ) {
-    throw new InfraJobRuntimeError(
-      'JOB_SCOPE_VIOLATION',
-      'curriculum-infrastructure-deployer is restricted to shared-platform infrastructure deployments; standalone/dedicated school-instance provisioning scopes are rejected.'
-    );
-  }
-
-  if (req.bypassCloudBuild === true) {
-    throw new InfraJobRuntimeError(
-      'JOB_SCOPE_VIOLATION',
-      'Direct Cloud Build bypass (bypassCloudBuild=true) is prohibited on curriculum-infrastructure-deployer.'
-    );
-  }
-
-  const capLower = (req.capabilityId || '').trim().toLowerCase();
-  if (FORBIDDEN_CAPABILITY_PREFIXES.some((prefix) => capLower.startsWith(prefix))) {
-    throw new InfraJobRuntimeError(
-      'JOB_SCOPE_VIOLATION',
-      `Capability '${req.capabilityId}' is outside the shared-platform scope of curriculum-infrastructure-deployer.`
-    );
-  }
-
-  const isReadOnlyInspection =
-    req.executeReadOnlyDirectly === true &&
-    (req.operation === 'inspect' || req.operation === 'verify' || req.operation === 'audit');
-
-  if (!isReadOnlyInspection) {
-    const requester = (req.principal?.userId || '').trim();
-    const approver = (req.approverIdentity || '').trim();
-    const piamId = (req.piamApprovalId || '').trim();
-
-    if (payload.humanApprovalRecorded !== true || !approver || !piamId) {
-      throw new InfraJobRuntimeError(
-        'JOB_HUMAN_APPROVAL_REQUIRED',
-        'Shared-platform mutating infrastructure deployments require explicit humanApprovalRecorded=true, approverIdentity, and piamApprovalId.'
-      );
-    }
-    if (!requester || requester.toLowerCase() === approver.toLowerCase()) {
-      throw new InfraJobRuntimeError(
-        'JOB_HUMAN_APPROVAL_REQUIRED',
-        'Separation-of-duties violation: requester and human approver must be distinct authenticated identities.'
-      );
-    }
-  }
-}
-
 export async function executeInfrastructureDeployerJob(
-  env: NodeJS.ProcessEnv,
-  deps: InfrastructureDeployerJobDependencies = {},
-  signal?: AbortSignal
+  req: InfrastructureDeployerJobRequest,
+  env: NodeJS.ProcessEnv = process.env,
+  deps: InfrastructureDeployerJobDependencies = {}
 ): Promise<InfrastructureDeployerJobResult> {
-  const base = validateInfraJobBaseConfig('infrastructure-deployer', env, [
-    'GOOGLE_CLOUD_DNS_MANAGED_ZONE',
-    'CLOUDFLARE_API_TOKEN'
-  ]);
-  const logger = deps.logger ?? createStructuredJobLogger(base.jobName, base.executionId);
-  const payload = parseJsonEnv<InfrastructureDeployerJobRequest>(
-    env,
-    'INFRASTRUCTURE_DEPLOYER_REQUEST_JSON'
-  );
+  const config = validateInfraJobBaseConfig('infrastructure-deployer', env);
+  const logger = deps.logger ?? createStructuredJobLogger(config.jobName, config.executionId);
 
-  assertSharedPlatformHumanApprovalInvariants(payload);
+  // Cryptographically attest Cloud Run runtime identity in production
+  await attestCloudRunRuntimeIdentity('infrastructure-deployer', env, {
+    identityAttestor: deps.identityAttestor
+  });
 
-  if (signal?.aborted) {
-    throw new InfraJobRuntimeError(
-      'JOB_SIGNAL_ABORTED',
-      'Infrastructure deployer job aborted before execution.',
-      143
+  if (env.SPECIALIST_JOB_ENVELOPE_JSON?.trim()) {
+    const envelope = parseJsonEnv<SpecialistJobExecutionEnvelope & Record<string, unknown>>(
+      env,
+      'SPECIALIST_JOB_ENVELOPE_JSON',
+      config.jobName
     );
+    validateSpecialistJobExecutionEnvelope(envelope);
   }
 
-  let closeDb: (() => Promise<void>) | null = null;
+  const policyDecision = validateInfrastructureDeployerRequest(req, config.serviceAccount);
+
+  let closePostgres: (() => Promise<void>) | null = null;
+  let ledger: CsIimeLedgerStore;
+  let principal: VerifiedTenantPrincipal | undefined = deps.principal;
+
+  if (deps.ledger) {
+    ledger = deps.ledger;
+  } else {
+    const pgCtx = createDurableJobPostgresContext(config.jobName, env, config.serviceAccount);
+    closePostgres = pgCtx.close;
+    ledger = pgCtx.ledger;
+    principal = principal ?? pgCtx.principal;
+  }
+
   try {
-    let ledger = deps.ledger;
-    let verifiedPrincipal = deps.verifiedPrincipal;
-
-    if (!ledger) {
-      if (base.isProduction) {
-        const dbCtx = createDurableJobPostgresContext(env, base.runtimeServiceAccount);
-        closeDb = dbCtx.close;
-        ledger = new PostgresCsIimeLedgerRepository(dbCtx.pool);
-        verifiedPrincipal = verifiedPrincipal ?? dbCtx.principal;
-      } else {
-        throw new InfraJobRuntimeError(
-          'JOB_DURABLE_LEDGER_REQUIRED',
-          'DATABASE_URL and CONTROL_PLANE_SECRET (or an injected test ledger) are required for curriculum-infrastructure-deployer.'
-        );
-      }
-    }
-
-    let service = deps.executionService;
-    if (!service) {
-      let piamAdapter = deps.piamAdapter;
-      if (!piamAdapter) {
-        let piamVerifier = deps.piamVerifier;
-        if (!piamVerifier) {
-          const piamUrl = env.PIAM_VERIFICATION_URL?.trim();
-          const piamAudience = env.PIAM_VERIFICATION_AUDIENCE?.trim();
-          if (!piamUrl || !piamAudience) {
-            throw new InfraJobRuntimeError(
-              'JOB_PIAM_CONFIG_REQUIRED',
-              'PIAM_VERIFICATION_URL and PIAM_VERIFICATION_AUDIENCE are required for independent PIAM verification.'
-            );
-          }
-          piamVerifier = createProductionPiamVerificationAdapter({
-            endpointUrl: piamUrl,
-            audience: piamAudience
-          });
-        }
-        piamAdapter = new CsIimePiamGovernanceAdapter({
-          piamAdapter: piamVerifier
-        });
-      }
-
+    let executionService = deps.executionService;
+    if (!executionService) {
+      const piamVerificationAdapter = resolveJobPiamAdapter(
+        config.jobName,
+        env,
+        deps.piamVerificationAdapter
+      );
+      const piamGovernance = new CsIimePiamGovernanceAdapter({
+        piamAdapter: piamVerificationAdapter
+      });
       const cloudBuildAdapter =
-        deps.cloudBuildAdapter ?? new GoogleCloudBuildSubmissionAdapter({ ledger });
+        deps.cloudBuildAdapter ??
+        new GoogleCloudBuildSubmissionAdapter({
+          ledger
+        });
       const domainAdapters =
         deps.domainAdapters ??
-        createDefaultGcpDomainAdapterRegistry({ cloudBuildSubmissionAdapter: cloudBuildAdapter });
+        createDefaultGcpDomainAdapterRegistry({
+          cloudBuildSubmissionAdapter: cloudBuildAdapter
+        });
 
-      service = new GcpInfrastructureExecutionService({
+      executionService = new GcpInfrastructureExecutionService({
         ledger,
-        piamAdapter,
-        cloudBuildAdapter,
+        piamAdapter: piamGovernance,
         domainAdapters,
-        allowedProjects: [base.projectId]
+        cloudBuildAdapter
       });
     }
 
-    const opReq: GcpInfrastructureOperationRequest = {
-      ...payload.operationRequest,
-      targetProjectId: payload.operationRequest.targetProjectId || base.projectId,
-      targetRegion: payload.operationRequest.targetRegion || base.region,
-      executionIdentity:
-        payload.operationRequest.executionIdentity || base.runtimeIdentityShortName,
-      bypassCloudBuild: false
-    };
-
-    logger.info('infrastructure_deployer_submitting', {
-      capabilityId: opReq.capabilityId,
-      operation: opReq.operation,
-      targetProjectId: opReq.targetProjectId,
-      targetResource: opReq.targetResource
+    logger.info('infrastructure_deployer.submit_start', {
+      capabilityId: req.operationRequest.capabilityId,
+      operation: req.operationRequest.operation,
+      targetProjectId: req.operationRequest.targetProjectId,
+      targetResource: req.operationRequest.targetResource,
+      authoritativeScope: policyDecision.authoritativeScope,
+      authorizationMode: policyDecision.authorizationMode
     });
 
-    const record = await service.submitOperation(opReq, verifiedPrincipal);
+    const record = await executionService.submitOperation(
+      {
+        ...req.operationRequest,
+        ownershipScope:
+          policyDecision.authoritativeScope === 'shared_platform'
+            ? 'shared_platform'
+            : req.operationRequest.ownershipScope
+      },
+      principal
+    );
 
-    const terminalFailureStates = new Set([
-      'REJECTED',
-      'EXPIRED',
-      'BLOCKED',
-      'FAILED',
-      'VERIFICATION_FAILED',
-      'ROLLBACK_REQUIRED'
-    ]);
-
-    if (terminalFailureStates.has(record.executionStatus)) {
-      const lastReason =
-        record.stateHistory[record.stateHistory.length - 1]?.reason ||
-        record.failureAssessment?.failureClassification;
+    if (
+      record.executionStatus === 'REJECTED' ||
+      record.executionStatus === 'BLOCKED' ||
+      record.executionStatus === 'EXPIRED' ||
+      record.executionStatus === 'FAILED'
+    ) {
       throw new InfraJobRuntimeError(
-        'JOB_EXECUTION_FAILED',
-        lastReason ||
-          `Infrastructure operation '${record.executionId}' terminated in state '${record.executionStatus}'.`,
-        1,
+        'JOB_AUTHORIZATION_DENIED',
+        `Infrastructure deployment '${record.executionId}' terminated in state '${record.executionStatus}': ${record.failureAssessment?.recoveryRecommendations?.join('; ') || record.piamDecision?.reasons?.join('; ') || 'blocked by governance'}.`,
+        3,
         {
           operationId: record.executionId,
-          executionStatus: record.executionStatus,
-          verificationStatus: record.verificationStatus
+          executionStatus: record.executionStatus
         }
       );
     }
 
     return {
       jobName: 'curriculum-infrastructure-deployer',
-      executionId: base.executionId,
-      serviceAccount: base.runtimeServiceAccount,
+      executionId: config.executionId,
+      serviceAccount: config.serviceAccount,
       operationId: record.executionId,
       capabilityId: record.capabilityId,
+      authoritativeScope: policyDecision.authoritativeScope,
+      authorizationMode: policyDecision.authorizationMode,
       executionStatus: record.executionStatus,
       verificationStatus: record.verificationStatus,
       cloudBuildBuildId: record.cloudBuildBuildId,
       planIntegrityHash: record.planIntegrityHash
     };
   } finally {
-    if (closeDb) {
-      await closeDb();
+    if (closePostgres) {
+      await closePostgres();
     }
   }
 }
 
-const isDirectExecution =
-  typeof process.argv[1] === 'string' &&
-  (process.argv[1].endsWith('infrastructure-deployer/index.ts') ||
-    process.argv[1].endsWith('curriculum-infrastructure-deployer.cjs'));
-
-if (isDirectExecution) {
-  runInfraJobCli('infrastructure-deployer', (env, signal, logger) =>
-    executeInfrastructureDeployerJob(env, { logger }, signal)
-  ).then((code) => {
-    process.exitCode = code;
-  });
+export async function runInfrastructureDeployerJobFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: InfrastructureDeployerJobDependencies = {}
+): Promise<InfrastructureDeployerJobResult> {
+  const req = parseJsonEnv<InfrastructureDeployerJobRequest & Record<string, unknown>>(
+    env,
+    'INFRASTRUCTURE_DEPLOYER_REQUEST_JSON',
+    SPECIALIST_JOB_CONTRACTS['infrastructure-deployer'].jobName
+  );
+  return executeInfrastructureDeployerJob(req, env, deps);
 }
 
-export { SPECIALIST_JOB_CONTRACTS };
+/** Exported contract validator for tests & governance checks. */
+export function runInfrastructureDeployerJobContract(envelope: SpecialistJobExecutionEnvelope) {
+  return validateSpecialistJobExecutionEnvelope(envelope).contract;
+}
+
+function isCliEntrypoint(): boolean {
+  const entry = process.argv[1] || '';
+  return (
+    entry.endsWith('curriculum-infrastructure-deployer.cjs') ||
+    entry.endsWith('apps/jobs/infrastructure-deployer/index.ts') ||
+    entry.endsWith('apps/jobs/infrastructure-deployer/index.js')
+  );
+}
+
+if (isCliEntrypoint()) {
+  void runInfraJobCli('curriculum-infrastructure-deployer', async (logger) => {
+    return runInfrastructureDeployerJobFromEnv(process.env, { logger });
+  });
+}

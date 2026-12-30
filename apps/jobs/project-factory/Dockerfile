@@ -1,19 +1,20 @@
 # Production Cloud Run Job — curriculum-project-factory (Independent Image)
 # Canonical runtime SA: project-factory@curious-subject-477114-e4.iam.gserviceaccount.com
-# Canonical deployer SA: project-factory-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Canonical deployer SA: project-factory-deployer@curious-subject-477114-e4.iam.gserviceaccount.com (pipeline build SA: curriculum-ci-deployer)
 # Artifact Registry image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-project-factory
 #
-# Strict isolation:
+# Strict isolation & dependency audit:
 #  - Contains ONLY the project-factory entrypoint and its verified CS-IIME 20-step project provisioning dependencies.
+#  - Runtime bundle external requires: `pg` and `dotenv/config` (pure JS, zero native addons / install scripts).
 #  - Zero frontend bundles (dist/server-app, dist/flow-app), zero tests, zero secrets, zero domain-manager or payment engines.
 
-FROM node:22-alpine AS builder
+FROM node:22-slim AS builder
 WORKDIR /app
 
 ARG BUILD_COMMIT_SHA=unknown
 
 COPY package.json package-lock.json ./
-RUN npm ci --ignore-scripts
+RUN npm ci --ignore-scripts && npx esbuild --version
 
 COPY tsconfig.json ./
 COPY packages ./packages
@@ -32,7 +33,7 @@ COPY apps/jobs/project-factory ./apps/jobs/project-factory
 
 RUN npm run build:job:project-factory
 
-FROM node:22-alpine AS runner
+FROM node:22-slim AS runner
 WORKDIR /app
 
 ARG BUILD_COMMIT_SHA=unknown
@@ -47,7 +48,9 @@ ENV NODE_ENV=production \
     BUILD_COMMIT_SHA=${BUILD_COMMIT_SHA}
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+RUN npm ci --omit=dev --ignore-scripts \
+    && node -e "require('pg'); require('dotenv');" \
+    && npm cache clean --force
 
 COPY --from=builder --chown=node:node /app/dist/jobs/curriculum-project-factory.cjs ./dist/jobs/curriculum-project-factory.cjs
 COPY --from=builder --chown=node:node /app/dist/jobs/curriculum-project-factory.cjs.map ./dist/jobs/curriculum-project-factory.cjs.map

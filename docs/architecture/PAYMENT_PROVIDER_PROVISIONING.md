@@ -170,9 +170,9 @@ Candidate least-privilege bindings, subject to live inventory and approval:
 | Principal | Resource scope | Candidate permission |
 | --- | --- | --- |
 | CIPA caller | This Cloud Run Job only | `run.jobs.run` (a job-scoped role containing this permission) |
-| `payment-provider-provisioner-runtime` | Exact per-tenant intake secrets | `secretmanager.versions.access` |
-| `payment-provider-provisioner-runtime` | Exact per-tenant destination secrets | `secretmanager.versions.add` |
-| `payment-provider-provisioner-runtime` | `curriculum-billing-payments` Cloud Run service only | `run.routes.invoke` (typically `roles/run.invoker`) |
+| `payment-prov-job-runtime` | Exact per-tenant intake secrets | `secretmanager.versions.access` |
+| `payment-prov-job-runtime` | Exact per-tenant destination secrets | `secretmanager.versions.add` |
+| `payment-prov-job-runtime` | `curriculum-billing-payments` Cloud Run service only | `run.routes.invoke` (typically `roles/run.invoker`) |
 | CIPA and provisioner | Exact contract-signing secret only | Secret access needed to sign/verify the CIPA handoff |
 
 These are candidates, not confirmation of current identities, deployed

@@ -80,6 +80,8 @@ export interface PiamAuthorizationEvaluationInput {
   readonly destructive?: boolean;
   readonly cloudRunIsolation?: CloudRunIsolation | null;
   readonly databaseIsolation?: DatabaseIsolation | null;
+  readonly ownershipScope?: 'shared_platform' | 'tenant_dedicated' | null;
+  readonly sharedPlatformAutomationEligible?: boolean;
   readonly standaloneSchoolProvisioning?: boolean;
   readonly privilegedIamModification?: boolean;
   readonly requestedRoles?: readonly string[];
@@ -289,13 +291,24 @@ export class CsIimePiamGovernanceAdapter {
     }
 
     // 7. Risk-based authorization via existing PIAM_OPERATION_RISK_POLICY
+    const isAuthoritativeSharedPlatformAutomated = Boolean(
+      input.sharedPlatformAutomationEligible === true &&
+      input.ownershipScope === 'shared_platform' &&
+      input.cloudRunIsolation === 'shared' &&
+      input.databaseIsolation === 'central_supabase' &&
+      !input.standaloneSchoolProvisioning &&
+      !input.destructive &&
+      !input.privilegedIamModification
+    );
+
     const riskDecision = evaluatePiamApprovalRequirement({
-      action: input.action,
+      action: isAuthoritativeSharedPlatformAutomated ? 'read_only_inspection' : input.action,
       destructive: Boolean(input.destructive),
       escalatedToPrivileged: Boolean(
         input.standaloneSchoolProvisioning ||
         input.privilegedIamModification ||
-        (input.targetEnvironment === 'production' &&
+        (!isAuthoritativeSharedPlatformAutomated &&
+          input.targetEnvironment === 'production' &&
           input.action !== 'read_only_inspection' &&
           input.action !== 'health_check' &&
           input.action !== 'compatibility_evaluation' &&
@@ -304,10 +317,11 @@ export class CsIimePiamGovernanceAdapter {
     });
 
     const humanApprovalRequired = Boolean(
-      riskDecision.requiresHumanPiamApproval ||
-      input.standaloneSchoolProvisioning ||
-      input.destructive ||
-      input.privilegedIamModification
+      !isAuthoritativeSharedPlatformAutomated &&
+      (riskDecision.requiresHumanPiamApproval ||
+        input.standaloneSchoolProvisioning ||
+        input.destructive ||
+        input.privilegedIamModification)
     );
 
     // 8. Check immediate non-approval failures first

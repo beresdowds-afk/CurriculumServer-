@@ -1,0 +1,850 @@
+GitHub Copilot Engineering Task
+
+Curriculum Server — Comprehensive Remediation of Infrastructure Cloud Run Jobs, IAM, Execution Governance and Production Readiness
+
+1. Mission and repository baseline
+
+You are working on the production repository:
+
+"beresdowds-afk/CurriculumServer-"
+
+The remediation baseline is commit:
+
+"be4b970dece0dda60e4f6d0f895c12d2b3003089"
+
+The commit introduced three independent Cloud Run Jobs:
+
+1. "curriculum-domain-manager"
+2. "curriculum-infrastructure-deployer"
+3. "curriculum-project-factory"
+
+It also introduced their Dockerfiles, Cloud Build configurations, manifests, shared runtime, governance validator and associated source changes.
+
+Your task is to conduct a complete source-level inspection, remediate the identified defects, reconcile related architectural inconsistencies, and establish verifiable production-readiness evidence.
+
+Do not assume that every reported defect still exists. Inspect the current branch and actual files first. Identify changes made since the baseline, preserve valid subsequent work, and apply only necessary corrections.
+
+Do not perform a superficial documentation-only correction. Fix the executable implementation, authorization paths, orchestration contracts, IAM specifications, tests and deployment configurations together.
+
+2. Mandatory operating constraints
+
+Before editing:
+
+1. Inspect the current branch, working-tree status, latest commit and relevant diffs.
+2. Identify all files and dependencies involved in the three Jobs.
+3. Search the entire repository for references to the old Job names, old runtime identities, old image paths and retired payment-provider provisioning interfaces.
+4. Trace actual execution paths rather than relying exclusively on documentation.
+5. Record the initial findings and proposed file changes.
+
+Implementation constraints:
+
+- Work on a separate remediation branch. Never commit directly to "main".
+- Do not discard existing changes or reset the repository.
+- Do not overwrite unrelated work.
+- Preserve existing architecture, interfaces and functioning features.
+- Make small, coherent changes.
+- Do not introduce new service accounts, broad IAM roles, new databases or duplicate infrastructure without demonstrated necessity.
+- Do not use mutable image tags or "latest".
+- Do not bypass Cloud Build with direct production deployments.
+- Do not execute Cloud Run Jobs or provisioning workflows against live infrastructure.
+- Do not change live Google Cloud IAM, secrets, databases, Cloud Run services, Jobs, triggers or Artifact Registry resources.
+- Do not push changes or create a pull request unless explicitly authorized.
+- Never report a test, build, deployment or validation as successful unless it actually ran and produced supporting evidence.
+
+If a required external dependency cannot be verified, document the unresolved dependency and implement fail-closed behaviour rather than inventing configuration.
+
+---
+
+3. Correct the three Cloud Build pipelines
+
+Inspect:
+
+- "deploy/cloud-build/build-curriculum-domain-manager.cloudbuild.yaml"
+- "deploy/cloud-build/build-curriculum-infrastructure-deployer.cloudbuild.yaml"
+- "deploy/cloud-build/build-curriculum-project-factory.cloudbuild.yaml"
+
+3.1 Correct Bash invocation
+
+The reported defect is that Bash receives "-euo pipefail" as a single argument before "-c".
+
+Correct all affected Bash steps.
+
+Use a valid invocation such as:
+
+entrypoint: bash
+args:
+  - -c
+  - |
+    set -euo pipefail
+    # existing commands
+
+Preserve all existing build, validation, Docker, smoke-test, push and digest-capture operations.
+
+Inspect every step in all three configurations. Do not correct only the first occurrence.
+
+3.2 Enforce full immutable commit SHA tags
+
+The existing validation reportedly accepts 7–40 hexadecimal characters.
+
+The production image build must require the complete 40-character Git commit SHA.
+
+Requirements:
+
+- Accept exactly 40 hexadecimal characters.
+- Reject abbreviated SHAs.
+- Reject "latest".
+- Reject empty values and placeholder values.
+- Ensure the tag corresponds to the actual source commit being built.
+- Ensure the Docker build argument, image tag and provenance metadata use the same validated commit SHA.
+- Do not allow a caller-supplied tag to misrepresent the source revision.
+
+3.3 Enforce genuine immutable image references
+
+Improve "scripts/governance/validate-infra-jobs.ts".
+
+A deployment-ready image reference must contain:
+
+"@sha256:" followed by exactly 64 hexadecimal characters.
+
+Reject:
+
+- "REPLACE_WITH_IMMUTABLE_DIGEST"
+- Empty digest values.
+- Malformed digest references.
+- Mutable-only image tags.
+- Images from unexpected repositories.
+- Images that do not match the expected workload.
+
+Keep template validation and deployment-readiness validation distinct if the repository needs placeholder manifests during pre-build development.
+
+A template may be valid as a template without being eligible for production deployment.
+
+3.4 Validate Cloud Build configurations
+
+Extend automated validation to inspect:
+
+- Bash invocation syntax.
+- Required "set -euo pipefail" behaviour.
+- Full SHA enforcement.
+- Correct dedicated deployer service account.
+- Expected Artifact Registry repository and image name.
+- Non-root runtime image configuration.
+- Fail-closed startup behaviour.
+- Digest capture and reporting.
+- Absence of direct production Job execution or deployment in image-build-only pipelines.
+
+The three build configurations must remain independent workloads.
+
+---
+
+4. Correct Job orchestration and execution contracts
+
+Inspect:
+
+- "school-provisioning-orchestrator.yaml"
+- All relevant Workflows definitions.
+- All three Job entrypoints.
+- All three Job manifests.
+- Job execution helpers and Cloud Run API integration.
+- Existing school provisioning request contracts.
+
+Reported missing runtime inputs include:
+
+- "PROJECT_FACTORY_REQUEST_JSON"
+- "INFRASTRUCTURE_DEPLOYER_REQUEST_JSON"
+- "DOMAIN_MANAGER_REQUEST_JSON"
+- "PIAM_VERIFICATION_URL"
+- "PIAM_VERIFICATION_AUDIENCE"
+
+4.1 Establish authoritative request construction
+
+Do not solve this by injecting arbitrary, caller-controlled JSON into Job executions.
+
+Trace the existing provisioning request from its authoritative source.
+
+The orchestration workflow must:
+
+1. Receive an authenticated provisioning request.
+2. Validate the requesting principal and school ownership scope.
+3. Obtain or construct the appropriate server-authorized Job request.
+4. Validate the request against the workload-specific schema.
+5. Ensure the request is bound to the correct project, tenant and execution scope.
+6. Pass the request to the correct Job through supported Cloud Run execution overrides.
+7. Record the execution identifier and correlation ID.
+8. Capture the result and durable checkpoint.
+9. Handle failures without silently advancing to subsequent provisioning stages.
+
+4.2 Use correct per-workload request contracts
+
+Each Job must receive only its own request contract.
+
+Job| Required request
+Project Factory| "PROJECT_FACTORY_REQUEST_JSON"
+Infrastructure Deployer| "INFRASTRUCTURE_DEPLOYER_REQUEST_JSON"
+Domain Manager| "DOMAIN_MANAGER_REQUEST_JSON"
+
+Validate JSON structure, size, required fields, authorization scope and execution identity.
+
+Do not allow one workload to reuse another workload's request payload.
+
+4.3 PIAM verification
+
+For Infrastructure Deployer and Project Factory:
+
+- Resolve the authoritative PIAM verification endpoint and audience from existing trusted configuration.
+- Do not invent endpoint URLs or audiences.
+- Do not accept caller-supplied verification endpoints without trusted configuration validation.
+- Ensure verification happens independently of the Job's self-declared request.
+- Fail closed if PIAM cannot verify the operation.
+- Preserve authorization evidence and correlation IDs in the audit record.
+- Ensure credentials and tokens are not logged.
+
+If the existing architecture injects a verifier rather than using URL/audience environment variables, preserve that supported architecture and document it.
+
+4.4 Reconcile the Infrastructure Deployer boundary
+
+The current orchestrator reportedly calls Infrastructure Deployer during school-instance provisioning, while the Job rejects standalone or dedicated school infrastructure.
+
+Investigate the actual architecture and define explicit execution scopes.
+
+The system must distinguish:
+
+- Shared-platform infrastructure operations.
+- Standalone school-instance provisioning.
+- Tenant-dedicated resources.
+- School-specific application configuration.
+
+Do not allow shared-platform automation to become a path for bypassing standalone school approval.
+
+Do not allow the standalone-school restriction to prevent legitimate shared-platform infrastructure operations.
+
+If a school provisioning stage currently invokes an inappropriate workload, correct the workflow to use the correct existing provisioning capability.
+
+---
+
+5. Correct Domain Manager persistence
+
+Inspect:
+
+- "apps/jobs/domain-manager/index.ts"
+- "server/domains/domainLifecycleService.ts"
+- "server/cstame/repository.ts"
+- Existing domain-management persistence and audit services.
+- Existing CS-TAME architecture and integration tests.
+
+The reported implementation creates an "InMemoryCsTameStore", a new router and in-memory lifecycle maps.
+
+This is not acceptable as the authoritative production persistence layer for domain lifecycle operations.
+
+Required remediation
+
+Connect Domain Manager to the existing authoritative durable repository and lifecycle services.
+
+Ensure the following operations persist across Job executions and process restarts:
+
+- Domain registration.
+- DNS configuration and execution.
+- Domain verification.
+- Domain suspension.
+- Domain release.
+- Certificate lifecycle monitoring.
+- Lifecycle state transitions.
+- Audit events.
+- Retry and recovery checkpoints.
+
+Requirements:
+
+1. Reuse existing repository interfaces and database architecture.
+2. Do not introduce a new database merely to solve this defect.
+3. Preserve tenant and school ownership boundaries.
+4. Ensure every mutation has an auditable actor, authorization decision and correlation ID.
+5. Implement idempotency for retried operations.
+6. Ensure partial failures can resume safely.
+7. Prevent in-memory state from being treated as durable evidence.
+8. Add tests proving that persisted state survives reconstruction of the Job runtime.
+
+If the existing authoritative repository cannot be used safely from this Job, document the exact missing integration and fail closed. Do not silently substitute an in-memory implementation.
+
+---
+
+6. Reconcile database secrets and runtime IAM
+
+Inspect:
+
+- "apps/jobs/shared/jobRuntime.ts"
+- "deploy/cloud-run/job-infrastructure-deployer.yaml"
+- "deploy/cloud-run/job-project-factory.yaml"
+- "docs/infrastructure/IAM_PERMISSION_MATRIX.md"
+- Secret Manager naming conventions.
+- Existing Supabase and PostgreSQL runtime connection implementations.
+- Existing service-account permission definitions.
+
+6.1 Resolve the database-secret naming conflict
+
+The manifests reportedly reference:
+
+"curriculum-control-plane-database-url"
+
+The existing architecture documents:
+
+"curriculum-postgres-runtime-url"
+
+Determine which secret is the authoritative central control-plane database connection.
+
+Do not create a duplicate secret or change secret names based on assumption.
+
+Use the canonical existing secret and reconcile:
+
+- Job manifests.
+- Runtime configuration.
+- IAM permission matrix.
+- Deployment documentation.
+- Governance validation.
+
+Keep SCME's separate database and secret boundary intact.
+
+Do not connect these Jobs to a school database or SCME database unless their documented responsibilities explicitly require it.
+
+6.2 Correct least-privilege Secret Manager access
+
+The current Project Factory permission matrix reportedly forbids "secretmanager.versions.access" even though the Job manifest requires Secret Manager references.
+
+Reconcile the contradiction.
+
+For each Job:
+
+- Identify its actual required secrets.
+- Grant access only to the specific required secrets.
+- Use the dedicated runtime identity, not the deployer identity.
+- Avoid project-wide Secret Manager Editor or broad Secret Accessor grants.
+- Keep secret values out of source code, Docker images, build logs and plaintext manifests.
+- Document the exact principal, secret, permission and purpose.
+- Preserve the distinction between image-build identities and Job runtime identities.
+
+Do not grant permissions to an identity merely because its name resembles the expected workload.
+
+6.3 Enforce PostgreSQL TLS verification
+
+The reported shared runtime defaults to:
+
+"rejectUnauthorized: false"
+
+This must not be the production default.
+
+Enforce certificate verification for production PostgreSQL connections.
+
+Requirements:
+
+- Verify server certificates.
+- Verify the server identity/hostname where supported.
+- Use the repository's established CA trust configuration.
+- Reject insecure TLS configurations in production.
+- Do not silently downgrade to plaintext or disabled certificate verification.
+- Permit local test configuration only through explicit test-only settings.
+- Add tests proving that invalid certificates and insecure production settings fail closed.
+
+Do not blindly assume "verify-full" works with every existing Supabase pooler configuration. Inspect the actual connection implementation and supported TLS settings, then implement the strongest compatible verification.
+
+6.4 Verify actual execution identity
+
+The reported code trusts "JOB_EXECUTION_IDENTITY" as an environment variable compared with a hard-coded expected identity.
+
+Environment variables are not independent proof of the identity under which Google Cloud executes the container.
+
+Implement runtime identity attestation using the supported Google Cloud metadata identity mechanism.
+
+Requirements:
+
+- Retrieve the actual runtime service-account identity from the metadata server.
+- Compare it with the workload's expected runtime identity.
+- Reject mismatches.
+- Fail closed when attestation is unavailable in production.
+- Keep local development and unit tests explicitly separated from production attestation.
+- Do not use access tokens as log output.
+- Do not confuse deployer identity with runtime identity.
+
+Expected runtime identities:
+
+Job| Runtime service account| Deployer service account
+Domain Manager| "domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com"| "domain-manager-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+Infrastructure Deployer| "infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"| "infra-deployer-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+Project Factory| "project-factory@curious-subject-477114-e4.iam.gserviceaccount.com"| "project-factory-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Preserve these identities unless current authoritative repository evidence establishes an intentional, approved change.
+
+---
+
+7. Correct authorization governance across the entire system
+
+This section is critical. Do not make a simplistic change that removes human approval globally.
+
+Inspect:
+
+- "server/csiime/gcpCapabilityRegistry.ts"
+- "server/csiime/gcpInfrastructureExecutionService.ts"
+- "server/csiime/piamGovernanceBridge.ts"
+- "server/piamVerificationAdapter.ts"
+- "server/csiime/specialistJobContracts.ts"
+- "deploy/cloud-build/privileged-execution-triggers.yaml"
+- Shell-script governance configuration and validators.
+- Related tests, policy definitions and execution envelopes.
+
+7.1 Preserve the actual Curriculum Server governance policy
+
+The correct policy is:
+
+A. Shared-platform infrastructure
+
+Privileged shared-platform infrastructure provisioning and operations may execute automatically through the governed production pipelines.
+
+This includes eligible shared-platform infrastructure operations performed by Infrastructure Deployer.
+
+Automation must remain subject to:
+
+- Approved repository shell scripts.
+- Shell-script governance validation.
+- Cloud Build execution authority.
+- Independent PIAM authorization and verification.
+- Separation of duties.
+- Least-privilege identities.
+- Resource-scope restrictions.
+- Immutable execution evidence.
+- Durable audit records.
+- Idempotency and recovery safeguards.
+- Destructive-operation safeguards.
+
+Do not require a human approval record merely because an operation is privileged or destructive if the operation is an eligible shared-platform operation and the governed authorization policy permits automation.
+
+B. Standalone school-instance provisioning
+
+This is the explicit human-approval exception.
+
+Standalone or tenant-dedicated school-instance provisioning must retain:
+
+- Explicit human approval.
+- Separation of duties.
+- Independent PIAM verification.
+- School/tenant ownership checks.
+- Resource-scope restrictions.
+- Durable approval evidence.
+- Auditability.
+
+The approval must be attributable to a principal distinct from the executing identity where required by the existing separation-of-duties policy.
+
+C. Destructive operations
+
+Do not weaken destructive-operation safeguards.
+
+Preserve:
+
+- Independent authorization.
+- Resource ownership checks.
+- Target validation.
+- Blast-radius restrictions.
+- Recovery and rollback requirements.
+- Audit evidence.
+- PIAM verification.
+- Required separation of duties.
+
+Destructive operation classification must not automatically be treated as equivalent to standalone school provisioning.
+
+7.2 Fix authorization decision ordering
+
+The reported capability registry performs unconditional human-approval checks before evaluating shared-platform automation eligibility.
+
+Correct the authorization decision model so that scope and ownership are established before the approval policy is evaluated.
+
+Use a clear, explicit authorization decision model.
+
+At minimum, distinguish:
+
+- "shared_platform"
+- "tenant_dedicated"
+- Other existing supported ownership scopes.
+
+Do not introduce incompatible ownership values without inspecting current contracts.
+
+The authorization engine must not permit a caller to self-declare "shared_platform" to bypass standalone-school approval.
+
+Ownership scope must be derived from authoritative resource metadata and independently validated.
+
+7.3 Reconcile all authorization layers
+
+Do not correct only "gcpCapabilityRegistry.ts".
+
+Trace and reconcile the policy through:
+
+1. Capability registry.
+2. GCP infrastructure execution service.
+3. PIAM governance bridge.
+4. PIAM verification adapter.
+5. Specialist Job contracts.
+6. Infrastructure Deployer entrypoint.
+7. Project Factory entrypoint.
+8. Cloud Build privileged execution triggers.
+9. Repository shell-script governance.
+10. Orchestration workflow.
+11. IAM permission matrix.
+12. Governance documentation and tests.
+
+Remove blanket approval requirements only where they contradict the approved shared-platform automation policy.
+
+Preserve explicit human approval for standalone school-instance provisioning.
+
+7.4 Correct the Infrastructure Deployer entrypoint
+
+The reported entrypoint requires:
+
+- "humanApprovalRecorded"
+- Separate approver identity.
+- PIAM approval ID.
+
+Replace the blanket rule with scope-aware authorization.
+
+For eligible shared-platform operations:
+
+- Permit governed automated execution.
+- Require independently verified PIAM authorization.
+- Require the appropriate governed pipeline/execution evidence.
+- Preserve separation of duties.
+- Preserve resource ownership and target checks.
+- Preserve durable audit evidence.
+
+For standalone school-instance operations:
+
+- Require the existing human-approval workflow.
+- Reject execution without valid approval evidence.
+- Do not let an automated shared-platform execution envelope bypass this requirement.
+
+Never remove the underlying authorization check simply to make the Job execute.
+
+7.5 Reconcile Project Factory
+
+Project Factory performs governed GCP project provisioning and checkpoint resumption.
+
+Its standalone "tenant_dedicated" school provisioning path must retain human approval.
+
+If Project Factory also has legitimate shared-platform provisioning operations, evaluate those using authoritative ownership scope and the shared-platform governance policy.
+
+Do not remove its human approval requirement indiscriminately.
+
+---
+
+8. Reconcile payment-provider and SCME changes
+
+The baseline commit includes changes to payment-provider provisioning and SCME-related imports.
+
+Inspect:
+
+- "apps/payment-provider-provisioner/"
+- "apps/school-instance-payment-provisioning/"
+- "apps/scme/"
+- "server/paymentProviderProvisioning.ts"
+- "server/paymentConnectivity/providerOnboardingContract.ts"
+- Related Dockerfiles, manifests, service configurations, tests and IAM specifications.
+
+Curriculum Server has distinct payment workloads. Do not conflate them:
+
+1. Curriculum Billing Payments: platform-level payments made by schools for their Curriculum Server instances.
+2. Curriculum Payment Provider Provisioner: central control-plane workload that provisions payment-provider services/configuration inside school instances.
+3. School Payment Provider Runtime: school-specific runtime workload.
+4. School Instance Payment Provisioning Service: management/orchestration service for school-specific payment-provider provisioning.
+
+These must remain separate workloads with their own responsibilities, deployment units and runtime identities.
+
+The removal of "deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml" must not accidentally retire the central payment-provider provisioning capability.
+
+Requirements:
+
+- Trace all imports and references to the retired module.
+- Verify the new onboarding contract preserves required functionality.
+- Verify SCME integration remains correct.
+- Verify the central provisioner still has a valid execution and deployment path.
+- Reconcile the expected runtime identity "payment-provider-provisioner-runtime" against actual service-account names and configuration.
+- Do not substitute "payment-provider-runtime" or "payment-prov-job-runtime" without proof that they are the canonical intended identity.
+- Preserve separate billing and school-specific payment responsibilities.
+- Add regression tests covering the distinct workloads.
+
+Do not declare payment provisioning complete merely because TypeScript imports compile.
+
+---
+
+9. Verify Dockerfiles and executable dependency completeness
+
+Inspect all three Dockerfiles:
+
+- "apps/jobs/domain-manager/Dockerfile"
+- "apps/jobs/infrastructure-deployer/Dockerfile"
+- "apps/jobs/project-factory/Dockerfile"
+
+Verify:
+
+- Every imported local module is copied into the build context.
+- Package workspace dependencies are complete.
+- Runtime dependencies are installed correctly.
+- Build output paths match the Dockerfile copy paths.
+- Source maps and production assets are included only where appropriate.
+- Runtime entrypoints match the generated executable files.
+- Containers run as non-root.
+- Startup validation fails closed.
+- No credentials or secret values are embedded.
+- The container has only the dependencies required by that workload.
+- Build scripts are deterministic and reproducible.
+
+Inspect "npm ci --ignore-scripts" and determine whether any required package installation scripts are being suppressed. Do not remove "--ignore-scripts" indiscriminately; resolve the actual dependency requirements safely.
+
+Verify all three package scripts exist and generate the exact expected output paths.
+
+Do not accept a successful TypeScript compilation as proof that the container can start or execute correctly.
+
+---
+
+10. Correct execution retries, checkpoints and durable recovery
+
+The manifests currently specify:
+
+"maxRetries: 0"
+
+Do not automatically change this value.
+
+Inspect all three workloads for:
+
+- Idempotency.
+- Durable checkpoints.
+- Retry-safe operations.
+- Partial failure recovery.
+- External side effects.
+- Duplicate request protection.
+- Execution result recording.
+
+Determine whether zero retries is correct for each workload.
+
+If zero retries is retained, prove that orchestration and recovery provide a safe retry mechanism.
+
+If retries are enabled, prove that operations are idempotent and cannot produce duplicate resources, DNS mutations, payment-provider configuration or IAM changes.
+
+Preserve existing execution timeouts and ensure internal request deadlines do not exceed the Cloud Run Job execution deadline.
+
+---
+
+11. Expand automated tests and governance validation
+
+Inspect and extend:
+
+- "apps/jobs/infraJobs.test.ts"
+- All existing Job-specific tests.
+- Governance tests.
+- PIAM tests.
+- IAM permission-matrix tests.
+- Workflow validation tests.
+- Docker/build validation tests.
+
+Add tests for at least the following cases.
+
+Build tests
+
+- Invalid Bash argument structure is rejected.
+- Abbreviated commit SHA is rejected.
+- Full commit SHA is accepted.
+- Mutable image references are rejected.
+- Invalid digest placeholders are rejected.
+- Incorrect image repository is rejected.
+- Wrong deployer identity is rejected.
+
+Runtime tests
+
+- Missing request payload fails closed.
+- Malformed JSON fails closed.
+- Wrong workload request type is rejected.
+- Incorrect runtime identity is rejected.
+- Metadata attestation failure is rejected in production.
+- Database TLS verification is enforced.
+- Invalid TLS certificates are rejected.
+- Missing required secrets fail closed.
+- Secret values never appear in logs.
+
+Persistence tests
+
+- Domain lifecycle state survives runtime reconstruction.
+- Audit events are durably persisted.
+- Duplicate requests are handled idempotently.
+- Partial operations can recover safely.
+
+Governance tests
+
+- Shared-platform infrastructure can execute automatically when all governed authorization requirements are satisfied.
+- Shared-platform execution without PIAM authorization is rejected.
+- Shared-platform execution outside the governed pipeline is rejected.
+- Standalone school-instance provisioning without human approval is rejected.
+- Standalone provisioning with invalid or non-independent approval is rejected.
+- Caller-supplied ownership scope cannot bypass authorization.
+- Destructive operations preserve resource-scope, authorization, recovery and audit safeguards.
+- Project Factory retains human approval for "tenant_dedicated" provisioning.
+
+Integration tests
+
+- Orchestrator passes the correct request to each Job.
+- Missing PIAM configuration is rejected.
+- Incorrect workload request is rejected.
+- Failed Job execution does not silently advance the workflow.
+- Successful execution records durable checkpoints and correlation IDs.
+
+---
+
+12. Update manifests, IAM matrix and documentation
+
+Reconcile all documentation with the final executable implementation.
+
+Update:
+
+- Three Cloud Run Job manifests.
+- Three Cloud Build configurations.
+- "IAM_PERMISSION_MATRIX.md".
+- Relevant production deployment sequence.
+- Specialist Job contracts.
+- Shell-script governance documentation.
+- Privileged execution trigger policy.
+- Domain lifecycle documentation.
+- School provisioning orchestration documentation.
+- Payment-provider provisioning documentation.
+
+Ensure that the documentation distinguishes:
+
+- Runtime identities from deployer identities.
+- Shared-platform infrastructure from standalone school-instance infrastructure.
+- Human approval from PIAM authorization.
+- Image building from Job deployment.
+- Job deployment from Job execution.
+- Curriculum Billing Payments from Payment Provider Provisioner.
+- SCME database from the central Curriculum Server control-plane database.
+
+Do not claim that secrets, IAM grants or infrastructure resources exist unless supported by actual evidence.
+
+---
+
+13. Required validation sequence
+
+After implementation, execute available local repository validation in a controlled order.
+
+1. Git diff and working-tree inspection.
+2. YAML parsing for all modified manifests and Cloud Build configurations.
+3. TypeScript type checking.
+4. Job-specific tests.
+5. Governance tests.
+6. PIAM authorization tests.
+7. IAM permission-matrix validation.
+8. Dockerfile/build-context checks.
+9. Container builds, if the local environment supports them.
+10. Container startup smoke tests.
+11. Full relevant repository test suite.
+12. Governance validation script.
+13. Final search for obsolete identities, image names, approval flags and retired module imports.
+
+Do not run production Cloud Build, deploy Jobs, execute provisioning or modify live GCP resources.
+
+If a test cannot run because of unavailable tooling or dependencies, report that explicitly.
+
+Do not suppress failures or weaken tests to obtain a green result.
+
+---
+
+14. Final deliverables
+
+Produce the following:
+
+A. Remediation summary
+
+List each identified defect and classify it as:
+
+- Fixed and tested.
+- Fixed but not fully tested.
+- Already resolved in the current branch.
+- Requires external configuration or IAM action.
+- Not fixed, with a precise reason.
+
+B. Changed-file inventory
+
+For every modified file, state:
+
+- What changed.
+- Why it changed.
+- Which defect it addresses.
+- Which tests validate it.
+
+C. Governance decision matrix
+
+Provide a clear table showing the final policy for:
+
+- Shared-platform infrastructure provisioning.
+- Shared-platform destructive operations.
+- Standalone school-instance provisioning.
+- Project Factory "tenant_dedicated" operations.
+- Domain lifecycle operations.
+- Payment-provider provisioning.
+
+D. Identity matrix
+
+Show the final intended runtime and deployer identities for all three Jobs, and identify any additional payment workload identity inconsistencies discovered.
+
+E. Build readiness report
+
+For each Job, report:
+
+- Dockerfile validation.
+- Build configuration validation.
+- Package build script validation.
+- Container startup validation.
+- Image digest readiness.
+- Runtime identity validation.
+- Secret and database readiness.
+- Orchestration readiness.
+
+F. Test evidence
+
+Provide actual test commands, pass/fail counts and any skipped tests.
+
+G. Outstanding external actions
+
+List only actions that genuinely require an administrator or external infrastructure access, such as verifying existing Secret Manager resources or granting narrowly scoped Artifact Registry permissions to the dedicated build identities.
+
+Do not silently perform those actions.
+
+H. Git change summary
+
+Report:
+
+- Branch name.
+- Base commit.
+- Final commit, if locally committed.
+- Changed-file count.
+- Test results.
+- Whether anything was pushed.
+
+Do not push or merge without explicit authorization.
+
+---
+
+15. Acceptance criteria
+
+The remediation is complete only when:
+
+1. All three independent Job build configurations execute valid Bash commands.
+2. Full commit SHA and immutable image digest policies are enforced.
+3. All three Dockerfiles build from complete dependency sets.
+4. Each Job uses its intended dedicated runtime identity.
+5. Each build pipeline uses its intended dedicated deployer identity.
+6. Runtime identity is independently attested.
+7. Required request payloads are passed and validated through the orchestrator.
+8. PIAM authorization is independently verified.
+9. Domain lifecycle state and audit evidence are durable.
+10. Database secret naming and runtime permissions are consistent.
+11. PostgreSQL production TLS verification is enforced.
+12. Shared-platform infrastructure can execute through governed automation without the obsolete blanket human-approval requirement.
+13. Standalone school-instance provisioning retains mandatory human approval and separation of duties.
+14. Destructive-operation safeguards remain intact.
+15. Project Factory retains the standalone "tenant_dedicated" approval requirement.
+16. Payment-provider provisioning remains a distinct functioning capability.
+17. Tests demonstrate the corrected behaviour.
+18. No production infrastructure has been modified during this remediation.
+
+Final instruction: Treat this as a production engineering remediation, not a refactoring exercise. Preserve the established Curriculum Server architecture and business capabilities. Correct the smallest necessary set of underlying defects, prove the changes through executable tests, and report honestly what remains unverified. Do not declare production readiness simply because the code compiles.

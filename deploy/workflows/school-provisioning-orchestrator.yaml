@@ -1,56 +1,328 @@
-# STATUS: PENDING HUMAN APPROVAL
-# Reconciled Single Orchestration Architecture — Cloud Workflows Coordinator
-# Reconciles four-unit platform integration (no competing orchestrator) with Stage 4 Cloud Workflows:
-# Cloud Workflows coordinates ONLY the sequential execution of the 3 independent specialist
-# Cloud Run Jobs AFTER server-side verification of Commercial, CFIPRE, PIAM, and Human Approval gates.
-# Payment-provider provisioning remains completely separate (`curriculum-payment-provider-provisioner`).
+# ==============================================================================
+# Google Cloud Workflows — School Provisioning Orchestrator
+# ==============================================================================
+# Architectural Boundary:
+#   - Thin state-machine coordinator executed by dedicated least-privilege SA:
+#       school-provisioning-workflow@curious-subject-477114-e4.iam.gserviceaccount.com
+#   - Receives server-authorized per-workload request envelopes from the
+#     authenticated backend gate verifier (`/api/v1/internal/provisioning/verify-gates`).
+#     NEVER accepts raw caller-supplied job JSON.
+#   - Passes server-authorized payloads via Cloud Run Jobs v1
+#     `overrides.containerOverrides[0].env` alongside `JOB_CORRELATION_ID` and
+#     `PROVISIONING_REQUEST_ID`.
+#   - Strict Scope Separation:
+#       * Standalone school provisioning (`standalone_level_1` / `standalone_level_2`):
+#           1) curriculum-project-factory   (with mandatory human approval + PIAM)
+#           2) curriculum-domain-manager    (durable DNS / TLS / domain binding)
+#           NEVER invokes shared-platform `curriculum-infrastructure-deployer`!
+#           School-instance payment runtime jobs are provisioned separately by
+#           `school-instance-payment-provisioning`.
+#       * Shared-platform infrastructure (`shared_platform`):
+#           1) curriculum-infrastructure-deployer (ONLY when explicitly authorized
+#              as `shared_platform` by server-verified gates + automated PIAM)
+#           2) Optional curriculum-domain-manager (when domain step is authorized)
+#   - Records durable execution IDs and checkpoints per stage; fails closed
+#     immediately on any stage failure without advancing.
+# ==============================================================================
 
 main:
   params: [args]
   steps:
+    - init:
+        assign:
+          - project_id: "curious-subject-477114-e4"
+          - region: "europe-west1"
+          - provisioning_request_id: ${args.provisioningRequestId}
+          - tenant_id: ${args.tenantId}
+          - school_id: ${args.schoolId}
+          - correlation_id: ${default(map.get(args, "correlationId"), sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID"))}
+          - backend_api_base: ${args.backendApiBase}
+          - project_factory_execution_id: ""
+          - infra_deployer_execution_id: ""
+          - domain_manager_execution_id: ""
+
+    - validate_input_identifiers:
+        switch:
+          - condition: ${provisioning_request_id == null or provisioning_request_id == "" or tenant_id == null or tenant_id == "" or school_id == null or school_id == "" or backend_api_base == null or backend_api_base == ""}
+            raise:
+              code: "ORCHESTRATOR_INVALID_INPUT"
+              message: "provisioningRequestId, tenantId, schoolId, and backendApiBase are required."
+
     - verify_authoritative_gates:
         call: http.post
         args:
-          url: "https://unified-backend-797788066041.europe-west1.run.app/api/v1/internal/provisioning/verify-gates"
+          url: ${backend_api_base + "/api/v1/internal/provisioning/verify-gates"}
           auth:
             type: OIDC
-            audience: "https://unified-backend-797788066041.europe-west1.run.app"
+            audience: ${backend_api_base}
           body:
-            provisioningRequestId: ${args.provisioningRequestId}
-            tenantId: ${args.tenantId}
-            schoolId: ${args.schoolId}
-        result: gateVerification
+            provisioningRequestId: ${provisioning_request_id}
+            tenantId: ${tenant_id}
+            schoolId: ${school_id}
+            correlationId: ${correlation_id}
+        result: gate_verification
 
     - assert_gates_approved:
         switch:
-          - condition: ${not (gateVerification.body.approved == true and gateVerification.body.commercialEligible == true and gateVerification.body.cfiprePassed == true and gateVerification.body.piamVerified == true and gateVerification.body.humanApproved == true)}
-            raise: "PROVISIONING_GATE_VERIFICATION_FAILED"
+          - condition: ${not (gate_verification.body.approved == true and gate_verification.body.commercialPaymentEligible == true and gate_verification.body.cfiprePassed == true and gate_verification.body.piamVerified == true)}
+            next: record_gate_failure
+        next: evaluate_architecture_scope
 
-    - run_project_factory:
-        call: googleapis.run.v1.namespaces.jobs.run
+    - record_gate_failure:
+        call: http.post
         args:
-          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-project-factory"
-          location: "europe-west1"
-        result: projectFactoryResult
+          url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
+          auth:
+            type: OIDC
+            audience: ${backend_api_base}
+          body:
+            provisioningRequestId: ${provisioning_request_id}
+            correlationId: ${correlation_id}
+            stage: "GATE_VERIFICATION"
+            status: "BLOCKED"
+            reason: "Authoritative commercial, CFIPRE, or PIAM gate verification failed."
+        result: gate_fail_ack
+        next: fail_gate_blocked
 
-    - run_infrastructure_deployer:
-        call: googleapis.run.v1.namespaces.jobs.run
-        args:
-          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-infrastructure-deployer"
-          location: "europe-west1"
-        result: infraDeployerResult
+    - fail_gate_blocked:
+        raise:
+          code: "PROVISIONING_GATE_NOT_VERIFIED"
+          message: "Authoritative server-side commercial, CFIPRE, or PIAM verification failed."
 
-    - run_domain_manager:
-        call: googleapis.run.v1.namespaces.jobs.run
-        args:
-          name: "namespaces/curious-subject-477114-e4/jobs/curriculum-domain-manager"
-          location: "europe-west1"
-        result: domainManagerResult
+    - evaluate_architecture_scope:
+        assign:
+          - architecture_scope: ${gate_verification.body.architectureScope}
+          - is_standalone: ${architecture_scope == "standalone_level_1" or architecture_scope == "standalone_level_2"}
+          - project_factory_payload_json: ${default(map.get(gate_verification.body, "projectFactoryRequestJson"), "")}
+          - infra_deployer_payload_json: ${default(map.get(gate_verification.body, "infrastructureDeployerRequestJson"), "")}
+          - domain_manager_payload_json: ${default(map.get(gate_verification.body, "domainManagerRequestJson"), "")}
 
-    - report_completion:
+    - enforce_scope_boundary:
+        switch:
+          - condition: ${is_standalone and not (gate_verification.body.humanApprovalRecorded == true)}
+            raise:
+              code: "STANDALONE_HUMAN_APPROVAL_REQUIRED"
+              message: "Standalone school provisioning requires independent human approval."
+          - condition: ${is_standalone and infra_deployer_payload_json != ""}
+            raise:
+              code: "SCOPE_BOUNDARY_VIOLATION"
+              message: "Standalone school provisioning must never invoke shared-platform curriculum-infrastructure-deployer."
+          - condition: ${is_standalone and project_factory_payload_json == ""}
+            raise:
+              code: "PROJECT_FACTORY_PAYLOAD_MISSING"
+              message: "Server-authorized PROJECT_FACTORY_REQUEST_JSON is required for standalone school provisioning."
+          - condition: ${(not is_standalone) and architecture_scope != "shared_platform"}
+            raise:
+              code: "UNKNOWN_ARCHITECTURE_SCOPE"
+              message: "Unrecognized architectureScope from verify-gates; failing closed."
+        next: route_by_scope
+
+    - route_by_scope:
+        switch:
+          - condition: ${is_standalone}
+            next: run_project_factory_job
+          - condition: ${architecture_scope == "shared_platform" and infra_deployer_payload_json != ""}
+            next: run_infrastructure_deployer_job
+        next: maybe_run_domain_manager_job
+
+    # --------------------------------------------------------------------------
+    # STAGE 1A (Standalone School ONLY): curriculum-project-factory
+    # --------------------------------------------------------------------------
+    - run_project_factory_job:
+        try:
+          steps:
+            - invoke_project_factory:
+                call: googleapis.run.v1.namespaces.jobs.run
+                args:
+                  name: ${"namespaces/" + project_id + "/jobs/curriculum-project-factory"}
+                  location: ${region}
+                  body:
+                    overrides:
+                      containerOverrides:
+                        - env:
+                            - name: "PROJECT_FACTORY_REQUEST_JSON"
+                              value: ${project_factory_payload_json}
+                            - name: "JOB_CORRELATION_ID"
+                              value: ${correlation_id}
+                            - name: "PROVISIONING_REQUEST_ID"
+                              value: ${provisioning_request_id}
+                result: project_factory_run
+            - record_project_factory_checkpoint:
+                assign:
+                  - project_factory_execution_id: ${default(map.get(project_factory_run.metadata, "name"), "")}
+            - persist_project_factory_checkpoint:
+                call: http.post
+                args:
+                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
+                  auth:
+                    type: OIDC
+                    audience: ${backend_api_base}
+                  body:
+                    provisioningRequestId: ${provisioning_request_id}
+                    correlationId: ${correlation_id}
+                    stage: "PROJECT_FACTORY"
+                    workload: "curriculum-project-factory"
+                    executionId: ${project_factory_execution_id}
+                    status: "COMPLETED"
+                result: pf_checkpoint_ack
+        except:
+          as: pf_err
+          steps:
+            - record_project_factory_failure:
+                call: http.post
+                args:
+                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
+                  auth:
+                    type: OIDC
+                    audience: ${backend_api_base}
+                  body:
+                    provisioningRequestId: ${provisioning_request_id}
+                    correlationId: ${correlation_id}
+                    stage: "PROJECT_FACTORY"
+                    workload: "curriculum-project-factory"
+                    status: "FAILED"
+                    error: ${pf_err}
+                result: pf_fail_ack
+            - abort_after_project_factory_failure:
+                raise: ${pf_err}
+        next: maybe_run_domain_manager_job
+
+    # --------------------------------------------------------------------------
+    # STAGE 1B (Shared-Platform Infrastructure ONLY): curriculum-infrastructure-deployer
+    # --------------------------------------------------------------------------
+    - run_infrastructure_deployer_job:
+        try:
+          steps:
+            - invoke_infra_deployer:
+                call: googleapis.run.v1.namespaces.jobs.run
+                args:
+                  name: ${"namespaces/" + project_id + "/jobs/curriculum-infrastructure-deployer"}
+                  location: ${region}
+                  body:
+                    overrides:
+                      containerOverrides:
+                        - env:
+                            - name: "INFRASTRUCTURE_DEPLOYER_REQUEST_JSON"
+                              value: ${infra_deployer_payload_json}
+                            - name: "JOB_CORRELATION_ID"
+                              value: ${correlation_id}
+                            - name: "PROVISIONING_REQUEST_ID"
+                              value: ${provisioning_request_id}
+                result: infra_deploy_run
+            - record_infra_deployer_checkpoint:
+                assign:
+                  - infra_deployer_execution_id: ${default(map.get(infra_deploy_run.metadata, "name"), "")}
+            - persist_infra_deployer_checkpoint:
+                call: http.post
+                args:
+                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
+                  auth:
+                    type: OIDC
+                    audience: ${backend_api_base}
+                  body:
+                    provisioningRequestId: ${provisioning_request_id}
+                    correlationId: ${correlation_id}
+                    stage: "INFRASTRUCTURE_DEPLOYER"
+                    workload: "curriculum-infrastructure-deployer"
+                    executionId: ${infra_deployer_execution_id}
+                    status: "COMPLETED"
+                result: infra_checkpoint_ack
+        except:
+          as: infra_err
+          steps:
+            - record_infra_deployer_failure:
+                call: http.post
+                args:
+                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
+                  auth:
+                    type: OIDC
+                    audience: ${backend_api_base}
+                  body:
+                    provisioningRequestId: ${provisioning_request_id}
+                    correlationId: ${correlation_id}
+                    stage: "INFRASTRUCTURE_DEPLOYER"
+                    workload: "curriculum-infrastructure-deployer"
+                    status: "FAILED"
+                    error: ${infra_err}
+                result: infra_fail_ack
+            - abort_after_infra_failure:
+                raise: ${infra_err}
+        next: maybe_run_domain_manager_job
+
+    # --------------------------------------------------------------------------
+    # STAGE 2: curriculum-domain-manager (when authorized payload is present)
+    # --------------------------------------------------------------------------
+    - maybe_run_domain_manager_job:
+        switch:
+          - condition: ${domain_manager_payload_json != ""}
+            next: run_domain_manager_job
+        next: return_summary
+
+    - run_domain_manager_job:
+        try:
+          steps:
+            - invoke_domain_manager:
+                call: googleapis.run.v1.namespaces.jobs.run
+                args:
+                  name: ${"namespaces/" + project_id + "/jobs/curriculum-domain-manager"}
+                  location: ${region}
+                  body:
+                    overrides:
+                      containerOverrides:
+                        - env:
+                            - name: "DOMAIN_MANAGER_REQUEST_JSON"
+                              value: ${domain_manager_payload_json}
+                            - name: "JOB_CORRELATION_ID"
+                              value: ${correlation_id}
+                            - name: "PROVISIONING_REQUEST_ID"
+                              value: ${provisioning_request_id}
+                result: domain_manager_run
+            - record_domain_manager_checkpoint:
+                assign:
+                  - domain_manager_execution_id: ${default(map.get(domain_manager_run.metadata, "name"), "")}
+            - persist_domain_manager_checkpoint:
+                call: http.post
+                args:
+                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
+                  auth:
+                    type: OIDC
+                    audience: ${backend_api_base}
+                  body:
+                    provisioningRequestId: ${provisioning_request_id}
+                    correlationId: ${correlation_id}
+                    stage: "DOMAIN_MANAGER"
+                    workload: "curriculum-domain-manager"
+                    executionId: ${domain_manager_execution_id}
+                    status: "COMPLETED"
+                result: dm_checkpoint_ack
+        except:
+          as: dm_err
+          steps:
+            - record_domain_manager_failure:
+                call: http.post
+                args:
+                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
+                  auth:
+                    type: OIDC
+                    audience: ${backend_api_base}
+                  body:
+                    provisioningRequestId: ${provisioning_request_id}
+                    correlationId: ${correlation_id}
+                    stage: "DOMAIN_MANAGER"
+                    workload: "curriculum-domain-manager"
+                    status: "FAILED"
+                    error: ${dm_err}
+                result: dm_fail_ack
+            - abort_after_domain_failure:
+                raise: ${dm_err}
+        next: return_summary
+
+    - return_summary:
         return:
-          status: "completed"
-          provisioningRequestId: ${args.provisioningRequestId}
-          projectFactory: ${projectFactoryResult}
-          infrastructureDeployer: ${infraDeployerResult}
-          domainManager: ${domainManagerResult}
+          status: "ORCHESTRATED_AND_CHECKPOINTED"
+          provisioningRequestId: ${provisioning_request_id}
+          correlationId: ${correlation_id}
+          architectureScope: ${architecture_scope}
+          projectFactoryExecutionId: ${project_factory_execution_id}
+          infrastructureDeployerExecutionId: ${infra_deployer_execution_id}
+          domainManagerExecutionId: ${domain_manager_execution_id}
