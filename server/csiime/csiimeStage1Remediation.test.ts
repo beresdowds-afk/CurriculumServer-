@@ -139,12 +139,19 @@ class ProgrammableCloudBuildApiClient implements CloudBuildApiClient {
     region: string;
     triggerName: string;
   }): Promise<CloudBuildTriggerProtectionInfo> {
+    const isSharedAutomated =
+      input.triggerName === 'curriculum-csiime-shared-automated';
+
     return {
       name: input.triggerName,
       disabled: false,
-      filename: CSIIME_CLOUD_BUILD_CONFIG_FILE,
-      serviceAccount: `projects/${input.projectId}/serviceAccounts/${CSIIME_CLOUD_BUILD_EXECUTION_SA}`,
-      approvalConfig: { approvalRequired: true },
+      filename: isSharedAutomated
+        ? 'deploy/cloud-build/csiime-shared-automated.cloudbuild.yaml'
+        : CSIIME_CLOUD_BUILD_CONFIG_FILE,
+      serviceAccount: isSharedAutomated
+        ? `projects/${input.projectId}/serviceAccounts/curriculum-ci-deployer@${input.projectId}.iam.gserviceaccount.com`
+        : `projects/${input.projectId}/serviceAccounts/${CSIIME_CLOUD_BUILD_EXECUTION_SA}`,
+      approvalConfig: { approvalRequired: !isSharedAutomated },
       github: { owner: 'beresdowds-afk', name: 'CurriculumServer-', push: { branch: '^main$' } }
     };
   }
@@ -354,7 +361,7 @@ async function createStage1Harness(options?: {
     projectId: PROJECT_ID,
     projectNumber: '797788066041',
     ownershipScope: 'platform',
-    approvedOperations: ['discover', 'create', 'update', 'configure', 'migrate', 'deploy', 'verify', 'decommission'],
+    approvedOperations: ['discover', 'create', 'update', 'configure', 'migrate', 'deploy', 'verify', 'decommission', 'privileged_iam_or_wif_modification'],
     approvedResourceTypes: ['postgresql_schema', 'cloud_build_run', 'cloud_run_service', 'gcp_project'],
     billingConstraint: 'platform-shared-budget',
     approvedBy: 'super-admin-root',
@@ -1197,4 +1204,280 @@ test('Stage 1F: Additive Migration 111 is discovered sequentially, registered in
   const regEntry = CANONICAL_MIGRATION_REGISTRY.find(e => e.version === 111);
   assert.ok(regEntry, 'Migration 111 must be registered in CANONICAL_MIGRATION_REGISTRY');
   assert.equal(regEntry.filename, m111.name);
+});
+
+
+// =============================================================================
+// 5. Defect G: Immutable Contract Approval Provenance
+// =============================================================================
+
+test('Stage 1G: shared-platform privileged execution is claimable without human approval when PIAM is verified', async () => {
+  const h = await createStage1Harness();
+
+  const { contract: sharedContract } = await buildImmutableExecutionContract({
+    planId: randomUUID(),
+    planHash: '2'.repeat(64),
+    operationType: 'privileged_iam_or_wif_modification',
+    targetApplication: 'curriculum_server',
+    infrastructureArchitecture: 'shared_multitenant',
+    targetProjectId: PROJECT_ID,
+    targetProjectOwnership: 'platform_shared',
+    region: REGION,
+    environment: 'production',
+    scriptChecksums: { 'shared-governed-operation': VALID_SCRIPT_SHA },
+    containerImageDigests: { 'curriculum-server': VALID_DIGEST },
+    rollbackOrRecoveryStrategy: 'Restore the previous governed IAM configuration',
+    issuedBy: 'ops-requester'
+  }, h.ledger);
+
+  const executionId = randomUUID();
+  const dispatched = await h.adapter.dispatchGovernedContract({
+    executionId,
+    contract: sharedContract,
+    piamApprovalId: 'piam-shared-automated',
+    authorizationId: h.auth.authorizationId,
+    dispatchedBy: 'ops-requester'
+  });
+
+  const claimed = await h.adapter.claimGovernedExecution({
+    dispatchId: dispatched.dispatchId,
+    executionId,
+    contractId: sharedContract.contractId,
+    repository: 'beresdowds-afk/CurriculumServer-',
+    workflowFile: 'deploy/cloud-build/csiime-shared-automated.cloudbuild.yaml',
+    executionPlatform: 'cloud_build',
+    cloudBuildBuildId: 'cb-shared-automated',
+    cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${REGION}/cb-shared-automated?project=${PROJECT_ID}`,
+    githubEnvironment: 'csiime-privileged-production',
+    ref: 'refs/heads/main',
+    refProtected: true,
+    actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
+  });
+
+  assert.ok(claimed.claimToken);
+  assert.equal(claimed.runRecord.status, 'EXECUTING');
+});
+
+test('Stage 1G: standalone execution still requires human approval', async () => {
+  const h = await createStage1Harness();
+  const executionId = randomUUID();
+
+  const dispatched = await h.adapter.dispatchGovernedContract({
+    executionId,
+    contract: h.contract,
+    piamApprovalId: 'piam-standalone-approval-required',
+    authorizationId: h.auth.authorizationId,
+    dispatchedBy: 'ops-requester'
+  });
+
+  await assert.rejects(
+    h.adapter.claimGovernedExecution({
+      dispatchId: dispatched.dispatchId,
+      executionId,
+      contractId: h.contract.contractId,
+      repository: 'beresdowds-afk/CurriculumServer-',
+      workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+      executionPlatform: 'cloud_build',
+      cloudBuildBuildId: 'cb-standalone-no-approval',
+      cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${REGION}/cb-standalone-no-approval?project=${PROJECT_ID}`,
+      githubEnvironment: 'csiime-privileged-production',
+      ref: 'refs/heads/main',
+      refProtected: true,
+      actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
+    })
+  );
+});
+
+test('Stage 1G: contradictory persisted approval summary is rejected', async () => {
+  const h = await createStage1Harness();
+  const executionId = randomUUID();
+
+  const dispatched = await h.adapter.dispatchGovernedContract({
+    executionId,
+    contract: h.contract,
+    piamApprovalId: 'piam-summary-mismatch',
+    authorizationId: h.auth.authorizationId,
+    dispatchedBy: 'ops-requester'
+  });
+
+  const existing = await h.ledger.getGitHubWorkflowRun(dispatched.dispatchId);
+  assert.ok(existing);
+
+  await h.ledger.updateGitHubWorkflowRun({
+    ...existing,
+    evidenceSummary: {
+      ...(existing.evidenceSummary ?? {}),
+      expectedApprovalRequired: false
+    }
+  });
+
+  await assert.rejects(
+    h.adapter.claimGovernedExecution({
+      dispatchId: dispatched.dispatchId,
+      executionId,
+      contractId: h.contract.contractId,
+      repository: 'beresdowds-afk/CurriculumServer-',
+      workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+      executionPlatform: 'cloud_build',
+      cloudBuildBuildId: 'cb-summary-tampered',
+      cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${REGION}/cb-summary-tampered?project=${PROJECT_ID}`,
+      githubEnvironment: 'csiime-privileged-production',
+      ref: 'refs/heads/main',
+      refProtected: true,
+      actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
+    })
+  );
+});
+
+test('Stage 1G: modified immutable contract is rejected before approval policy is trusted', async () => {
+  const h = await createStage1Harness();
+  const executionId = randomUUID();
+
+  const dispatched = await h.adapter.dispatchGovernedContract({
+    executionId,
+    contract: h.contract,
+    piamApprovalId: 'piam-contract-tamper',
+    authorizationId: h.auth.authorizationId,
+    dispatchedBy: 'ops-requester'
+  });
+
+  const originalGet = h.ledger.getExecutionContract.bind(h.ledger);
+
+  Object.defineProperty(h.ledger, 'getExecutionContract', {
+    configurable: true,
+    value: async (...args: Parameters<typeof h.ledger.getExecutionContract>) => {
+      const contract = await originalGet(...args);
+      return contract
+        ? {
+            ...contract,
+            rollbackOrRecoveryStrategy:
+              `${contract.rollbackOrRecoveryStrategy} tampered`
+          }
+        : null;
+    }
+  });
+
+  await assert.rejects(
+    h.adapter.claimGovernedExecution({
+      dispatchId: dispatched.dispatchId,
+      executionId,
+      contractId: h.contract.contractId,
+      repository: 'beresdowds-afk/CurriculumServer-',
+      workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+      executionPlatform: 'cloud_build',
+      cloudBuildBuildId: 'cb-contract-tampered',
+      cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${REGION}/cb-contract-tampered?project=${PROJECT_ID}`,
+      githubEnvironment: 'csiime-privileged-production',
+      ref: 'refs/heads/main',
+      refProtected: true,
+      actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
+    })
+  );
+});
+
+test('Stage 1G: legacy null approval summary remains compatible', async () => {
+  const h = await createStage1Harness();
+  const executionId = randomUUID();
+
+  const dispatched = await h.adapter.dispatchGovernedContract({
+    executionId,
+    contract: h.contract,
+    piamApprovalId: 'piam-legacy-null-summary',
+    authorizationId: h.auth.authorizationId,
+    dispatchedBy: 'ops-requester'
+  });
+
+  await h.adapter.recordCloudBuildApproval(dispatched.dispatchId, {
+    reviewerIdentity: 'independent-reviewer',
+    approved: true
+  });
+
+  const existing = await h.ledger.getGitHubWorkflowRun(dispatched.dispatchId);
+  assert.ok(existing);
+
+  await h.ledger.updateGitHubWorkflowRun({
+    ...existing,
+    evidenceSummary: null
+  });
+
+  const claimed = await h.adapter.claimGovernedExecution({
+    dispatchId: dispatched.dispatchId,
+    executionId,
+    contractId: h.contract.contractId,
+    repository: 'beresdowds-afk/CurriculumServer-',
+    workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+    executionPlatform: 'cloud_build',
+    cloudBuildBuildId: 'cb-legacy-null-summary',
+    cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${REGION}/cb-legacy-null-summary?project=${PROJECT_ID}`,
+    githubEnvironment: 'csiime-privileged-production',
+    ref: 'refs/heads/main',
+    refProtected: true,
+    actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
+  });
+
+  assert.ok(claimed.claimToken);
+  assert.equal(claimed.runRecord.status, 'EXECUTING');
+});
+
+test('Stage 1H: completed execution evidence remains reconcilable after contract approval expiry and execution deadline', async () => {
+  const h = await createStage1Harness();
+  const executionId = randomUUID();
+
+  const dispatch = await h.adapter.dispatchGovernedContract({
+    executionId,
+    contract: h.contract,
+    piamApprovalId: 'piam-expiry-reconcile',
+    authorizationId: h.auth.authorizationId,
+    dispatchedBy: 'ops-requester'
+  });
+
+  await h.adapter.recordCloudBuildApproval(dispatch.dispatchId, {
+    reviewerIdentity: 'reviewer-expiry-reconcile',
+    approved: true
+  });
+
+  await h.adapter.claimGovernedExecution({
+    dispatchId: dispatch.dispatchId,
+    executionId,
+    contractId: h.contract.contractId,
+    repository: 'beresdowds-afk/CurriculumServer-',
+    workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+    executionPlatform: 'cloud_build',
+    cloudBuildBuildId: 'cb-expiry-reconcile',
+    githubEnvironment: 'csiime-privileged-production',
+    ref: 'refs/heads/main',
+    refProtected: true,
+    actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
+  });
+
+  // Capture valid completion evidence before advancing the clock.
+  const evidence = makeValidEvidence({
+    dispatchId: dispatch.dispatchId,
+    contractId: h.contract.contractId,
+    contractHash: h.contract.contractHash,
+    piamApprovalId: 'piam-expiry-reconcile',
+    buildId: 'cb-expiry-reconcile',
+    outcome: 'succeeded'
+  });
+
+  const originalNow = Date.now;
+  try {
+    // Simulate reconciliation occurring well after both contract time limits.
+    Date.now = () => originalNow() + 365 * 24 * 60 * 60 * 1000;
+
+    const reconciled = await h.adapter.reconcileCloudBuildEvidence(
+      dispatch.dispatchId,
+      evidence,
+      'cloud-build-worker'
+    );
+
+    assert.equal(reconciled.status, 'COMPLETED');
+  } finally {
+    Date.now = originalNow;
+  }
+
+  assert.equal(
+    (await h.ledger.getGitHubWorkflowRun(dispatch.dispatchId))?.status,
+    'COMPLETED'
+  );
 });

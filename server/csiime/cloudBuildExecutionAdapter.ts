@@ -51,6 +51,7 @@ import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import { CsIimeAuthorizationGovernance } from './authorizationGovernance';
 import {
   assertContractReadyForExecution,
+  verifyExecutionContractIntegrity,
   assertValidImmutableImageDigest,
   canonicalStableStringify,
   CsIimePolicyError
@@ -741,14 +742,12 @@ export function resolveCloudBuildTargetForContract(contract: CsIimeExecutionCont
     contract.operationType === 'dedicated_school_cloud_sql_instance' ||
     contract.operationType === 'dedicated_school_infrastructure_bootstrap' ||
     contract.operationType === 'cross_project_tenant_migration';
-  const isPrivilegedControlPlane =
-    contract.operationType === 'privileged_iam_or_wif_modification' ||
-    contract.operationType === 'privileged_infrastructure_script_apply' ||
-    contract.operationType === 'privileged_payment_provider_onboarding' ||
-    contract.operationType === 'central_curriculum_server_expansion';
+  // The immutable contract's approval policy is authoritative here. Privileged
+  // operation names alone do not imply human approval: shared-platform privileged
+  // infrastructure is automated after PIAM and governance gates. Standalone scope
+  // and destructive-token requirements remain explicit human-approval boundaries.
   const isExplicitlySharedAutomated =
     !isStandaloneScope &&
-    !isPrivilegedControlPlane &&
     contract.approvalPolicy.requiresCloudBuildHumanApproval === false &&
     contract.approvalPolicy.requiresSeparateDestructiveToken === false;
 
@@ -764,6 +763,19 @@ export function resolveCloudBuildTargetForContract(contract: CsIimeExecutionCont
     configFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
     expectedApprovalRequired: true
   };
+}
+
+/**
+ * Resolves approval requirements only from a cryptographically verified,
+ * immutable execution contract. Persisted run summaries are not authoritative.
+ */
+function resolveVerifiedApprovalRequirement(
+  contract: CsIimeExecutionContract
+): boolean | null {
+  if (!verifyExecutionContractIntegrity(contract)) {
+    return null;
+  }
+  return resolveCloudBuildTargetForContract(contract).expectedApprovalRequired;
 }
 
 export function assertCloudBuildTriggerProtected(
@@ -1016,8 +1028,10 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
    *  4. Enforces Shell Governance script checksum verification.
    *  5. Verifies independent PIAM approval bound directly to contractHash.
    *  6. Verifies project authorization.
-   *  7. Verifies Google Cloud Build trigger protection (approvalRequired=true, canonical SA, config).
-   *  8. Dispatches minimal execution references to Cloud Build trigger (awaiting human approval).
+   *  7. Verifies trigger protection against the contract-derived approval requirement,
+   *     canonical service account, and authorized configuration.
+   *  8. Dispatches minimal execution references; shared automated contracts proceed
+   *     without a human gate, while standalone/destructive contracts retain approval gates.
    */
   async dispatchGovernedContract(
     input: DispatchGovernedCloudBuildContractInput,
@@ -1772,7 +1786,7 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
   }
 
   /**
-   * Asserts that BOTH PIAM and Google Cloud Build human approvals are complete and unexpired.
+   * Asserts PIAM approval and any human approval required by the verified contract.
    */
   async assertDualControlSatisfied(
     dispatchId: string,
@@ -1796,10 +1810,29 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
         403
       );
     }
-    if (!run.piamVerified || !run.githubEnvironmentApproved) {
+    const expectedApprovalRequired = resolveVerifiedApprovalRequirement(contract);
+    if (expectedApprovalRequired === null) {
+      throw new CsIimeCloudBuildError(
+        'CONTRACT_INTEGRITY_FAILED',
+        'Execution contract integrity verification failed while resolving approval requirements.',
+        403
+      );
+    }
+    const persistedApprovalRequirement = run.evidenceSummary?.expectedApprovalRequired;
+    if (
+      persistedApprovalRequirement != null &&
+      persistedApprovalRequirement !== expectedApprovalRequired
+    ) {
+      throw new CsIimeCloudBuildError(
+        'CONTRACT_POLICY_MISMATCH',
+        'Persisted approval summary conflicts with the immutable execution contract.',
+        403
+      );
+    }
+    if (!run.piamVerified || (expectedApprovalRequired && !run.githubEnvironmentApproved)) {
       throw new CsIimeCloudBuildError(
         'DUAL_CONTROL_INCOMPLETE',
-        `Dual-control approval incomplete for Cloud Build dispatch '${dispatchId}' (piamVerified=${run.piamVerified}, cloudBuildApproved=${run.githubEnvironmentApproved}).`,
+        `Required governance approval incomplete for Cloud Build dispatch '${dispatchId}' (piamVerified=${run.piamVerified}, humanApprovalRequired=${expectedApprovalRequired}, cloudBuildApproved=${run.githubEnvironmentApproved}).`,
         403
       );
     }
@@ -1911,10 +1944,13 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
         );
       }
 
-      if (existing.status !== 'READY_TO_EXECUTE' || !existing.piamVerified || !existing.githubEnvironmentApproved) {
+      if (
+        existing.status !== 'READY_TO_EXECUTE' ||
+        !existing.piamVerified
+      ) {
         throw new CsIimeCloudBuildError(
           'DUAL_CONTROL_INCOMPLETE',
-          `Governed dispatch '${input.dispatchId}' is not READY_TO_EXECUTE (status=${existing.status}).`,
+          `Governed dispatch '${input.dispatchId}' is not READY_TO_EXECUTE with its required PIAM approval (status=${existing.status}).`,
           403
         );
       }
@@ -2002,6 +2038,33 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
           );
         }
         throw new CsIimeCloudBuildError('CONTRACT_EXPIRED', expired.failureReason!, 403);
+      }
+
+      const expectedApprovalRequired = resolveVerifiedApprovalRequirement(contract);
+      if (expectedApprovalRequired === null) {
+        throw new CsIimeCloudBuildError(
+          'CONTRACT_INTEGRITY_FAILED',
+          'Execution contract integrity verification failed while resolving approval requirements.',
+          403
+        );
+      }
+      const persistedApprovalRequirement = existing.evidenceSummary?.expectedApprovalRequired;
+      if (
+        persistedApprovalRequirement != null &&
+        persistedApprovalRequirement !== expectedApprovalRequired
+      ) {
+        throw new CsIimeCloudBuildError(
+          'CONTRACT_POLICY_MISMATCH',
+          'Persisted approval summary conflicts with the immutable execution contract.',
+          403
+        );
+      }
+      if (expectedApprovalRequired && !existing.githubEnvironmentApproved) {
+        throw new CsIimeCloudBuildError(
+          'DUAL_CONTROL_INCOMPLETE',
+          'Required Cloud Build human approval is missing.',
+          403
+        );
       }
 
       const claimToken = randomBytes(32).toString('hex');
@@ -2128,6 +2191,15 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       throw new CsIimeCloudBuildError('DISPATCH_NOT_FOUND', `Execution contract '${existing.contractId}' not found.`, 404);
     }
 
+    const expectedApprovalRequired = resolveVerifiedApprovalRequirement(contract);
+    if (expectedApprovalRequired === null) {
+      throw new CsIimeCloudBuildError(
+        'CONTRACT_INTEGRITY_FAILED',
+        'Execution contract integrity verification failed during evidence reconciliation.',
+        403
+      );
+    }
+
     const effectiveWorkerSecret =
       options?.workerAuthSecret !== undefined
         ? options.workerAuthSecret?.trim() || ''
@@ -2199,8 +2271,18 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     if (!evidence.piamVerified || !existing.piamVerified) {
       errors.push('PIAM verification missing in dual-control evidence');
     }
-    if (!evidence.environmentApproved || !existing.githubEnvironmentApproved) {
-      errors.push('Cloud Build human approval missing in dual-control ledger or evidence');
+    const persistedApprovalRequirement = existing.evidenceSummary?.expectedApprovalRequired;
+    if (
+      persistedApprovalRequirement != null &&
+      persistedApprovalRequirement !== expectedApprovalRequired
+    ) {
+      errors.push('Persisted approval summary conflicts with immutable contract policy');
+    }
+    if (
+      expectedApprovalRequired &&
+      (!evidence.environmentApproved || !existing.githubEnvironmentApproved)
+    ) {
+      errors.push('Required Cloud Build human approval missing in ledger or evidence');
     }
     const buildId = (evidence.cloudBuildBuildId || evidence.githubRunId || '').trim();
     if (!buildId) {

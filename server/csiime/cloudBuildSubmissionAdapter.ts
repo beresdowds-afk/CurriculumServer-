@@ -413,10 +413,11 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
           );
         }
 
-        // Allow benign validation-only approval sentinels when approvalRequired === false and input.approvalRef is unset
+        // Allow benign validation-only approval sentinels when no human approval is required.
         if (
           subKey === '_APPROVAL_REF' &&
-          !input.approvalRequired &&
+          input.approvalRequired === false &&
+          !input.approvalRef?.trim() &&
           !normalizedApprovalRef &&
           VALIDATION_ONLY_APPROVAL_SENTINELS.has(subVal)
         ) {

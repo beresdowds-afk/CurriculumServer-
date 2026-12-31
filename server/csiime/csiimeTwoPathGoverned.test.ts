@@ -52,6 +52,8 @@ import {
   CSIIME_CLOUD_BUILD_CONFIG_FILE,
   CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE,
   CSIIME_CLOUD_BUILD_EXECUTION_SA,
+  CSIIME_CLOUD_BUILD_SHARED_AUTOMATED_TRIGGER,
+  resolveCloudBuildTargetForContract,
   type CloudBuildApiClient,
   type CloudBuildTriggerProtectionInfo
 } from './cloudBuildExecutionAdapter';
@@ -326,7 +328,45 @@ async function setupGovernedHarness(options?: {
   return { ledger, piam, governance, cbClient, cloudBuildAdapter, pgAdapter, engine, capacity, auth, setRouteVerifyMode };
 }
 
-test('Phase 3: Policy classifies all Path A shared ops directly and all Path B privileged ops to GitHub Actions', () => {
+test('Phase 3: Shared-platform privileged contracts select the automated governed Cloud Build trigger', () => {
+  const sharedPrivilegedContract = {
+    operationType: 'privileged_iam_or_wif_modification',
+    cloudRunIsolation: 'shared',
+    databaseIsolation: 'central_supabase',
+    architectureClassification: 'shared_platform',
+    approvalPolicy: {
+      requiresCloudBuildHumanApproval: false,
+      requiresSeparateDestructiveToken: false
+    }
+  } as CsIimeExecutionContract;
+
+  const sharedTarget = resolveCloudBuildTargetForContract(sharedPrivilegedContract);
+  assert.equal(sharedTarget.triggerName, CSIIME_CLOUD_BUILD_SHARED_AUTOMATED_TRIGGER);
+  assert.equal(sharedTarget.expectedApprovalRequired, false);
+
+  const standalonePrivilegedContract = {
+    ...sharedPrivilegedContract,
+    cloudRunIsolation: 'dedicated',
+    architectureClassification: 'standalone_level_1'
+  } as CsIimeExecutionContract;
+  const standaloneTarget = resolveCloudBuildTargetForContract(standalonePrivilegedContract);
+  assert.equal(standaloneTarget.triggerName, 'curriculum-csiime-governed-execution');
+  assert.equal(standaloneTarget.expectedApprovalRequired, true);
+
+  const destructiveContract = {
+    ...sharedPrivilegedContract,
+    operationType: 'destructive_resource_decommission',
+    approvalPolicy: {
+      requiresCloudBuildHumanApproval: true,
+      requiresSeparateDestructiveToken: true
+    }
+  } as CsIimeExecutionContract;
+  const destructiveTarget = resolveCloudBuildTargetForContract(destructiveContract);
+  assert.equal(destructiveTarget.triggerName, 'curriculum-csiime-destructive-decommission');
+  assert.equal(destructiveTarget.expectedApprovalRequired, true);
+});
+
+test('Phase 3: Policy classifies Path A directly and Path B by governed scope and approval tier', () => {
   for (const op of DIRECT_SHARED_OPERATIONS) {
     const decision = classifyExecutionOperation({
       operationType: op,
@@ -356,9 +396,21 @@ test('Phase 3: Policy classifies all Path A shared ops directly and all Path B p
     assert.equal(decision.requiresGitHubWorkflow, false);
     assert.equal(decision.requiresCloudBuildTrigger, true);
     assert.equal(decision.approvalPolicy.requiresPiam, true);
-    assert.equal(decision.approvalPolicy.requiresCloudBuildHumanApproval, true);
-    assert.equal(decision.approvalPolicy.preventSelfReview, true);
-    assert.equal(decision.approvalPolicy.minimumReviewers, 1);
+    const sharedPlatformPrivileged = [
+      'central_curriculum_server_expansion',
+      'privileged_iam_or_wif_modification',
+      'privileged_infrastructure_script_apply',
+      'privileged_payment_provider_onboarding'
+    ].includes(op);
+    const requiresHumanApproval = !sharedPlatformPrivileged;
+    assert.equal(decision.requiresHumanApproval, requiresHumanApproval);
+    assert.equal(decision.approvalPolicy.requiresCloudBuildHumanApproval, requiresHumanApproval);
+    assert.equal(decision.approvalPolicy.preventSelfReview, requiresHumanApproval);
+    assert.equal(decision.approvalPolicy.minimumReviewers, requiresHumanApproval ? 1 : 0);
+    assert.equal(
+      decision.approvalPolicy.requiresSeparateDestructiveToken,
+      op === 'destructive_resource_decommission'
+    );
   }
 });
 
@@ -398,9 +450,9 @@ test('Phase 3: Curriculum Server independent scaling guard blocks school-driven 
   assert.equal(legitCentralDecision.classification, 'GITHUB_GOVERNED_EXECUTION');
   assert.equal(legitCentralDecision.requiresGitHubWorkflow, false);
   assert.equal(legitCentralDecision.requiresCloudBuildTrigger, true);
-  assert.equal(legitCentralDecision.executionTier, 'privileged_human_approved');
+  assert.equal(legitCentralDecision.executionTier, 'shared_automated');
   assert.equal(legitCentralDecision.approvalPolicy.requiresPiam, true);
-  assert.equal(legitCentralDecision.approvalPolicy.requiresCloudBuildHumanApproval, true);
+  assert.equal(legitCentralDecision.approvalPolicy.requiresCloudBuildHumanApproval, false);
 
   // Building a contract that violates Curriculum Server isolation throws CsIimePolicyError
   const { ledger } = await setupGovernedHarness();

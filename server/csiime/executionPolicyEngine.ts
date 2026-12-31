@@ -597,12 +597,14 @@ export function classifyExecutionOperation(input: CsIimeClassifyOperationInput):
     input.operationType === 'privileged_payment_provider_onboarding' ||
     input.operationType === 'central_curriculum_server_expansion' ||
     Boolean(input.modifiesPrivilegedIamOrWif);
+  // Shared-platform infrastructure operations, including privileged control-plane
+  // provisioning, run automatically through the governed Cloud Build path. The
+  // standalone school-instance and destructive tiers remain explicit approval gates.
   const isSharedAutomatedCloudBuild =
     !isDestructive &&
     !isStandalone &&
-    !isPrivilegedControlPlane &&
-    SHARED_AUTOMATED_CLOUD_BUILD_OPERATIONS.includes(input.operationType) &&
-    input.operationType === 'shared_flow_material_capacity_expansion';
+    (SHARED_AUTOMATED_CLOUD_BUILD_OPERATIONS.includes(input.operationType) ||
+      isPrivilegedControlPlane);
 
   const isPathBOperation =
     GITHUB_GOVERNED_OPERATIONS.includes(input.operationType) ||
