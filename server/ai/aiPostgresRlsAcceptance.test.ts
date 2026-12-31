@@ -89,40 +89,72 @@ test(
         assert.equal(row.relforcerowsecurity, true, `${row.relname} must have FORCE RLS enabled`);
       }
 
-      // Verify platform admin audit table is immutable
+      // Verify both control-plane AI tables have FORCE ROW LEVEL SECURITY enabled
+      const cpRlsCheck = await client.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+        `SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'control_plane'
+           AND c.relname IN ('ai_platform_provider_configs', 'ai_platform_admin_audit_logs')`
+      );
+      assert.equal(cpRlsCheck.rows.length, 2);
+      for (const row of cpRlsCheck.rows) {
+        assert.equal(row.relrowsecurity, true, `${row.relname} must have RLS enabled`);
+        assert.equal(row.relforcerowsecurity, true, `${row.relname} must have FORCE RLS enabled`);
+      }
+
+      // Verify platform admin audit table is strictly append-only (UPDATE and DELETE rejected)
       const auditInsert = await client.query<{ id: string }>(
         `INSERT INTO control_plane.ai_platform_admin_audit_logs
-           (actor_id, actor_email, actor_role, action, target_type, summary)
-         VALUES ('rls-test', 'admin@curriculum.ng', 'super_admin', 'test_event', 'platform_config', 'RLS acceptance probe')
+           (actor_user_id, actor_role, action, target_scope, reason)
+         VALUES ('rls-test', 'super_admin', 'provider_health_probed', 'platform_provider', 'RLS acceptance probe')
          RETURNING id`
       );
       await assert.rejects(
         () =>
           client.query(
-            `UPDATE control_plane.ai_platform_admin_audit_logs SET summary = 'tampered' WHERE id = $1`,
+            `UPDATE control_plane.ai_platform_admin_audit_logs SET reason = 'tampered' WHERE id = $1`,
+            [auditInsert.rows[0].id]
+          ),
+        /append-only/i
+      );
+      await assert.rejects(
+        () =>
+          client.query(
+            `DELETE FROM control_plane.ai_platform_admin_audit_logs WHERE id = $1`,
             [auditInsert.rows[0].id]
           ),
         /append-only/i
       );
     });
 
-    // Cross-tenant read isolation check
+    // Cross-tenant read isolation & control-plane invisibility from tenant session
     await withTenantTransaction(pool, principalB, async client => {
       const leaked = await client.query(
         `SELECT id FROM production.ai_gateway_requests WHERE tenant_id = $1`,
         [tenantA]
       );
       assert.equal(leaked.rows.length, 0);
+
+      const leakedPlatformConfig = await client.query(
+        `SELECT provider_id FROM control_plane.ai_platform_provider_configs`
+      );
+      assert.equal(leakedPlatformConfig.rows.length, 0, 'Tenant sessions must never read control-plane AI provider config');
+
+      const leakedAdminAudit = await client.query(
+        `SELECT id FROM control_plane.ai_platform_admin_audit_logs`
+      );
+      assert.equal(leakedAdminAudit.rows.length, 0, 'Tenant sessions must never read platform admin AI audit logs');
     });
 
-    // Cross-tenant insert blocked by RLS WITH CHECK
+    // Cross-tenant insert blocked by Forced RLS WITH CHECK (with valid NOT NULL correlation_id)
     await assert.rejects(() =>
       withTenantTransaction(pool, principalB, async client => {
         await client.query(
           `INSERT INTO production.ai_gateway_audit_events
-             (tenant_id, application_instance_id, calling_application, capability_id, actor_user_id, actor_role, decision)
-           VALUES ($1, $2, 'SCHOOL_INSTANCE', 'SCHOOL_EXAMINATION_GENERATION', 'attacker', 'staff', 'allowed')`,
-          [tenantA, instanceA]
+             (correlation_id, tenant_id, application_instance_id, calling_application, capability_id, actor_user_id, actor_role, decision)
+           VALUES ($1, $2, $3, 'SCHOOL_INSTANCE', 'SCHOOL_EXAMINATION_GENERATION', 'attacker', 'staff', 'allowed')`,
+          [`rls-cross-tenant-${randomUUID()}`, tenantA, instanceA]
         );
       })
     );
@@ -159,7 +191,7 @@ test(
              FROM production.reserve_ai_quota(
                $1::uuid, $2::uuid, $3::uuid, $4::text,
                'SCHOOL_INSTANCE', 'SCHOOL_ASSESSMENT_GENERATION', 'gemini-4-hydrogen',
-               500, 1000, 10, 100, 300
+               500, 1000, 10, 100
              )`,
             [tenantId, instanceId, entitlementId, `pg-conc-${idx}`]
           );
@@ -169,8 +201,8 @@ test(
     );
 
     const allowedCount = results.filter(r => r.allowed).length;
-    const deniedCount = results.filter(r => !r.allowed && r.denial_reason === 'MONTHLY_TOKEN_QUOTA_EXCEEDED').length;
+    const deniedCount = results.filter(r => !r.allowed && r.denial_reason === 'MONTHLY_TOKEN_BUDGET_EXCEEDED').length;
     assert.equal(allowedCount, 2, '1000-token cap with 500-token reservations must allow exactly 2 concurrent calls');
-    assert.equal(deniedCount, 4, 'Remaining 4 concurrent calls must be denied atomically');
+    assert.equal(deniedCount, 4, 'Remaining 4 concurrent calls must be denied atomically with MONTHLY_TOKEN_BUDGET_EXCEEDED');
   }
 );

@@ -499,12 +499,12 @@ export const APPLICATION_FEATURE_TEMPLATE_REGISTRY: readonly ApplicationFeatureT
     provisionable: false
   },
   {
-    applicationId: SCHOOL_FINANCE_FEATURE_TEMPLATE.applicationId,
-    featureId: SCHOOL_FINANCE_FEATURE_TEMPLATE.featureId,
-    templateId: SCHOOL_FINANCE_FEATURE_TEMPLATE.templateId,
-    versions: [SCHOOL_FINANCE_FEATURE_TEMPLATE.templateVersion],
-    status: SCHOOL_FINANCE_FEATURE_TEMPLATE.status,
-    provisionable: SCHOOL_FINANCE_FEATURE_TEMPLATE.provisionable
+    applicationId: 'app_curriculum_flow',
+    featureId: 'school_finance',
+    templateId: 'school-finance-v1',
+    versions: ['2.1.0'],
+    status: 'published',
+    provisionable: true
   },
   {
     applicationId: ACADEMIC_RECORDS_FEATURE_TEMPLATE.applicationId,
@@ -645,10 +645,13 @@ export interface ApplicationConfigurationInput {
   authenticationFoundation?: ApplicationBuilderConfigurationV1['authenticationFoundation'];
   schoolIntelligenceLayer?: Partial<SilBlueprintSection>;
   schoolName?: string;
+  /** When true, permits canonical 'provisionable' features (such as F20 school_finance awaiting live human production_approved sign-off) inside non-production / validation builder configs without faking production_approved. Defaults strictly to false. */
+  allowProvisionablePendingApproval?: boolean;
 }
 
 export function validateApplicationInstanceConfiguration(
-  value: unknown
+  value: unknown,
+  options: { allowProvisionablePendingApproval?: boolean } = {}
 ): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
   const config = value as Partial<ApplicationInstanceConfiguration> | undefined;
@@ -712,7 +715,11 @@ export function validateApplicationInstanceConfiguration(
         errors.push('Central service dependencies must be unique registered central service identifiers.');
       }
     }
-    errors.push(...validateProvisionableFeatures(config.applicationId ?? '', config.enabledCapabilities).errors);
+    errors.push(
+      ...validateProvisionableFeatures(config.applicationId ?? '', config.enabledCapabilities, {
+        allowProvisionablePendingApproval: options.allowProvisionablePendingApproval
+      }).errors
+    );
     // The identity capability must never depend on unrelated modules.
     const identity = INITIAL_REGISTERED_FEATURES.find(f => f.featureId === 'feat_school_administration_identity');
     if (identity && identity.dependencies.length > 0) {
@@ -770,6 +777,11 @@ export function validateApplicationInstanceConfiguration(
       errors.push(...canonicalValidation.errors);
       continue;
     }
+    if (featureId === SCHOOL_FINANCE_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateSchoolFinanceTemplateSettings(featureConfiguration.settings).errors);
+      errors.push('Legacy F11 school finance template (feat_bursary_billing) is retired and consolidated into canonical F20 (school_finance, school-finance-v1@2.1.0). Independent provisioning is prohibited.');
+      continue;
+    }
     const featureTemplate = APPLICATION_FEATURE_TEMPLATE_REGISTRY.find(template =>
       template.applicationId === config.applicationId &&
       template.featureId === featureId &&
@@ -781,13 +793,6 @@ export function validateApplicationInstanceConfiguration(
     }
     if (!featureTemplate.versions.includes(featureConfiguration.templateVersion)) {
       errors.push(`Unsupported version for feature configuration '${featureId}'.`);
-    }
-    if (featureId === SCHOOL_FINANCE_FEATURE_TEMPLATE.featureId) {
-      errors.push(...validateSchoolFinanceTemplateSettings(featureConfiguration.settings).errors);
-      if (!featureTemplate.provisionable || featureTemplate.status !== 'published') {
-        errors.push('School finance template is registered but not provisionable.');
-      }
-      continue;
     }
     if (featureId === ACADEMIC_RECORDS_FEATURE_TEMPLATE.featureId) {
       errors.push('Academic records template is registered but not provisionable.');
@@ -1026,7 +1031,9 @@ export function buildApplicationInstanceConfiguration(
     },
     ...(input.featureConfigurations ? { featureConfigurations: input.featureConfigurations } : {})
   };
-  const result = validateApplicationInstanceConfiguration(configuration);
+  const result = validateApplicationInstanceConfiguration(configuration, {
+    allowProvisionablePendingApproval: input.allowProvisionablePendingApproval
+  });
   if (!result.valid) throw new Error(`INVALID_APPLICATION_CONFIGURATION: ${result.errors.join(' ')}`);
   return configuration;
 }

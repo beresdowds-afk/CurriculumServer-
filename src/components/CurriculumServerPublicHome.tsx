@@ -28,7 +28,11 @@ import {
   createDefaultCentralWebsiteConfig,
   DEFAULT_CENTRAL_HERO_IMAGES
 } from '../data/centralWebsiteDefaults';
-import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
+import {
+  CANONICAL_LANDING_URLS,
+  CANONICAL_TEACHERS_SUITE_AUTH_URL,
+  setActiveApplication
+} from '../services/domainRouter';
 import { homepageClient } from '../services/homepageClient';
 import { commercialBillingClient } from '../services/commercialBillingClient';
 import type {
@@ -45,6 +49,7 @@ import type {
 export interface CurriculumServerPublicHomeProps {
   onGetStarted: (selection?: PublicPlanSelectionPayload | null) => void;
   onExploreFlow: () => void;
+  onExploreTeachersSuite?: () => void;
   onOpenControlPlaneLogin?: () => void;
   onOpenCustomerPortalLogin?: () => void;
   onNavigateToConsole?: () => void;
@@ -100,6 +105,7 @@ function renderHeadlineWithAccent(headline: string) {
 export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProps> = ({
   onGetStarted,
   onExploreFlow,
+  onExploreTeachersSuite,
   onOpenControlPlaneLogin,
   onNavigateToConsole,
   initialCatalog,
@@ -183,6 +189,14 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
     if (onNavigateToConsole) {
       onNavigateToConsole();
     }
+  };
+
+  const handleExploreTeachersSuite = () => {
+    if (onExploreTeachersSuite) {
+      onExploreTeachersSuite();
+      return;
+    }
+    setActiveApplication('curriculum_flow', undefined, { hash: '#/teachers-suite-auth' });
   };
 
   const toggleAddon = (addon: string) => {
@@ -566,10 +580,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                   handleCardAction = onExploreFlow;
                 } else if (isTeachers) {
                   ctaLabel = 'Explore Teachers Suite';
-                  handleCardAction = () => {
-                    const el = document.getElementById('teachers-suite');
-                    el?.scrollIntoView({ behavior: 'smooth' });
-                  };
+                  handleCardAction = handleExploreTeachersSuite;
                 } else if (isCbt) {
                   ctaLabel = 'See Exam Features';
                   handleCardAction = () => onGetStarted(null);
@@ -583,6 +594,12 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                     el?.scrollIntoView({ behavior: 'smooth' });
                   };
                 }
+
+                const cardCanonicalDestination = isFlow
+                  ? CANONICAL_LANDING_URLS.FLOW
+                  : isTeachers
+                    ? CANONICAL_TEACHERS_SUITE_AUTH_URL
+                    : undefined;
 
                 return (
                   <article
@@ -611,7 +628,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
 
                         <button
                           type="button"
-                          data-canonical-destination={isFlow ? CANONICAL_LANDING_URLS.FLOW : undefined}
+                          data-canonical-destination={cardCanonicalDestination}
                           onClick={handleCardAction}
                           aria-label={ctaLabel}
                           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#8b3dff]/45 bg-[#8b3dff]/15 text-[#c084fc] transition group-hover:border-[#a855f7] group-hover:bg-[#8b3dff] group-hover:text-white"
@@ -626,26 +643,15 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                     </div>
 
                     <div className="mt-5 border-t border-white/10 pt-4">
-                      {isFlow ? (
-                        <button
-                          type="button"
-                          data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
-                          onClick={handleCardAction}
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#c084fc] transition hover:text-white"
-                        >
-                          <span>{ctaLabel}</span>
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={handleCardAction}
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#c084fc] transition hover:text-white"
-                        >
-                          <span>{ctaLabel}</span>
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        data-canonical-destination={cardCanonicalDestination}
+                        onClick={handleCardAction}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#c084fc] transition hover:text-white"
+                      >
+                        <span>{ctaLabel}</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </article>
                 );

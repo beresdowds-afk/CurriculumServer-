@@ -1429,22 +1429,22 @@ test('Scenario 12: sandbox and live credentials cannot be confused across instal
 });
 
 // ============================================================================
-// SCENARIO 13 & 14: School Finance (F11) owns school_payment_provider_management
+// SCENARIO 13 & 14: School Finance (F20) owns school_payment_provider_management
 // (distinct from central feat_payment_provider_connectivity) & billing.* stays separate
 // ============================================================================
-test('Scenarios 13 & 14: School Finance (F11) owns school_payment_provider_management and Platform Billing (billing.*) remains completely separate', () => {
-  const f11 = CANONICAL_SCHOOL_FEATURES.find(f => f.code === 'F11');
-  assert.ok(f11, 'F11 (school_finance) must exist in CANONICAL_SCHOOL_FEATURES');
-  assert.equal(f11.canonicalId, 'school_finance');
-  assert.equal(f11.owningApplicationId, 'app_curriculum_flow');
-  assert.equal(f11.capabilities.includes('school_payment_provider_management'), true);
+test('Scenarios 13 & 14: School Finance (F20) owns school_payment_provider_management and Platform Billing (billing.*) remains completely separate', () => {
+  const f20 = CANONICAL_SCHOOL_FEATURES.find(f => f.code === 'F20');
+  assert.ok(f20, 'F20 (school_finance) must exist in CANONICAL_SCHOOL_FEATURES');
+  assert.equal(f20.canonicalId, 'school_finance');
+  assert.equal(f20.owningApplicationId, 'app_curriculum_flow');
+  assert.equal(f20.capabilities.includes('school_payment_provider_management'), true);
   assert.equal(
-    f11.optionalCapabilities.some(
+    f20.optionalCapabilities.some(
       oc => oc.capabilityId === 'school_payment_provider_management'
     ),
     true
   );
-  assert.equal(f11.provisioningRequirements.requiresHumanApproval, false);
+  assert.equal(f20.provisioningRequirements.requiresHumanApproval, false);
 
   const schoolCap = PRODUCTION_CAPABILITIES.find(
     c => c.id === 'school_payment_provider_credentials'
@@ -1459,9 +1459,9 @@ test('Scenarios 13 & 14: School Finance (F11) owns school_payment_provider_manag
   assert.ok(curriculumFlowApp);
 
   const schoolFinanceFeature = INITIAL_REGISTERED_FEATURES.find(
-    f => f.featureId === 'feat_bursary_billing'
+    f => f.featureId === 'school_finance'
   );
-  assert.ok(schoolFinanceFeature, 'feat_bursary_billing (F11) must exist in INITIAL_REGISTERED_FEATURES');
+  assert.ok(schoolFinanceFeature, 'school_finance (F20) must exist in INITIAL_REGISTERED_FEATURES');
   assert.equal(schoolFinanceFeature.applicationAssociation, 'app_curriculum_flow');
   assert.equal(
     schoolFinanceFeature.databaseRequirements.includes('school_finance.payment_runtime_provisioning'),

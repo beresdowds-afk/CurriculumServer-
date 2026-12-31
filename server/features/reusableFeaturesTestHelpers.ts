@@ -47,6 +47,9 @@ export interface MockReusableFeaturesState {
   webhookDeadLetters: Array<Record<string, unknown>>;
   ledgerJournals: Array<Record<string, unknown>>;
   ledgerEntries: Array<Record<string, unknown>>;
+  chartOfAccounts: Array<Record<string, unknown>>;
+  glJournalEntries: Array<Record<string, unknown>>;
+  glJournalLines: Array<Record<string, unknown>>;
   reconciliations: Array<Record<string, unknown>>;
   refunds: Array<Record<string, unknown>>;
   receipts: Array<Record<string, unknown>>;
@@ -189,6 +192,9 @@ export function createMockReusableFeaturesPool(): {
     webhookDeadLetters: [],
     ledgerJournals: [],
     ledgerEntries: [],
+    chartOfAccounts: [],
+    glJournalEntries: [],
+    glJournalLines: [],
     reconciliations: [],
     refunds: [],
     receipts: [],
@@ -1505,6 +1511,23 @@ export function createMockReusableFeaturesPool(): {
       state.ledgerJournals.push(rec);
       return qr<R>([{ id: rec.id } as unknown as R], 'INSERT', 1);
     }
+    if (sql.includes('FROM school_finance.ledger_journals') && sql.includes('LEFT JOIN school_finance.journal_entries')) {
+      const matching = state.ledgerJournals
+        .filter(j => j.tenant_id === values[0] && (!values[1] || j.school_id === values[1]))
+        .map(lj => {
+          const gl = state.glJournalEntries.find(
+            je => je.tenant_id === lj.tenant_id && je.school_id === lj.school_id && String(je.source_reference_id) === String(lj.id)
+          );
+          return {
+            ...lj,
+            total_debit_minor: String(lj.total_debit_minor ?? 0),
+            gl_id: gl?.id ?? null,
+            gl_debit_minor: gl ? String(gl.total_debit_minor ?? 0) : null
+          };
+        });
+      const filtered = sql.includes('je.id IS NULL') ? matching.filter(r => !r.gl_id) : matching;
+      return qr<R>(filtered as unknown as R[]);
+    }
     if (sql.includes('FROM school_finance.ledger_journals')) {
       return qr<R>(state.ledgerJournals.filter(j => j.tenant_id === values[0] && (!values[1] || j.school_id === values[1])) as unknown as R[]);
     }
@@ -1523,6 +1546,100 @@ export function createMockReusableFeaturesPool(): {
         beneficiary_code: values[9]
       });
       return qr<R>([], 'INSERT', 1);
+    }
+    if (sql.includes('FROM school_finance.ledger_entries')) {
+      const rows = state.ledgerEntries
+        .filter(e => e.tenant_id === values[0] && e.journal_id === values[1])
+        .map(e => ({ ...e, amount_minor: String(e.amount_minor ?? 0) }));
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.includes('FROM school_finance.journal_entries') && sql.includes('source_reference_id = $4')) {
+      const found = state.glJournalEntries.find(
+        j => j.tenant_id === values[0] && j.school_id === values[1] && j.source_type === values[2] && j.source_reference_id === values[3]
+      );
+      return qr<R>((found ? [{ id: found.id }] : []) as unknown as R[]);
+    }
+    if (sql.startsWith('INSERT INTO school_finance.chart_of_accounts')) {
+      let existing = state.chartOfAccounts.find(
+        a => a.tenant_id === values[0] && a.school_id === values[1] && a.account_code === values[2]
+      );
+      if (!existing) {
+        existing = {
+          id: randomUUID(),
+          tenant_id: values[0],
+          school_id: values[1],
+          account_code: values[2],
+          account_name: values[3],
+          account_type: values[4],
+          normal_balance: values[5],
+          currency: values[6],
+          active: true,
+          created_at: new Date()
+        };
+        state.chartOfAccounts.push(existing);
+      }
+      return qr<R>([existing as unknown as R], 'INSERT', 1);
+    }
+    if (sql.includes('FROM school_finance.chart_of_accounts a') && sql.includes('LEFT JOIN school_finance.journal_lines')) {
+      const accts = state.chartOfAccounts.filter(a => a.tenant_id === values[0] && a.school_id === values[1]);
+      const rows = accts.map(a => {
+        const lines = state.glJournalLines.filter(l => l.tenant_id === values[0] && l.school_id === values[1] && l.account_id === a.id);
+        return {
+          account_id: a.id,
+          account_code: a.account_code,
+          account_name: a.account_name,
+          account_type: a.account_type,
+          normal_balance: a.normal_balance,
+          total_debit_minor: String(lines.reduce((s, l) => s + Number(l.debit_minor || 0), 0)),
+          total_credit_minor: String(lines.reduce((s, l) => s + Number(l.credit_minor || 0), 0))
+        };
+      });
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.includes('FROM school_finance.chart_of_accounts') && sql.includes('ANY($3::uuid[])')) {
+      const ids = Array.isArray(values[2]) ? values[2] : [];
+      const rows = state.chartOfAccounts.filter(
+        a => a.tenant_id === values[0] && a.school_id === values[1] && ids.includes(a.id)
+      );
+      return qr<R>(rows.map(r => ({ id: r.id })) as unknown as R[]);
+    }
+    if (sql.includes('FROM school_finance.chart_of_accounts')) {
+      const rows = state.chartOfAccounts.filter(a => a.tenant_id === values[0] && a.school_id === values[1]);
+      return qr<R>(rows as unknown as R[]);
+    }
+    if (sql.startsWith('INSERT INTO school_finance.journal_entries')) {
+      const rec = {
+        id: randomUUID(),
+        tenant_id: values[0],
+        school_id: values[1],
+        journal_number: values[2],
+        entry_date: values[3],
+        description: values[4],
+        source_type: values[5],
+        source_reference_id: values[6],
+        reverses_journal_id: values[7],
+        total_debit_minor: Number(values[8]),
+        total_credit_minor: Number(values[9]),
+        currency: values[10],
+        posted_by: values[11],
+        posted_at: new Date()
+      };
+      state.glJournalEntries.push(rec);
+      return qr<R>([rec as unknown as R], 'INSERT', 1);
+    }
+    if (sql.startsWith('INSERT INTO school_finance.journal_lines')) {
+      const rec = {
+        id: randomUUID(),
+        tenant_id: values[0],
+        school_id: values[1],
+        journal_entry_id: values[2],
+        account_id: values[3],
+        debit_minor: Number(values[4]),
+        credit_minor: Number(values[5]),
+        memo: values[6]
+      };
+      state.glJournalLines.push(rec);
+      return qr<R>([rec as unknown as R], 'INSERT', 1);
     }
     if (sql.startsWith('INSERT INTO school_finance.settlement_reconciliations')) {
       const rec = {

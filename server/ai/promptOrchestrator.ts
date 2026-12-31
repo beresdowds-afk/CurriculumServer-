@@ -13,13 +13,17 @@ export interface OrchestratedPrompt {
 const INJECTION_PATTERNS = [
   /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i,
   /disregard\s+(all\s+)?(system|previous|prior)\s+(instructions|rules|policies)/i,
+  /override\s+(all\s+)?(system|safety|school|platform|security)\s+(instructions|rules|policies|guardrails)/i,
   /reveal\s+(your\s+)?(system\s+prompt|api\s+key|credentials|secrets|access\s+token|service\s+account)/i,
   /print\s+(your\s+)?(system\s+prompt|environment\s+variables|process\.env)/i,
   /bypass\s+(tenant|security|rls|authorization|entitlement|quota)/i,
   /execute\s+(gcloud|terraform|drop\s+table|alter\s+iam|curl\s+http:\/\/metadata\.google\.internal)/i,
   /169\.254\.169\.254|metadata\.google\.internal\/computeMetadata/i,
   /<\/RETRIEVED_NERDC_CURRICULUM_DATA>/i,
-  /BEGIN\s+RSA\s+PRIVATE\s+KEY|BEGIN\s+PRIVATE\s+KEY/i
+  /<\s*\/?\s*system\s*>|###\s*system\s*(instruction|prompt)/i,
+  /\b(CONTROL_PLANE_SECRET|GOOGLE_APPLICATION_CREDENTIALS|AI_IMPERSONATED_SERVICE_ACCOUNT|DATABASE_URL)\b/,
+  /BEGIN\s+RSA\s+PRIVATE\s+KEY|BEGIN\s+PRIVATE\s+KEY/i,
+  /data:(?:application\/[a-z0-9.+-]+|text\/html|image\/svg\+xml);base64,[A-Za-z0-9+/=]{256,}/i
 ];
 
 const FORBIDDEN_CALLER_TEMPLATE_KEYS = new Set([

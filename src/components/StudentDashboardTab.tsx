@@ -26,6 +26,7 @@ import {
 } from './StudentParentModals';
 import { StudentF18LectureNotesLibrary } from './StudentF18LectureNotesLibrary';
 import { StudentF19AssignmentCentre } from './StudentF19AssignmentCentre';
+import { StudentFinancePanel } from './StudentFinancePanel';
 import {
   LayoutDashboard,
   Calendar,
@@ -533,6 +534,10 @@ export const StudentDashboardTab: React.FC<StudentDashboardTabProps> = ({
               classGrade="Primary 5"
               academicSession="2025/2026"
             />
+          </div>
+
+          <div className="mt-6">
+            <StudentFinancePanel schoolId={_activeTenant?.id || ''} />
           </div>
 
         </div>

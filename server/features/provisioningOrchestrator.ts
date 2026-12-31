@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  isRetiredLegacyFinanceFeatureId,
   isSevenRemediatedFeatureId,
   type ProvisioningExecutionRun,
   type ProvisioningLifecycleState,
@@ -313,6 +314,16 @@ export class FeatureProvisioningOrchestrator {
       );
     }
 
+    const retiredFinanceIds = input.requestedFeatures.filter(fid => isRetiredLegacyFinanceFeatureId(fid));
+    if (retiredFinanceIds.length > 0) {
+      throw new ProvisioningOrchestrationError(
+        'COMPATIBILITY_ERROR',
+        `Retired legacy School Finance identifier(s) [${retiredFinanceIds.join(', ')}] cannot be independently provisioned. Use canonical F20 'school_finance' (school-finance-v1@2.1.0), or run LegacyF11ToF20MigrationService for pre-existing instances.`,
+        422,
+        { retiredFeatureIds: retiredFinanceIds, canonicalReplacement: 'school_finance' }
+      );
+    }
+
     // 1. DISCOVER + SELECT + COMPATIBILITY_CHECK
     const hasSevenFeature = input.requestedFeatures.some(fid => Boolean(getSevenFeatureTemplate(fid)));
     const baseGraph = resolveFeatureDependencyGraph(input.requestedFeatures);
@@ -581,30 +592,85 @@ export class FeatureProvisioningOrchestrator {
       : withTenantTransaction(this.pool, principal, runTx);
   }
 
+  /**
+   * Public preview of the CS-IIME step specifications for a provisioning run.
+   * Ensures application-level features running inside the unified backend (such as F20
+   * 'school_finance') map to PostgreSQL schema/config steps (and optional 'cloud_run_job'
+   * only when per-school online payment runtime provisioning is requested) rather than
+   * falsely inventing an independent 'cloud_run_service'.
+   */
+  public previewCsIimeStepsForRun(run: ProvisioningExecutionRun): Omit<CsIimePlanStepSpec, 'sequence'>[] {
+    return this.buildCsIimeStepsForRun(run);
+  }
+
   private buildCsIimeStepsForRun(run: ProvisioningExecutionRun): Omit<CsIimePlanStepSpec, 'sequence'>[] {
     const csiimeSteps: Omit<CsIimePlanStepSpec, 'sequence'>[] = [];
     let prevStepKey: string | null = null;
 
+    // Features that own independent GCP runtime infrastructure rather than running solely inside unified backend
+    const DEDICATED_GCP_INFRA_FEATURES = new Set<string>([
+      'feat_central_storage_services',
+      'feat_custom_domain_whitelabel',
+      'feat_payment_provider_connectivity',
+      'feat_hybrid_edge_synchronisation',
+      'central_ai_gateway'
+    ]);
+
     for (const step of run.steps) {
       const stepKey = `step_${step.stepIndex}_${step.stage.toLowerCase()}_${step.featureId}`;
       const isMigration = step.stage === 'MIGRATE';
-      const provider = isMigration ? 'postgresql' : 'gcp';
-      const resourceType = isMigration ? 'postgresql_schema' : 'cloud_run_service';
+      const isDedicatedInfraFeature = DEDICATED_GCP_INFRA_FEATURES.has(step.featureId);
+      const isPaymentRuntimeJob =
+        step.featureId === 'feat_payment_provider_connectivity' ||
+        step.action.includes('payment_runtime_job');
+
+      let provider: CsIimePlanStepSpec['provider'];
+      let resourceType: CsIimePlanStepSpec['resourceType'];
+      let resourceIdentifier: string;
+
+      if (isMigration) {
+        provider = 'postgresql';
+        resourceType = 'postgresql_schema';
+        resourceIdentifier = `tenant-${run.tenantId}-schema`;
+      } else if (isPaymentRuntimeJob) {
+        provider = 'gcp';
+        resourceType = 'cloud_run_job';
+        resourceIdentifier = `cf-school-payment-runtime-${run.applicationInstanceId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`;
+      } else if (step.featureId === 'feat_central_storage_services') {
+        provider = 'gcp';
+        resourceType = 'storage_bucket';
+        resourceIdentifier = `cf-storage-${run.tenantId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`;
+      } else if (step.featureId === 'feat_custom_domain_whitelabel') {
+        provider = 'dns_registrar';
+        resourceType = 'dns_record';
+        resourceIdentifier = `cf-domain-${run.applicationInstanceId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`;
+      } else if (isDedicatedInfraFeature) {
+        provider = 'gcp';
+        resourceType = 'cloud_run_service';
+        resourceIdentifier = `cf-${step.featureId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`;
+      } else {
+        // Application-level school features (including F20 school_finance) execute inside
+        // the unified backend and tenant PostgreSQL schema — NEVER as a separate Cloud Run service.
+        provider = 'postgresql';
+        resourceType = 'postgresql_schema';
+        resourceIdentifier = `tenant-${run.tenantId}-feature-${step.featureId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`;
+      }
+
       const operation = isMigration
         ? 'migrate'
         : step.stage === 'VERIFY'
           ? 'verify'
           : step.stage === 'CONFIGURE'
             ? 'configure'
-            : 'create';
+            : isDedicatedInfraFeature
+              ? 'create'
+              : 'configure';
 
       csiimeSteps.push({
         stepKey,
         provider,
         resourceType,
-        resourceIdentifier: isMigration
-          ? `tenant-${run.tenantId}-schema`
-          : `cf-${step.featureId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`,
+        resourceIdentifier,
         operation,
         dependsOn: prevStepKey ? [prevStepKey] : [],
         adapterOrScriptRef: step.action,
@@ -618,13 +684,14 @@ export class FeatureProvisioningOrchestrator {
           featureId: step.featureId,
           stage: step.stage,
           action: step.action,
-          requestedFeatures: run.resolvedInstallOrder
+          requestedFeatures: run.resolvedInstallOrder,
+          executionBoundary: isDedicatedInfraFeature ? 'dedicated_gcp_infrastructure' : 'unified_backend_application_feature'
         },
         verificationProcedure: `Independent CS-IIME verification for ${step.action}`,
-        recoveryStrategy: isMigration
-          ? 'Forward-only SQL migration; apply corrective additive migration on failure.'
+        recoveryStrategy: isMigration || !isDedicatedInfraFeature
+          ? 'Forward-only SQL migration & idempotent tenant feature state reconciliation; apply corrective additive migration on failure.'
           : 'Reconcile live GCP resource state and re-run idempotent configuration.',
-        rollbackSupported: !isMigration && step.stage === 'PROVISION'
+        rollbackSupported: !isMigration && step.stage === 'PROVISION' && isDedicatedInfraFeature
       });
       prevStepKey = stepKey;
     }

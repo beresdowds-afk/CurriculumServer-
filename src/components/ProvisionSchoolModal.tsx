@@ -431,7 +431,7 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         `Invitation delivery: ${response.invitationDeliveryStatus} · Admin activation: ${response.administratorActivationStatus}.`
       ]);
 
-      const subdomain = `${slug}.curriculumflow.com`;
+      const subdomain = `${slug}.curriculumflow.com.ng`;
       const brandProfile: SchoolBrandProfile = {
         id: `brand-${response.schoolId}`,
         schoolName: trimmedSchoolName,

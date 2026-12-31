@@ -766,11 +766,13 @@ export class ImpersonatedGeminiCredentialProvider {
 
     try {
       const targetSa = this.resolveTargetServiceAccount(env);
+      const bundle = await this.getImpersonatedCredentials(env);
       const tokenInfo = await this.refreshImpersonatedAccessToken(env);
+      const observedSourceSa = bundle.sourceServiceAccount || null;
       return {
         verified: true,
         authMode: 'vertex_ai_impersonated',
-        sourceServiceAccount: expectedSourceSa,
+        sourceServiceAccount: observedSourceSa,
         expectedSourceServiceAccount: expectedSourceSa,
         targetServiceAccount: targetSa,
         gcpProjectId: runtimeConfig.gcpProjectId,

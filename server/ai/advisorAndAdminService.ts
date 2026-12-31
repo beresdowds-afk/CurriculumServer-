@@ -202,20 +202,53 @@ export class AiAdvisorAndAdminService {
     }
   ): Promise<SchoolAiConfigurationRecord> {
     await this.assertAiAdvisorEnabled(principal, input.applicationInstanceId);
-    if (input.monthlyTokenBudget !== undefined && input.monthlyTokenBudget < 10_000) {
+    if (
+      input.monthlyTokenBudget !== undefined &&
+      (!Number.isFinite(input.monthlyTokenBudget) || input.monthlyTokenBudget < 10_000)
+    ) {
       throw new AiGatewayError('VALIDATION_ERROR', 'monthlyTokenBudget must be at least 10,000 tokens.', 400);
+    }
+    if (
+      input.softCapPercent !== undefined &&
+      (!Number.isFinite(input.softCapPercent) || input.softCapPercent < 50 || input.softCapPercent > 99)
+    ) {
+      throw new AiGatewayError('VALIDATION_ERROR', 'softCapPercent must be between 50 and 99.', 400);
+    }
+    if (
+      input.curriculumStandard !== undefined &&
+      !['NERDC', 'WAEC', 'NECO', 'CAMBRIDGE', 'CUSTOM'].includes(input.curriculumStandard)
+    ) {
+      throw new AiGatewayError('VALIDATION_ERROR', 'Unsupported curriculumStandard.', 400);
+    }
+    if (
+      input.defaultModelTier !== undefined &&
+      !['fast', 'standard', 'reasoning'].includes(input.defaultModelTier)
+    ) {
+      throw new AiGatewayError('VALIDATION_ERROR', 'Unsupported defaultModelTier.', 400);
     }
 
     return withTenantTransaction(this.pool, principal, async client => {
+      const existingCfg = await client.query<{
+        authorized_commercial_token_cap?: number | null;
+        activation_state?: string | null;
+      }>(
+        `SELECT authorized_commercial_token_cap, activation_state
+         FROM production.school_ai_configurations
+         WHERE tenant_id = $1 AND application_instance_id = $2`,
+        [principal.tenantId, input.applicationInstanceId]
+      );
+      const existingState = existingCfg.rows[0]?.activation_state;
+      if (existingState === 'suspended' || existingState === 'revoked') {
+        throw new AiGatewayError(
+          'ENTITLEMENT_DENIED',
+          `School AI configuration is '${existingState}' and cannot be modified until platform administration restores access.`,
+          403
+        );
+      }
+
       // Enforce authorized commercial token cap: school admins may NEVER raise monthlyTokenBudget above
       // the commercial cap authorized by the central platform or their active AI entitlement!
       if (input.monthlyTokenBudget !== undefined) {
-        const existingCfg = await client.query<{ authorized_commercial_token_cap?: number | null }>(
-          `SELECT authorized_commercial_token_cap
-           FROM production.school_ai_configurations
-           WHERE tenant_id = $1 AND application_instance_id = $2`,
-          [principal.tenantId, input.applicationInstanceId]
-        );
         const capFromConfig = existingCfg.rows[0]?.authorized_commercial_token_cap ?? null;
 
         let capFromEntitlement: number | null = null;
@@ -392,6 +425,13 @@ export class AiAdvisorAndAdminService {
   ): Promise<{ gatewayResponse: unknown; readOnlyAdvisory: true; softCapWarning: boolean }> {
     await this.assertAiAdvisorEnabled(principal, input.applicationInstanceId);
     const config = await this.getSchoolAiConfig(principal, input.applicationInstanceId);
+    if (config && config.activationState !== 'active') {
+      throw new AiGatewayError(
+        'ENTITLEMENT_DENIED',
+        `School AI configuration is '${config.activationState}'; student tutoring blocked.`,
+        403
+      );
+    }
     if (config && !config.enableStudentPolicyTutor) {
       throw new AiGatewayError('FORBIDDEN', 'Student AI tutoring is disabled in this school AI configuration.', 403);
     }
@@ -864,6 +904,38 @@ export class AiAdvisorAndAdminService {
     input: { tenantId: string; applicationInstanceId: string; reason: string }
   ) {
     return this.activation.revokeSchoolInstanceAi(principal, input);
+  }
+
+  async getSchoolAiStatus(
+    principal: VerifiedTenantPrincipal,
+    input: { tenantId: string; applicationInstanceId: string }
+  ) {
+    return this.activation.getSchoolAiStatus(principal, input);
+  }
+
+  async updateSchoolCommercialTokenCap(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      tenantId: string;
+      applicationInstanceId: string;
+      authorizedMonthlyTokenCap: number;
+      reason: string;
+    }
+  ) {
+    return this.activation.updateSchoolCommercialTokenCap(principal, input);
+  }
+
+  async reconcileSchoolSubscriptionAiState(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      tenantId: string;
+      applicationInstanceId: string;
+      subscriptionId?: string | null;
+      subscriptionStatus: 'active' | 'grace_period' | 'suspended' | 'expired' | 'cancelled' | 'revoked';
+      reason: string;
+    }
+  ) {
+    return this.activation.reconcileCommercialSubscriptionStatus(principal, input);
   }
 
   async listPlatformAdminAuditLogs(

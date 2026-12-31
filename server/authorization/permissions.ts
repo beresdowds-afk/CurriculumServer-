@@ -208,7 +208,7 @@ export const PERMISSIONS = {
   paymentConnectivityProvision: 'payment_connectivity.provision',
   paymentConnectivityManage: 'payment_connectivity.manage',
 
-  // School Finance Accounting (Feature 20)
+  // School Finance Accounting & 4-Suite Portals (Feature 20)
   schoolFinanceAccountingRead: 'school_finance.accounting.read',
   schoolFinanceAccountingPost: 'school_finance.accounting.post',
   schoolFinanceExpensesManage: 'school_finance.expenses.manage',
@@ -216,6 +216,10 @@ export const PERMISSIONS = {
   schoolFinancePayrollManage: 'school_finance.payroll.manage',
   schoolFinancePayrollApprove: 'school_finance.payroll.approve',
   schoolFinanceStatementsRead: 'school_finance.statements.read',
+  schoolFinanceManagementOverviewRead: 'school_finance.management.overview.read',
+  schoolFinanceStudentSelfRead: 'school_finance.student.self.read',
+  schoolFinanceGuardianWardRead: 'school_finance.guardian.ward.read',
+  schoolFinanceGuardianWardPay: 'school_finance.guardian.ward.pay',
 
   // Quality Assurance Execution Engine (Feature 25)
   qaRunsRead: 'qa.runs.read',

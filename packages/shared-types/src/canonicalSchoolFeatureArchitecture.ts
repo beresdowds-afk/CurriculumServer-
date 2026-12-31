@@ -44,7 +44,7 @@ export const CANONICAL_SCHOOL_FEATURE_IDS = [
   'secure_cbt',                    // F8
   'adaptive_learning_remedial',    // F9
   'academic_records_reporting',    // F10
-  'school_finance',                // F11
+  'school_finance',                // F20 (replaces retired legacy F11)
   'parent_guardian_engagement',    // F12
   'school_communications',         // F13
   'gate_security_pickup',          // F14
@@ -66,14 +66,30 @@ export const CANONICAL_FEATURE_CODES = [
   'F8',
   'F9',
   'F10',
-  'F11',
   'F12',
   'F13',
   'F14',
-  'F15'
+  'F15',
+  'F20'
 ] as const;
 
 export type CanonicalFeatureCode = (typeof CANONICAL_FEATURE_CODES)[number];
+
+/**
+ * Explicitly retired legacy F11 school finance identifiers.
+ * Retained ONLY for backward-compatibility resolution and controlled migration of
+ * historical school installations into canonical F20 (school_finance);
+ * strictly prohibited from independent selection or provisioning.
+ */
+export const RETIRED_SCHOOL_FINANCE_CODES = ['F11'] as const;
+export const RETIRED_SCHOOL_FINANCE_FEATURE_IDS = [
+  'feat_bursary_billing',
+  'bursary_psp_multi_split',
+  'bursary_finance',
+  'tpl_school_finance',
+  'school-finance'
+] as const;
+export type RetiredSchoolFinanceFeatureId = (typeof RETIRED_SCHOOL_FINANCE_FEATURE_IDS)[number];
 
 /**
  * Authoritative F15 Campus Logistics Child Capabilities.
@@ -540,6 +556,12 @@ export interface ProvisioningCompositionRequest {
   templateVersion?: string;
   /** Optional contractually purchased suites; when provided, unpurchased suites are rejected. */
   entitledSuites?: readonly CanonicalFeatureSuiteId[];
+  /**
+   * When true, any canonical feature lacking formal human 'production_approved' sign-off
+   * (such as F20 school_finance prior to human sign-off) fails composition explicitly rather
+   * than being silently omitted or accepted with pending-approval disclosure.
+   */
+  requireProductionApproval?: boolean;
 }
 
 export interface CentralServiceAssessmentItem {
@@ -650,6 +672,8 @@ export interface ProvisioningCompositionResult {
     summary: string;
     reasons: string[];
   };
+  /** Canonical features retained in builderConfiguration that are provisionable but still await formal human production_approved sign-off. */
+  pendingProductionApprovalFeatures?: CanonicalFeatureOrFoundationId[];
 }
 
 export function isCanonicalSchoolFeatureId(value: string): value is CanonicalSchoolFeatureId {

@@ -223,7 +223,7 @@ steps:
       grep -q 'run.googleapis.com/ingress: internal' deploy/cloud-run/unified-backend-service.yaml
       grep -q 'name: UNIFIED_BACKEND_API_ONLY' deploy/cloud-run/unified-backend-service.yaml
 
-      echo "==> 2.4 Backend unit, security, persistence, and governance tests"
+      echo "==> 2.4 Backend unit, security, persistence, F20 school finance, and governance tests"
       npx tsx --test \
         server/independentDeployment.test.ts \
         server/releasePipelineGovernance.test.ts \
@@ -233,6 +233,7 @@ steps:
         server/ai/*.test.ts \
         server/authorization/*.test.ts \
         server/billing/*.test.ts \
+        server/bursary/*.test.ts \
         server/capabilities/*.test.ts \
         server/cfipre/*.test.ts \
         server/commercial/*.test.ts \
@@ -240,13 +241,18 @@ steps:
         server/cstame/*.test.ts \
         server/db/*.test.ts \
         server/dr/*.test.ts \
+        server/features/*.test.ts \
+        server/schoolFinance/*.test.ts \
+        server/schoolPaymentProvisioning/*.test.ts \
+        server/schoolPaymentRuntime/*.test.ts \
         server/scme/*.test.ts \
         server/security/*.test.ts \
         server/sharedServices/*.test.ts \
         server/verification/*.test.ts \
         server/tenantDatabaseProvisioner.test.ts \
         server/tenantTokenService.test.ts \
-        server/schoolProvisioning.test.ts
+        server/schoolProvisioning.test.ts \
+        src/components/AccountManagementTab.test.tsx
 
       echo "==> 2.5 Build isolated Unified Backend production bundle (zero frontend bundles)"
       rm -rf dist/server.cjs dist/server.cjs.map dist/server-app dist/flow-app

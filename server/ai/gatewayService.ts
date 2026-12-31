@@ -385,6 +385,8 @@ export class CentralAiGatewayService {
     totalRequestsToday: number;
     totalRequestsThisMonth: number;
     monthlyTokensUsed: number;
+    estimatedCostUsd: number;
+    verifiedProviderCostUsd: number | null;
     limit: number;
   }> {
     const isPlatformAdmin =
@@ -416,13 +418,22 @@ export class CentralAiGatewayService {
         totalRequestsToday: 0,
         totalRequestsThisMonth: 0,
         monthlyTokensUsed: 0,
+        estimatedCostUsd: 0,
+        verifiedProviderCostUsd: null,
         limit: safeLimit
       };
     }
 
-    const [totalRequestsToday, totalRequestsThisMonth] = await Promise.all([
-      store.countTenantRequestsToday(effectiveTenantId),
-      store.countTenantRequestsThisMonth(effectiveTenantId)
+    const scopedInstanceId = isPlatformAdmin ? undefined : caller.applicationInstanceId || undefined;
+    const [totalRequestsToday, totalRequestsThisMonth, monthlyTokensUsed, costSummary] = await Promise.all([
+      store.countTenantRequestsToday(effectiveTenantId, scopedInstanceId),
+      store.countTenantRequestsThisMonth(effectiveTenantId, scopedInstanceId),
+      store.getTenantMonthlyTokenUsage
+        ? store.getTenantMonthlyTokenUsage(effectiveTenantId, scopedInstanceId, billingPeriodUtc)
+        : Promise.resolve(0),
+      store.getTenantMonthlyCostSummary
+        ? store.getTenantMonthlyCostSummary(effectiveTenantId, scopedInstanceId, billingPeriodUtc)
+        : Promise.resolve({ estimatedCostUsd: 0, verifiedProviderCostUsd: null })
     ]);
 
     return {
@@ -430,7 +441,9 @@ export class CentralAiGatewayService {
       billingPeriodUtc,
       totalRequestsToday,
       totalRequestsThisMonth,
-      monthlyTokensUsed: 0,
+      monthlyTokensUsed,
+      estimatedCostUsd: costSummary.estimatedCostUsd,
+      verifiedProviderCostUsd: costSummary.verifiedProviderCostUsd,
       limit: safeLimit
     };
   }
@@ -664,6 +677,21 @@ export class CentralAiGatewayService {
       Math.ceil(JSON.stringify(envelope.payload || {}).length / 4)
     );
 
+    const platformGlobalLimits = platformConfig
+      ? {
+          globalDailyRequestLimit: platformConfig.globalDailyRequestLimit ?? undefined,
+          globalMonthlyTokenLimit: platformConfig.globalMonthlyTokenLimit ?? undefined,
+          globalRateLimitRpm: platformConfig.globalRateLimitRpm ?? undefined
+        }
+      : undefined;
+
+    const plannedModelId =
+      policy.defaultModelTier === 'fast'
+        ? platformConfig?.defaultFastModel || policy.defaultModelId
+        : policy.defaultModelTier === 'reasoning'
+          ? platformConfig?.defaultReasoningModel || policy.defaultModelId
+          : platformConfig?.defaultStandardModel || policy.defaultModelId;
+
     let authResult;
     try {
       authResult = await authorizeAndEnforceEntitlement({
@@ -675,9 +703,10 @@ export class CentralAiGatewayService {
         store,
         entitlementMode,
         platformConfig,
+        platformGlobalLimits,
         estimatedTokenCost: prelimEstimatedTokens,
         reservationKey: idempotencyKey || correlationId,
-        modelIdForReservation: policy.defaultModelId
+        modelIdForReservation: plannedModelId
       });
     } catch (err) {
       if (store) {

@@ -20,6 +20,8 @@ export interface PlatformRoutingGovernanceConfig {
   readonly estimatedCostPer1kInputUsd?: number | null;
   readonly estimatedCostPer1kOutputUsd?: number | null;
   readonly globalRateLimitRpm?: number | null;
+  readonly globalDailyRequestLimit?: number | null;
+  readonly globalMonthlyTokenLimit?: number | null;
 }
 
 export interface RouteRequestInput {

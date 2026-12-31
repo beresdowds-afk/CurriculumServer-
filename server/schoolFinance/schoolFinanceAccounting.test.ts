@@ -265,9 +265,9 @@ test('SchoolFinanceAccountingService enforces double-entry balance, reversal-onl
   const bursar = makePrincipal(tenantId, randomUUID(), 'bursar');
   const proprietor = makePrincipal(tenantId, randomUUID(), 'proprietor');
 
-  // 1. Seed Chart of Accounts
+  // 1. Seed Chart of Accounts (10 base + 3 F20 consolidation accounts: 1010, 2150, 2200)
   const coa = await service.seedDefaultAccounts(bursar, schoolId, 'NGN');
-  assert.equal(coa.length, 10);
+  assert.equal(coa.length, 13);
   const bank = coa.find(a => a.accountCode === '1000')!;
   const tuitionRevenue = coa.find(a => a.accountCode === '4000')!;
   const salaryExpense = coa.find(a => a.accountCode === '5000')!;

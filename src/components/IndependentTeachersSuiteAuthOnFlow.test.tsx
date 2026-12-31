@@ -13,6 +13,11 @@ import {
   createTeachersSuiteRouter,
   createTeachersSuiteRuntime
 } from '../../server/teachersSuite/teachersSuiteRoutes';
+import {
+  CANONICAL_TEACHERS_SUITE_AUTH_URL,
+  lockProductionApplicationIdentity,
+  setActiveApplication
+} from '../services/domainRouter';
 
 const REPO_ROOT = process.cwd();
 
@@ -50,6 +55,72 @@ test('1. Curriculum Server and Curriculum Flow landing pages both expose header 
   const flowSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/CurriculumFlowPublicHome.tsx'), 'utf8');
   assert.match(serverSrc, /mobileMenuOpen &&[\s\S]*?data-canonical-destination=\{CANONICAL_LANDING_URLS\.FLOW\}/);
   assert.match(flowSrc, /mobileMenuOpen &&[\s\S]*?data-canonical-destination=\{CANONICAL_LANDING_URLS\.SERVER\}/);
+
+  // Curriculum Server product cards: Explore Curriculum Flow + circled arrow -> Flow landing;
+  // Explore Teachers Suite + circled arrow -> Teachers Suite Auth on Curriculum Flow
+  const teachersSuiteAuthMatches =
+    serverHtml.match(/data-canonical-destination="https:\/\/curriculumflow\.com\.ng\/#\/teachers-suite-auth"/g) || [];
+  assert.equal(
+    teachersSuiteAuthMatches.length,
+    2,
+    `Expected both Teachers Suite card circled arrow and Explore Teachers Suite button to target ${CANONICAL_TEACHERS_SUITE_AUTH_URL}, found ${teachersSuiteAuthMatches.length}`
+  );
+  assert.match(
+    serverHtml,
+    /<button[^>]*data-canonical-destination="https:\/\/curriculumflow\.com\.ng\/#\/teachers-suite-auth"[^>]*aria-label="Explore Teachers Suite"[^>]*>/
+  );
+  assert.match(
+    serverHtml,
+    /<button[^>]*data-canonical-destination="https:\/\/curriculumflow\.com\.ng\/#\/teachers-suite-auth"[^>]*>(?:(?!<\/button>)[\s\S])*?Explore Teachers Suite(?:(?!<\/button>)[\s\S])*?<\/button>/
+  );
+  const serverAppSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/curriculum-server/src/App.tsx'), 'utf8');
+  assert.match(
+    serverAppSrc,
+    /const handleExploreTeachersSuiteAuth = \(\) => \{\s*setActiveApplication\('curriculum_flow', undefined, \{ hash: '#\/teachers-suite-auth' \}\);\s*\};/
+  );
+  assert.match(serverAppSrc, /onExploreTeachersSuite=\{handleExploreTeachersSuiteAuth\}/);
+
+  // Dev preview same-origin dual-app navigation switches between /, /flow/, and /flow/#/teachers-suite-auth
+  const g = globalThis as unknown as { window?: unknown; document?: unknown };
+  const prevWindow = g.window;
+  const prevDoc = g.document;
+  const prevIdentity = globalThis.__CURRICULUM_APP_IDENTITY__;
+  try {
+    const assigned: string[] = [];
+    g.window = {
+      location: {
+        hostname: 'ais-dev-preview.run.app',
+        href: 'https://ais-dev-preview.run.app/',
+        assign: (url: string) => assigned.push(url)
+      },
+      history: { pushState: () => {} },
+      dispatchEvent: () => {},
+      scrollTo: () => {}
+    };
+    g.document = {
+      documentElement: { setAttribute: () => {} },
+      body: { setAttribute: () => {} },
+      querySelector: (sel: string) =>
+        sel === 'meta[name="curriculum-preview-routes"]'
+          ? {
+              getAttribute: (attr: string) => (attr === 'data-server' ? '/' : attr === 'data-flow' ? '/flow/' : null)
+            }
+          : null
+    };
+
+    lockProductionApplicationIdentity('curriculum_server');
+    setActiveApplication('curriculum_flow');
+    setActiveApplication('curriculum_flow', undefined, { hash: '#/teachers-suite-auth' });
+
+    lockProductionApplicationIdentity('curriculum_flow');
+    setActiveApplication('curriculum_server');
+
+    assert.deepEqual(assigned, ['/flow/', '/flow/#/teachers-suite-auth', '/']);
+  } finally {
+    g.window = prevWindow;
+    g.document = prevDoc;
+    globalThis.__CURRICULUM_APP_IDENTITY__ = prevIdentity;
+  }
 
   // Curriculum Flow landing page exposes Independent Teachers Suite auth entry points without leaking banned jargon
   assert.match(flowHtml, /Independent Teachers Suite Sign In/);

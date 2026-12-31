@@ -475,7 +475,7 @@ CURRICULUM SERVER is the authoritative source of tenant feature entitlements. CU
 ## 17. DOMAIN REGISTRAR AND DNS
 
 Preserve and strengthen the existing domain registrar and DNS management functionality:
-- platform subdomains (`*.curriculumflow.com`, `*.curriculumserver.ng`)
+- platform subdomains (`*.curriculumflow.com.ng`, `*.curriculumserver.com.ng`)
 - official NiRA educational domain registration (`.sch.ng`, `.edu.ng`, `.ng`)
 - connect existing custom domains
 - configure DNS records (A, CNAME, TXT, MX, NS)

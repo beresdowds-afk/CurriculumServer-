@@ -45,14 +45,46 @@ async function main(): Promise<void> {
   const credentialProvider = new ImpersonatedGeminiCredentialProvider();
   const providerAdapter = new GeminiProviderAdapter({ credentialProvider, env });
 
+  // Negative security guard: confirm production mode NEVER accepts GEMINI_API_KEY without impersonation
+  const negativeApiKeyCheck = await credentialProvider.verifyProductionAuthChain({
+    NODE_ENV: 'production',
+    K_SERVICE: 'unified-backend',
+    GEMINI_API_KEY: 'negative-guard-prohibited-prod-key'
+  });
+  const apiKeyRejectedInProduction =
+    !negativeApiKeyCheck.verified &&
+    negativeApiKeyCheck.failureCategory === 'production_impersonation_required';
+
   const probe = await providerAdapter.probeHealth({
     liveInferenceProbe: liveInference
   });
+
+  const tokenExpiresAtMs = probe.authVerification.tokenExpiresAt
+    ? Date.parse(probe.authVerification.tokenExpiresAt)
+    : null;
+  const remainingTtlSeconds =
+    tokenExpiresAtMs !== null ? Math.round((tokenExpiresAtMs - Date.now()) / 1000) : null;
+  const shortLivedTokenVerified =
+    remainingTtlSeconds !== null && remainingTtlSeconds > 0 && remainingTtlSeconds <= 3660;
+  const identityChainVerified =
+    probe.authVerification.sourceServiceAccount ===
+      probe.authVerification.expectedSourceServiceAccount &&
+    probe.authVerification.targetServiceAccount === CANONICAL_IMPERSONATED_GEMINI_SA;
+
+  const overallPassed =
+    probe.healthy && apiKeyRejectedInProduction && shortLivedTokenVerified && identityChainVerified;
 
   const report = {
     check: 'VERTEX_AI_PRODUCTION_IMPERSONATION_ACCEPTANCE',
     executedAt: new Date().toISOString(),
     liveInferenceRequested: liveInference,
+    overallPassed,
+    assertions: {
+      apiKeyRejectedInProduction,
+      identityChainVerified,
+      shortLivedTokenVerified,
+      remainingTtlSeconds
+    },
     diagnostics,
     probeResult: {
       healthy: probe.healthy,
@@ -77,7 +109,7 @@ async function main(): Promise<void> {
 
   console.log(JSON.stringify(report, null, 2));
 
-  if (!probe.healthy) {
+  if (!overallPassed) {
     process.exitCode = 1;
   }
 }

@@ -1156,7 +1156,7 @@ export function createCommercialRouter(
       const tenantId = String(req.body?.tenantId || actor.tenantId || '');
       const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
       const callbackUrl =
-        String(req.body?.callbackUrl || process.env.BILLING_PAYMENTS_RETURN_URL || 'https://app.curriculumflow.com/billing/return');
+        String(req.body?.callbackUrl || process.env.BILLING_PAYMENTS_RETURN_URL || 'https://app.curriculumflow.com.ng/billing/return');
       const initialized = await getBilling().initializePayment({
         tenantId,
         obligationId: String(req.body?.obligationId || ''),

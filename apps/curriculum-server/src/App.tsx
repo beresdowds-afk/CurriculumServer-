@@ -570,6 +570,10 @@ export const CurriculumServerApp: React.FC = () => {
     setActiveApplication('curriculum_flow');
   };
 
+  const handleExploreTeachersSuiteAuth = () => {
+    setActiveApplication('curriculum_flow', undefined, { hash: '#/teachers-suite-auth' });
+  };
+
   const handleSwitchToFlow = async () => {
     if (adminSession?.authenticated && adminSession.administrator?.canAccessCurriculumFlow) {
       const isProdServerHost =
@@ -653,6 +657,7 @@ export const CurriculumServerApp: React.FC = () => {
             setIsUniversalWizardOpen(true);
           }}
           onExploreFlow={handleExploreFlowPublicHome}
+          onExploreTeachersSuite={handleExploreTeachersSuiteAuth}
           onOpenControlPlaneLogin={() => handleOpenControlPlaneTab('platform_overview')}
           onOpenCustomerPortalLogin={handleOpenCustomerSelfService}
           onNavigateToConsole={() => handleOpenControlPlaneTab('platform_overview')}

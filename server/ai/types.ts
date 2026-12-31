@@ -324,9 +324,14 @@ export interface AiGatewayStore {
   ): Promise<SchoolAiBudgetConfigRecord | null>;
   getTenantMonthlyTokenUsage?(
     tenantId: string,
-    applicationInstanceId: string,
+    applicationInstanceId?: string | null,
     billingPeriodUtc?: string
   ): Promise<number>;
+  getTenantMonthlyCostSummary?(
+    tenantId: string,
+    applicationInstanceId?: string | null,
+    billingPeriodUtc?: string
+  ): Promise<{ estimatedCostUsd: number; verifiedProviderCostUsd: number | null }>;
   reserveQuota?(input: ReserveAiQuotaInput): Promise<AiQuotaReservationResult>;
   settleQuotaReservation?(input: SettleAiQuotaInput): Promise<void>;
   releaseQuotaReservation?(input: ReleaseAiQuotaInput): Promise<void>;

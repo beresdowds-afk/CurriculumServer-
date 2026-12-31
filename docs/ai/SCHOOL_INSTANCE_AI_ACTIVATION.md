@@ -1,7 +1,7 @@
 # School Instance AI Activation & Lifecycle Guide
 
-**Implementation:** `server/ai/schoolAiActivationService.ts`, `server/ai/advisorAndAdminRoutes.ts`
-**Database Tables:** `production.tenant_ai_entitlements`, `production.school_ai_configurations`, `production.school_ai_activation_events` (Migration `098`)
+**Implementation:** `server/ai/schoolAiActivationService.ts`, `server/ai/advisorAndAdminService.ts`, `server/ai/advisorAndAdminRoutes.ts`
+**Database Tables:** `production.tenant_ai_entitlements`, `production.school_ai_configurations`, `production.school_ai_activation_events` (Migrations `098` & `112`)
 
 ---
 
@@ -31,19 +31,26 @@ Provisioned school instances NEVER receive platform Gemini credentials or direct
 
 ---
 
-## 4. Lifecycle State Transitions
+## 4. Lifecycle State Transitions & Commercial Governance
+
+All endpoints are mounted under `/api/v1/platform/ai/schools/:tenantId/instances/:instanceId/`:
 
 | Action | Method / Endpoint | Required Inputs | Immediate Gateway Effect |
 | :--- | :--- | :--- | :--- |
-| **Activate** | `activateSchoolInstanceAi` / `POST /api/platform/ai/schools/activate` | `tenantId`, `applicationInstanceId`, `schoolId`, `authorizedMonthlyTokenCap`, optional `idempotencyKey` | Creates/updates active entitlement (`status='active'`, `activation_status='active'`) and `school_ai_configurations` (`activation_state='active'`). |
-| **Suspend** | `suspendSchoolInstanceAi` / `POST /api/platform/ai/schools/suspend` | `tenantId`, `applicationInstanceId`, non-empty `reason` | Sets entitlement `status='suspended'`, `activation_status='suspended'` and school config `activation_state='suspended'`. Gateway immediately blocks requests with `403 ENTITLEMENT_DENIED`. |
-| **Restore** | `restoreSchoolInstanceAi` / `POST /api/platform/ai/schools/restore` | `tenantId`, `applicationInstanceId`, `reason`, mandatory `approvalReference` | Re-verifies provisioned instance and active commercial subscription before restoring `active` state. Rejects restoration if `approvalReference` is empty or subscription is still inactive. |
-| **Revoke** | `revokeSchoolInstanceAi` / `POST /api/platform/ai/schools/revoke` | `tenantId`, `applicationInstanceId`, non-empty `reason` | Permanently marks entitlement and school config `revoked`. Requires full re-activation workflow under a new verified subscription to re-enable. |
+| **Activate** | `activateSchoolInstanceAi` / `POST .../activate` | `schoolId`, `authorizedMonthlyTokenCap`, optional `idempotencyKey`, `allowedCapabilities`, `allowedModels` | Creates/updates active entitlement (`status='active'`, `activation_status='active'`) and `school_ai_configurations` (`activation_state='active'`). |
+| **Inspect Status** | `getSchoolAiStatus` / `GET .../status` | `tenantId`, `instanceId` | Returns current entitlement, `school_ai_configurations` snapshot, commercial cap, and recent activation lifecycle events. |
+| **Update Commercial Cap** | `updateSchoolCommercialTokenCap` / `PUT .../commercial-cap` | `authorizedMonthlyTokenCap` (`> 0`), non-empty `reason` | Updates `commercial_monthly_token_cap` & `authorized_commercial_token_cap`, clamps `monthly_token_budget` if higher, and logs `school_commercial_cap_updated`. |
+| **Reconcile Subscription** | `reconcileCommercialSubscriptionStatus` / `POST .../reconcile-subscription` | `subscriptionStatus` (`active`/`grace_period`/`suspended`/`expired`/`cancelled`/`revoked`), non-empty `reason` | Immediately suspends AI on `suspended`/`expired`, revokes AI on `cancelled`/`revoked`, and updates `commercial_subscription_status` on `active`/`grace_period` without bypassing explicit restoration approval for suspended instances. |
+| **Suspend** | `suspendSchoolInstanceAi` / `POST .../suspend` | non-empty `reason` | Sets entitlement `status='suspended'`, `activation_status='suspended'` and school config `activation_state='suspended'`. Gateway immediately blocks requests with `403 ENTITLEMENT_DENIED`. |
+| **Restore** | `restoreSchoolInstanceAi` / `POST .../restore` | `reason`, mandatory `approvalReference` | Re-verifies provisioned instance and active commercial subscription before restoring `active` state. Rejects restoration if `approvalReference` is empty or subscription is still inactive. |
+| **Revoke** | `revokeSchoolInstanceAi` / `POST .../revoke` | non-empty `reason` | Permanently marks entitlement and school config `revoked`. Requires full re-activation workflow under a new verified subscription to re-enable. |
 
 ---
 
 ## 5. School Administrator Self-Service Boundaries
 
-Once activated, authorized school administrators (`school_admin`) may configure school-local preferences (`curriculumStandard`, `defaultModelTier`, `softCapPercent`, `requireTeacherReviewForLessonDrafts`, `enableStudentPolicyTutor`, `requireParentConsentForMinorTutoring`, and `monthlyTokenBudget`), subject to two hard invariants:
-1. School admins CANNOT activate, restore, or bypass a platform suspension/revocation.
+Once activated, authorized school administrators (`school_admin`) may configure school-local preferences (`curriculumStandard`, `defaultModelTier`, `softCapPercent`, `requireTeacherReviewForLessonDrafts`, `enableStudentPolicyTutor`, `requireParentConsentForMinorTutoring`, and `monthlyTokenBudget`), subject to hard invariants:
+1. School admins CANNOT activate, restore, or mutate configuration while `activation_state` is `'suspended'` or `'revoked'` (`403 ENTITLEMENT_DENIED`).
 2. School admins CANNOT raise `monthlyTokenBudget` above `authorized_commercial_token_cap` (or the active entitlement's commercial ceiling); attempting to do so returns `403 FORBIDDEN`.
+3. `softCapPercent` is validated strictly within `[50, 99]`, `curriculumStandard` within `['NERDC', 'WAEC', 'NECO', 'BECE']`, and `defaultModelTier` within `['fast', 'standard', 'reasoning']` (`400 VALIDATION_ERROR`).
+4. Both `executeAdvisorChat` and `executeStudentTutor` enforce `schoolConfig.activationState === 'active'` before invoking the Central AI Gateway.

@@ -2501,7 +2501,7 @@ export interface TenantSchoolApp {
   publishableKey: string; // e.g. "cf_pub_live_7c4d..."
   schoolName: string;
   schoolSlug: string; // e.g. "kings-college-lagos"
-  subdomain: string; // e.g. "kingscollege.curriculumflow.com"
+  subdomain: string; // e.g. "kingscollege.curriculumflow.com.ng"
   customDomain?: string; // e.g. "portal.kingscollege.edu.ng"
   customDomainStatus?: 'verified_active' | 'dns_pending' | 'ssl_provisioning' | 'unconfigured';
   locationState: string; // e.g. "Lagos State"

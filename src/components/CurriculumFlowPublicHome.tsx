@@ -527,12 +527,12 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                 alt="Teacher guiding students on a classroom tablet with Curriculum Flow"
                 referrerPolicy="no-referrer"
                 onError={() => setHeroImageError(true)}
-                className="h-full w-full object-cover object-center opacity-55 lg:object-[56%_28%]"
+                className="h-full w-full object-cover object-center opacity-85 lg:object-[56%_28%]"
               />
             )}
-            {/* Smooth multi-directional dark-emerald scrims keeping left copy and right login card crisp */}
-            <div className="absolute inset-0 bg-gradient-to-r from-[#020b14] via-[#021219]/82 to-[#021716]/80" />
-            <div className="absolute inset-0 bg-gradient-to-b from-[#020b14]/70 via-transparent to-[#021417]/95" />
+            {/* Smooth multi-directional dark-emerald scrims keeping left copy and right login card crisp while letting the center classroom photograph shine through */}
+            <div className="absolute inset-0 bg-gradient-to-r from-[#020b14]/92 via-[#021219]/35 to-[#021716]/65" />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#020b14]/45 via-transparent to-[#021417]/80" />
             <div
               className="absolute -right-24 top-0 h-[460px] w-[460px] rounded-full opacity-35 blur-3xl"
               style={{ background: 'radial-gradient(circle, rgba(31,227,116,0.45) 0%, transparent 70%)' }}

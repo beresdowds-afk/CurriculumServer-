@@ -40,6 +40,7 @@ export class CsIimeLedgerError extends Error {
     public readonly code:
       | 'IMMUTABLE_PLAN_VIOLATION'
       | 'LEASE_CONFLICT'
+      | 'STATE_TRANSITION_CONFLICT'
       | 'NOT_FOUND'
       | 'DUPLICATE_IDEMPOTENCY_KEY'
       | 'CONTROL_PLANE_AUTH_REQUIRED'
@@ -95,6 +96,23 @@ export interface CsIimeAuditEventInput {
   details?: Record<string, unknown>;
 }
 
+export interface TransitionGitHubWorkflowRunInput {
+  readonly dispatchId: string;
+  readonly expectedStatuses: readonly CsIimeGitHubWorkflowRunRecord['status'][];
+  /**
+   * When true, enforces that the dispatch has not yet been claimed (`claimed_by_run_id IS NULL`)
+   * atomically inside the conditional update.
+   */
+  readonly requireUnclaimed?: boolean;
+  readonly nextRecord: CsIimeGitHubWorkflowRunRecord;
+}
+
+export interface TransitionGitHubWorkflowRunResult {
+  readonly transitioned: boolean;
+  /** The updated record when transitioned=true, or the current observed record (or null if missing) when transitioned=false. */
+  readonly record: CsIimeGitHubWorkflowRunRecord | null;
+}
+
 export interface CsIimeLedgerStore {
   readonly storageBackend: 'postgresql' | 'in_memory';
 
@@ -140,9 +158,13 @@ export interface CsIimeLedgerStore {
   getExecutionContract(contractId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract | null>;
   getExecutionContractByHash(contractHash: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract | null>;
 
-  // Migration 059: GitHub Actions Governed Workflow Runs
+  // Migration 059 & 111: Cloud Build / Legacy Governed Workflow Runs
   saveGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord>;
   updateGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord>;
+  transitionGitHubWorkflowRun(
+    input: TransitionGitHubWorkflowRunInput,
+    principal?: VerifiedTenantPrincipal
+  ): Promise<TransitionGitHubWorkflowRunResult>;
   getGitHubWorkflowRun(dispatchId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord | null>;
   listGitHubWorkflowRuns(filter?: { executionId?: string; contractId?: string }, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord[]>;
 
@@ -486,6 +508,24 @@ export class InMemoryCsIimeLedgerStore implements CsIimeLedgerStore {
     }
     this.githubRuns.set(record.dispatchId, structuredClone(record));
     return structuredClone(record);
+  }
+
+  async transitionGitHubWorkflowRun(
+    input: TransitionGitHubWorkflowRunInput
+  ): Promise<TransitionGitHubWorkflowRunResult> {
+    const current = this.githubRuns.get(input.dispatchId);
+    if (!current) {
+      return { transitioned: false, record: null };
+    }
+    if (!input.expectedStatuses.includes(current.status)) {
+      return { transitioned: false, record: structuredClone(current) };
+    }
+    if (input.requireUnclaimed && current.claimedByRunId) {
+      return { transitioned: false, record: structuredClone(current) };
+    }
+    const next = structuredClone(input.nextRecord);
+    this.githubRuns.set(input.dispatchId, next);
+    return { transitioned: true, record: structuredClone(next) };
   }
 
   async getGitHubWorkflowRun(dispatchId: string): Promise<CsIimeGitHubWorkflowRunRecord | null> {
@@ -1441,6 +1481,64 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
   }
 
   private mapGitHubRun(row: Record<string, unknown>): CsIimeGitHubWorkflowRunRecord {
+    const evidenceSummary = (row.evidence_summary as Record<string, unknown> | null) ?? null;
+    const legacyRunId = row.github_run_id ? String(row.github_run_id) : null;
+    const legacyRunUrl = row.github_run_url ? String(row.github_run_url) : null;
+    const cloudBuildBuildId = row.cloud_build_build_id
+      ? String(row.cloud_build_build_id)
+      : legacyRunId;
+    const cloudBuildLogUrl = row.cloud_build_log_url
+      ? String(row.cloud_build_log_url)
+      : legacyRunUrl;
+    const cloudBuildOperationName = row.cloud_build_operation_name
+      ? String(row.cloud_build_operation_name)
+      : typeof evidenceSummary?.cloudBuildOperationName === 'string'
+        ? evidenceSummary.cloudBuildOperationName
+        : null;
+    const cloudBuildProjectId = row.cloud_build_project_id
+      ? String(row.cloud_build_project_id)
+      : typeof evidenceSummary?.cloudBuildProjectId === 'string'
+        ? evidenceSummary.cloudBuildProjectId
+        : null;
+    const cloudBuildRegion = row.cloud_build_region
+      ? String(row.cloud_build_region)
+      : typeof evidenceSummary?.cloudBuildRegion === 'string'
+        ? evidenceSummary.cloudBuildRegion
+        : null;
+    const cloudBuildTriggerName = row.cloud_build_trigger_name
+      ? String(row.cloud_build_trigger_name)
+      : typeof evidenceSummary?.cloudBuildTriggerName === 'string'
+        ? evidenceSummary.cloudBuildTriggerName
+        : null;
+    const cloudBuildConfigFile = row.cloud_build_config_file
+      ? String(row.cloud_build_config_file)
+      : typeof evidenceSummary?.cloudBuildConfigFile === 'string'
+        ? evidenceSummary.cloudBuildConfigFile
+        : String(row.workflow_file);
+    const cloudBuildStatus = (row.cloud_build_status
+      ? String(row.cloud_build_status)
+      : typeof evidenceSummary?.cloudBuildStatus === 'string'
+        ? evidenceSummary.cloudBuildStatus
+        : row.status === 'GITHUB_APPROVAL_PENDING'
+          ? 'CLOUD_BUILD_APPROVAL_PENDING'
+          : String(row.status)) as CsIimeGitHubWorkflowRunRecord['cloudBuildStatus'];
+    const auditCorrelationId = row.audit_correlation_id
+      ? String(row.audit_correlation_id)
+      : typeof evidenceSummary?.auditCorrelationId === 'string'
+        ? evidenceSummary.auditCorrelationId
+        : null;
+    const callingServiceIdentity = row.calling_service_identity
+      ? String(row.calling_service_identity)
+      : typeof evidenceSummary?.callingServiceIdentity === 'string'
+        ? evidenceSummary.callingServiceIdentity
+        : null;
+    const submissionAmbiguous =
+      typeof row.submission_ambiguous === 'boolean'
+        ? row.submission_ambiguous
+        : Boolean(evidenceSummary?.submissionAmbiguous);
+    const executionContractEnvelope =
+      (evidenceSummary?.executionContractEnvelope as CsIimeGitHubWorkflowRunRecord['executionContractEnvelope']) ?? null;
+
     return {
       dispatchId: String(row.dispatch_id),
       executionId: String(row.execution_id),
@@ -1451,16 +1549,17 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       ref: String(row.git_ref),
       targetEnvironment: row.target_environment as CsIimeGitHubWorkflowRunRecord['targetEnvironment'],
       githubEnvironment: String(row.github_environment),
-      githubRunId: row.github_run_id ? String(row.github_run_id) : null,
-      githubRunUrl: row.github_run_url ? String(row.github_run_url) : null,
+      githubRunId: legacyRunId ?? cloudBuildBuildId,
+      githubRunUrl: legacyRunUrl ?? cloudBuildLogUrl,
       piamApprovalId: String(row.piam_approval_id),
       piamVerified: Boolean(row.piam_verified),
       githubEnvironmentApproved: Boolean(row.github_environment_approved),
       approvedByEnvironmentReviewer: row.approved_by_environment_reviewer ? String(row.approved_by_environment_reviewer) : null,
       status: row.status as CsIimeGitHubWorkflowRunRecord['status'],
+      cloudBuildStatus,
       evidenceHash: row.evidence_hash ? String(row.evidence_hash).trim() : null,
       evidenceVerified: Boolean(row.evidence_verified),
-      evidenceSummary: (row.evidence_summary as Record<string, unknown>) ?? null,
+      evidenceSummary,
       failureReason: row.failure_reason ? String(row.failure_reason) : null,
       dispatchedBy: String(row.dispatched_by),
       dispatchedAt: toIso(row.dispatched_at),
@@ -1468,11 +1567,64 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       claimedAt: row.claimed_at ? toIso(row.claimed_at) : null,
       claimTokenHash: row.claim_token_hash ? String(row.claim_token_hash).trim() : null,
       completedAt: row.completed_at ? toIso(row.completed_at) : null,
-      updatedAt: toIso(row.updated_at)
+      updatedAt: toIso(row.updated_at),
+      executionPlatform: (row.execution_platform ? String(row.execution_platform) : 'GOOGLE_CLOUD_BUILD') as 'GOOGLE_CLOUD_BUILD',
+      cloudBuildProjectId,
+      cloudBuildRegion,
+      cloudBuildTriggerName,
+      cloudBuildConfigFile,
+      cloudBuildOperationName,
+      cloudBuildBuildId,
+      cloudBuildLogUrl,
+      auditCorrelationId,
+      callingServiceIdentity,
+      submissionAmbiguous,
+      executionContractEnvelope
     };
   }
 
+  private buildGitHubRunUpdateParams(record: CsIimeGitHubWorkflowRunRecord): unknown[] {
+    const buildId = record.cloudBuildBuildId ?? record.githubRunId ?? null;
+    const logUrl = record.cloudBuildLogUrl ?? record.githubRunUrl ?? null;
+    const cloudBuildStatus =
+      record.cloudBuildStatus ??
+      (record.status === 'GITHUB_APPROVAL_PENDING' ? 'CLOUD_BUILD_APPROVAL_PENDING' : record.status);
+    return [
+      record.dispatchId,
+      record.githubRunId ?? buildId,
+      record.githubRunUrl ?? logUrl,
+      record.githubEnvironmentApproved,
+      record.approvedByEnvironmentReviewer,
+      record.status,
+      record.evidenceHash,
+      record.evidenceVerified,
+      record.evidenceSummary ? JSON.stringify(record.evidenceSummary) : null,
+      record.failureReason,
+      record.claimedByRunId ?? null,
+      record.claimedAt ?? null,
+      record.claimTokenHash ?? null,
+      record.completedAt,
+      record.executionPlatform ?? 'GOOGLE_CLOUD_BUILD',
+      record.cloudBuildProjectId ?? null,
+      record.cloudBuildRegion ?? null,
+      record.cloudBuildTriggerName ?? null,
+      record.cloudBuildConfigFile ?? record.workflowFile ?? null,
+      record.cloudBuildOperationName ?? null,
+      buildId,
+      logUrl,
+      cloudBuildStatus,
+      record.auditCorrelationId ?? null,
+      record.callingServiceIdentity ?? null,
+      Boolean(record.submissionAmbiguous)
+    ];
+  }
+
   async saveGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord> {
+    const buildId = record.cloudBuildBuildId ?? record.githubRunId ?? null;
+    const logUrl = record.cloudBuildLogUrl ?? record.githubRunUrl ?? null;
+    const cloudBuildStatus =
+      record.cloudBuildStatus ??
+      (record.status === 'GITHUB_APPROVAL_PENDING' ? 'CLOUD_BUILD_APPROVAL_PENDING' : record.status);
     return this.runControlPlane(principal, async client => {
       const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_github_workflow_runs (
@@ -1481,19 +1633,38 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
            piam_approval_id, piam_verified, github_environment_approved, approved_by_environment_reviewer,
            status, evidence_hash, evidence_verified, evidence_summary, failure_reason,
            dispatched_by, dispatched_at, claimed_by_run_id, claimed_at, claim_token_hash,
-           completed_at, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23,$24,$25,$26,$27)
+           completed_at, updated_at,
+           execution_platform, cloud_build_project_id, cloud_build_region,
+           cloud_build_trigger_name, cloud_build_config_file, cloud_build_operation_name,
+           cloud_build_build_id, cloud_build_log_url, cloud_build_status,
+           audit_correlation_id, calling_service_identity, submission_ambiguous
+         ) VALUES (
+           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,
+           $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39
+         )
          RETURNING *`,
         [
           record.dispatchId, record.executionId, record.contractId, record.contractHash,
           record.workflowFile, record.repository, record.ref, record.targetEnvironment,
-          record.githubEnvironment, record.githubRunId, record.githubRunUrl,
+          record.githubEnvironment, record.githubRunId ?? buildId, record.githubRunUrl ?? logUrl,
           record.piamApprovalId, record.piamVerified, record.githubEnvironmentApproved,
           record.approvedByEnvironmentReviewer, record.status, record.evidenceHash,
           record.evidenceVerified, record.evidenceSummary ? JSON.stringify(record.evidenceSummary) : null,
           record.failureReason, record.dispatchedBy, record.dispatchedAt,
           record.claimedByRunId ?? null, record.claimedAt ?? null, record.claimTokenHash ?? null,
-          record.completedAt, record.updatedAt
+          record.completedAt, record.updatedAt,
+          record.executionPlatform ?? 'GOOGLE_CLOUD_BUILD',
+          record.cloudBuildProjectId ?? null,
+          record.cloudBuildRegion ?? null,
+          record.cloudBuildTriggerName ?? null,
+          record.cloudBuildConfigFile ?? record.workflowFile ?? null,
+          record.cloudBuildOperationName ?? null,
+          buildId,
+          logUrl,
+          cloudBuildStatus,
+          record.auditCorrelationId ?? null,
+          record.callingServiceIdentity ?? null,
+          Boolean(record.submissionAmbiguous)
         ]
       );
       return this.mapGitHubRun(res.rows[0]);
@@ -1517,21 +1688,84 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
              claimed_at = $12,
              claim_token_hash = $13,
              completed_at = $14,
+             execution_platform = $15,
+             cloud_build_project_id = $16,
+             cloud_build_region = $17,
+             cloud_build_trigger_name = $18,
+             cloud_build_config_file = $19,
+             cloud_build_operation_name = $20,
+             cloud_build_build_id = $21,
+             cloud_build_log_url = $22,
+             cloud_build_status = $23,
+             audit_correlation_id = $24,
+             calling_service_identity = $25,
+             submission_ambiguous = $26,
              updated_at = now()
          WHERE dispatch_id = $1
          RETURNING *`,
-        [
-          record.dispatchId, record.githubRunId, record.githubRunUrl, record.githubEnvironmentApproved,
-          record.approvedByEnvironmentReviewer, record.status, record.evidenceHash,
-          record.evidenceVerified, record.evidenceSummary ? JSON.stringify(record.evidenceSummary) : null,
-          record.failureReason, record.claimedByRunId ?? null, record.claimedAt ?? null,
-          record.claimTokenHash ?? null, record.completedAt
-        ]
+        this.buildGitHubRunUpdateParams(record)
       );
       if (!res.rows[0]) {
         throw new CsIimeLedgerError('NOT_FOUND', `GitHub workflow run '${record.dispatchId}' not found.`, 404);
       }
       return this.mapGitHubRun(res.rows[0]);
+    });
+  }
+
+  async transitionGitHubWorkflowRun(
+    input: TransitionGitHubWorkflowRunInput,
+    principal?: VerifiedTenantPrincipal
+  ): Promise<TransitionGitHubWorkflowRunResult> {
+    return this.runControlPlane(principal, async client => {
+      const baseParams = this.buildGitHubRunUpdateParams({
+        ...input.nextRecord,
+        dispatchId: input.dispatchId
+      });
+      const res = await client.query<Record<string, unknown>>(
+        `UPDATE control_plane.cs_iime_github_workflow_runs
+         SET github_run_id = $2,
+             github_run_url = $3,
+             github_environment_approved = $4,
+             approved_by_environment_reviewer = $5,
+             status = $6,
+             evidence_hash = $7,
+             evidence_verified = $8,
+             evidence_summary = $9::jsonb,
+             failure_reason = $10,
+             claimed_by_run_id = $11,
+             claimed_at = $12,
+             claim_token_hash = $13,
+             completed_at = $14,
+             execution_platform = $15,
+             cloud_build_project_id = $16,
+             cloud_build_region = $17,
+             cloud_build_trigger_name = $18,
+             cloud_build_config_file = $19,
+             cloud_build_operation_name = $20,
+             cloud_build_build_id = $21,
+             cloud_build_log_url = $22,
+             cloud_build_status = $23,
+             audit_correlation_id = $24,
+             calling_service_identity = $25,
+             submission_ambiguous = $26,
+             updated_at = now()
+         WHERE dispatch_id = $1
+           AND status = ANY($27::text[])
+           AND ($28::boolean = FALSE OR claimed_by_run_id IS NULL)
+         RETURNING *`,
+        [...baseParams, [...input.expectedStatuses], Boolean(input.requireUnclaimed)]
+      );
+      if (res.rows[0]) {
+        return { transitioned: true, record: this.mapGitHubRun(res.rows[0]) };
+      }
+      const existingRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM control_plane.cs_iime_github_workflow_runs WHERE dispatch_id = $1`,
+        [input.dispatchId]
+      );
+      return {
+        transitioned: false,
+        record: existingRes.rows[0] ? this.mapGitHubRun(existingRes.rows[0]) : null
+      };
     });
   }
 

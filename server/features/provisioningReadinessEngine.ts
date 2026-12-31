@@ -13,6 +13,7 @@ import type {
   SevenFeatureReadinessReportEntry,
   SevenRemediatedFeatureId
 } from '../../packages/shared-types/src/provisioningReadiness';
+import { isRetiredLegacyFinanceFeatureId } from '../../packages/shared-types/src/provisioningReadiness';
 import {
   ALL_REMEDIATED_FEATURE_TEMPLATES,
   getRemediatedFeatureTemplate
@@ -53,7 +54,7 @@ import type {
 } from '../../packages/shared-types/src/hrManagement';
 
 const CAPABILITY_BY_FEATURE: Readonly<Record<RemediatedFeatureId, string[]>> = {
-  feat_bursary_billing: [
+  school_finance: [
     'school_finance_fee_policies',
     'school_finance_settlement_account_requests',
     'school_finance_accounting',
@@ -71,11 +72,27 @@ const CAPABILITY_BY_FEATURE: Readonly<Record<RemediatedFeatureId, string[]>> = {
   feat_hr_management: ['hr_management_public_portal', 'hr_management_school_suite']
 };
 
+export interface ExecutedTestEvidenceRecord {
+  passed: boolean;
+  executedAt?: string;
+  runner?: string;
+}
+
 export interface EvaluateReadinessOptions {
   pool?: DatabasePool;
   env?: NodeJS.ProcessEnv;
   environment?: 'ci' | 'staging' | 'production' | 'local';
   workspaceRoot?: string;
+  /**
+   * Optional real test execution evidence keyed by test file path.
+   * When supplied, acceptance readiness verifies every declared suite actually executed and passed.
+   */
+  executedTestEvidence?: Readonly<Record<string, ExecutedTestEvidenceRecord>>;
+  /**
+   * Per-school verified online payment runtime attestation (from F20PaymentProvisioningBridge / SCME).
+   * Env var presence alone NEVER certifies per-school online payment readiness for F20 school_finance.
+   */
+  schoolPaymentRuntimeVerified?: boolean;
 }
 
 function makeEvidence(
@@ -129,7 +146,9 @@ export function resolveFeatureDependencyGraph(
     const tpl = getRemediatedFeatureTemplate(fid);
     if (tpl) return tpl.dependencies;
     const reg = INITIAL_REGISTERED_FEATURES.find(f => f.featureId === fid);
-    return reg?.dependencies ?? [];
+    if (reg) return reg.dependencies;
+    const canonical = getCanonicalFeatureDefinition(fid as CanonicalFeatureOrFoundationId);
+    return canonical?.dependencies ?? [];
   };
 
   const getConflicts = (fid: string): readonly string[] => {
@@ -143,7 +162,8 @@ export function resolveFeatureDependencyGraph(
     Boolean(
       (options?.customDependencyMap && fid in options.customDependencyMap) ||
       getRemediatedFeatureTemplate(fid) ||
-      INITIAL_REGISTERED_FEATURES.some(f => f.featureId === fid)
+      INITIAL_REGISTERED_FEATURES.some(f => f.featureId === fid) ||
+      getCanonicalFeatureDefinition(fid as CanonicalFeatureOrFoundationId)
     );
 
   // 1. Validate requested features exist & gather full closure with cycle detection
@@ -235,6 +255,34 @@ export async function evaluateAuthoritativeFeatureReadiness(
   const root = options.workspaceRoot || process.cwd();
   const env = options.env || process.env;
   const environment = options.environment || (env.NODE_ENV === 'production' ? 'production' : 'ci');
+
+  if (isRetiredLegacyFinanceFeatureId(featureId)) {
+    const reason = `Legacy feature '${featureId}' is retired and consolidated into canonical F20 'school_finance' (school-finance-v1@2.1.0). Independent provisioning is prohibited; use LegacyF11ToF20MigrationService for pre-existing instances.`;
+    return {
+      featureId,
+      name: `${featureId} (RETIRED -> F20 school_finance)`,
+      ownership: 'curriculum_flow',
+      templateId: null,
+      templateVersion: null,
+      readinessStatus: 'BLOCKED',
+      codeImplemented: false,
+      automatedAcceptanceVerified: false,
+      productionInfraConfigured: false,
+      liveExternalIntegrationVerified: false,
+      independentlyProvisionable: false,
+      dimensions: [{
+        dimension: 'registration',
+        status: 'blocked',
+        blockingReasons: [reason],
+        evidence: [makeEvidence(featureId, 'registration', 'registry_audit', 'failed', reason, environment, '2.1.0')]
+      }],
+      blockingReasons: [reason],
+      optionalCapabilitiesStatus: [],
+      resolvedDependencies: [],
+      evaluatedAt: new Date().toISOString()
+    };
+  }
+
   const template: ProvisionableFeatureTemplate<unknown> | undefined = getRemediatedFeatureTemplate(featureId);
   const registryEntry = INITIAL_REGISTERED_FEATURES.find(f => f.featureId === featureId);
 
@@ -450,8 +498,16 @@ export async function evaluateAuthoritativeFeatureReadiness(
   let hasOptionalUnconfigured = false;
   const extBlocking: string[] = [];
   for (const ext of extRequirements) {
-    const anyConfigured = ext.requiredEnvVars.some(v => Boolean(env[v]?.trim()));
-    if (!anyConfigured) {
+    const isPerSchoolPaymentRuntime =
+      featureId === 'school_finance' &&
+      (ext.integrationId.includes('payment') || ext.integrationId.includes('psp') || ext.integrationId.includes('scme'));
+
+    // For F20 school_finance online payments, env var presence alone NEVER proves per-school runtime readiness.
+    const verified = isPerSchoolPaymentRuntime
+      ? options.schoolPaymentRuntimeVerified === true
+      : ext.requiredEnvVars.some(v => Boolean(env[v]?.trim()));
+
+    if (!verified) {
       if (ext.requiredForCoreProvisioning) {
         coreBlockedByExternal = true;
         extBlocking.push(`Required external integration '${ext.label}' is unconfigured.`);
@@ -463,13 +519,17 @@ export async function evaluateAuthoritativeFeatureReadiness(
       optionalCapabilitiesStatus.push({
         capability: ext.integrationId,
         available: false,
-        reason: ext.failClosedBehavior
+        reason: isPerSchoolPaymentRuntime
+          ? 'Per-school SCME credentials and verified payment runtime status are required for online checkout; core F20 manual accounting remains operational.'
+          : ext.failClosedBehavior
       });
     } else {
       optionalCapabilitiesStatus.push({
         capability: ext.integrationId,
         available: true,
-        reason: `${ext.label} environment configuration detected.`
+        reason: isPerSchoolPaymentRuntime
+          ? 'Per-school SCME credentials and verified payment runtime provisioning attested.'
+          : `${ext.label} environment configuration detected.`
       });
     }
   }
@@ -488,7 +548,10 @@ export async function evaluateAuthoritativeFeatureReadiness(
       extRequirements.length === 0
         ? 'No external third-party provider credentials required.'
         : `Evaluated ${extRequirements.length} external integration(s); liveExternalVerified=${liveExternalVerified}.`,
-      environment, version
+      environment, version,
+      featureId === 'school_finance'
+        ? { envPresenceBypassDisabled: true, schoolPaymentRuntimeVerified: options.schoolPaymentRuntimeVerified === true }
+        : undefined
     )]
   });
 
@@ -521,14 +584,23 @@ export async function evaluateAuthoritativeFeatureReadiness(
   // Dimension 10: Acceptance Tests
   const acceptanceBlocking: string[] = [];
   const declaredTests = template?.acceptanceTests || [];
+  let allExecutedAndPassed = false;
   if (declaredTests.length === 0) {
     acceptanceBlocking.push('No acceptance test suites declared.');
   } else {
     for (const testFile of declaredTests) {
       if (!existsSync(path.join(root, testFile))) {
         acceptanceBlocking.push(`Declared acceptance test file '${testFile}' does not exist.`);
+      } else if (options.executedTestEvidence) {
+        const execRecord = options.executedTestEvidence[testFile];
+        if (!execRecord || !execRecord.passed) {
+          acceptanceBlocking.push(
+            `Declared acceptance test '${testFile}' has not passed in supplied execution evidence.`
+          );
+        }
       }
     }
+    allExecutedAndPassed = Boolean(options.executedTestEvidence) && acceptanceBlocking.length === 0;
   }
   dimensions.push({
     dimension: 'acceptance',
@@ -537,8 +609,14 @@ export async function evaluateAuthoritativeFeatureReadiness(
     evidence: [makeEvidence(
       featureId, 'acceptance', 'acceptance_test_suite',
       acceptanceBlocking.length === 0 ? 'passed' : 'failed',
-      `Declared acceptance tests (${declaredTests.length}): ${declaredTests.join(', ')}.`,
-      environment, version
+      `Declared acceptance tests (${declaredTests.length}): ${declaredTests.join(', ')}${
+        allExecutedAndPassed ? ' [executed_passed]' : ' [files_present_execution_evidence_external]'
+      }.`,
+      environment, version,
+      {
+        verificationMode: options.executedTestEvidence ? 'executed_test_evidence' : 'static_file_presence_only',
+        executedAndPassedInCurrentRun: allExecutedAndPassed
+      }
     )]
   });
 

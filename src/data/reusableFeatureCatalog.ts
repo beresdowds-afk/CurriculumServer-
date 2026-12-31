@@ -39,7 +39,7 @@ export const REUSABLE_FEATURE_CATALOG: Readonly<Record<ReusableFeatureId, Reusab
       'remedial.override.execute'
     ],
     honestLimitations: [
-      'AI-assisted intervention drafting calls Central AI Gateway (Google Gemini); when GEMINI_API_KEY/Vertex ADC is unconfigured, deterministic gap detection and manual teacher intervention authoring remain available while AI drafting fails closed (503).'
+      'AI-assisted intervention drafting executes exclusively through the Central AI Gateway (Vertex AI service-account impersonation in production); when central AI credentials are unconfigured, deterministic gap detection and manual teacher intervention authoring remain available while AI drafting fails closed (503).'
     ]
   },
   ai_curriculum_advisor: {
@@ -59,7 +59,7 @@ export const REUSABLE_FEATURE_CATALOG: Readonly<Record<ReusableFeatureId, Reusab
       'ai.school_config.manage'
     ],
     honestLimitations: [
-      'Live generative outputs require server-side GEMINI_API_KEY or Google Cloud Vertex AI ADC; unconfigured runtimes fail closed cleanly without mock responses.'
+      'Live generative outputs execute exclusively through the Central AI Gateway using server-side Vertex AI service-account impersonation in production; unconfigured runtimes fail closed cleanly without mock responses.'
     ]
   },
   secure_cbt_lockdown: {

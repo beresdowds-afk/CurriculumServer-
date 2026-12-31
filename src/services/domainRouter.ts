@@ -19,6 +19,9 @@ export const CANONICAL_LANDING_URLS = {
   FLOW: 'https://curriculumflow.com.ng/'
 } as const;
 
+export const CANONICAL_TEACHERS_SUITE_AUTH_URL =
+  'https://curriculumflow.com.ng/#/teachers-suite-auth' as const;
+
 export function getCanonicalApplicationUrl(app: 'curriculum_server' | 'curriculum_flow'): string {
   return app === 'curriculum_server' ? CANONICAL_LANDING_URLS.SERVER : CANONICAL_LANDING_URLS.FLOW;
 }
@@ -112,6 +115,7 @@ export interface DetectApplicationOptions {
 
 export interface SetActiveApplicationOptions {
   originApp?: SchoolInstanceOriginApp;
+  hash?: string;
 }
 
 /**
@@ -343,6 +347,26 @@ function persistValidatedReturnOrigin(originApp: SchoolInstanceOriginApp | null)
   }
 }
 
+function normalizeNavigationHash(hash?: string): string {
+  const trimmed = (hash ?? '').trim();
+  if (!trimmed) return '';
+  return trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
+}
+
+function getDevPreviewPeerRoute(app: 'curriculum_server' | 'curriculum_flow'): string | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const hostname = window.location.hostname.toLowerCase();
+  if (PRODUCTION_DOMAINS.SERVER.includes(hostname) || PRODUCTION_DOMAINS.FLOW.includes(hostname)) {
+    return null;
+  }
+  const meta = document.querySelector('meta[name="curriculum-preview-routes"]');
+  if (!meta) return null;
+  const attr = app === 'curriculum_server' ? 'data-server' : 'data-flow';
+  const target = (meta.getAttribute(attr) || '').trim();
+  if (!target.startsWith('/')) return null;
+  return target;
+}
+
 export function setActiveApplication(
   app: ActiveApplicationType,
   instanceId?: string,
@@ -354,11 +378,13 @@ export function setActiveApplication(
   const hostname = window.location.hostname.toLowerCase();
   const isServerOriginHost = PRODUCTION_DOMAINS.SERVER.includes(hostname);
   const isFlowOriginHost = PRODUCTION_DOMAINS.FLOW.includes(hostname);
+  const normalizedHash = normalizeNavigationHash(options?.hash);
 
   const isCanonicalProductionHost = isServerOriginHost || isFlowOriginHost;
 
   // Cross-application navigation from canonical production domains or standalone
-  // builds must always navigate to the target application's canonical origin.
+  // builds navigates to the target application's canonical origin (or same-origin
+  // dual-app dev preview route when explicitly served by the local preview host).
   if (
     isCanonicalProductionHost ||
     (buildIdentity === 'curriculum_server' && app !== 'curriculum_server') ||
@@ -366,16 +392,29 @@ export function setActiveApplication(
   ) {
     if (app === 'curriculum_server') {
       persistValidatedReturnOrigin(null);
-      window.location.assign(CANONICAL_LANDING_URLS.SERVER);
+      const previewRoute = getDevPreviewPeerRoute('curriculum_server');
+      const targetBase = previewRoute ?? CANONICAL_LANDING_URLS.SERVER;
+      window.location.assign(`${targetBase}${normalizedHash}`);
       return;
     }
     if (app === 'curriculum_flow') {
       persistValidatedReturnOrigin(null);
-      window.location.assign(CANONICAL_LANDING_URLS.FLOW);
+      const previewRoute = getDevPreviewPeerRoute('curriculum_flow');
+      const targetBase = previewRoute ?? CANONICAL_LANDING_URLS.FLOW;
+      window.location.assign(`${targetBase}${normalizedHash}`);
       return;
     }
     if (app === 'instance_homepage' && (buildIdentity === 'curriculum_server' || isServerOriginHost)) {
       const originApp = parseValidatedOriginApp(options?.originApp) ?? 'curriculum_server';
+      const previewFlowRoute = getDevPreviewPeerRoute('curriculum_flow');
+      if (previewFlowRoute) {
+        const params = new URLSearchParams();
+        params.set('app', 'instance');
+        if (instanceId?.trim()) params.set('instance', instanceId.trim());
+        params.set('from', originApp);
+        window.location.assign(`${previewFlowRoute}?${params.toString()}`);
+        return;
+      }
       const targetUrl = instanceId
         ? buildSchoolInstanceUrl(instanceId, originApp)
         : CANONICAL_LANDING_URLS.FLOW;

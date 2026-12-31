@@ -283,7 +283,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
             status: 'active',
             sslStatus: 'ssl_active',
             sslExpiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-            cnameTarget: 'cname.curriculumflow.com',
+            cnameTarget: 'cname.curriculumflow.com.ng',
             anycastIp: '102.89.44.201',
             verificationToken: `cf-verify=sha256:${Math.random().toString(36).substring(2)}${Date.now()}`,
             isPrimary: true,
@@ -306,7 +306,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
                 id: `rec_${Date.now()}_2`,
                 type: 'CNAME',
                 name: 'portal',
-                value: 'cname.curriculumflow.com',
+                value: 'cname.curriculumflow.com.ng',
                 ttl: 300,
                 proxied: true,
                 status: 'active',
@@ -344,14 +344,14 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
     setLinkDiagnosticLogs([
       'Initiating DNS lookup for ' + linkDomainInput + '...',
       'Querying Anycast Root Nameservers (102.89.44.201)...',
-      'Checking CNAME record pointing to cname.curriculumflow.com...',
+      'Checking CNAME record pointing to cname.curriculumflow.com.ng...',
       'Verifying cryptographic TXT challenge token...'
     ]);
 
     setTimeout(() => {
       setLinkDiagnosticLogs(prev => [
         ...prev,
-        '✓ CNAME resolution confirmed: cname.curriculumflow.com',
+        '✓ CNAME resolution confirmed: cname.curriculumflow.com.ng',
         '✓ Anycast edge routing latency: 12ms',
         '✓ Let\'s Encrypt TLS v1.3 handshake verified'
       ]);
@@ -376,7 +376,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
       status: 'active',
       sslStatus: 'ssl_active',
       sslExpiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-      cnameTarget: 'cname.curriculumflow.com',
+      cnameTarget: 'cname.curriculumflow.com.ng',
       anycastIp: '102.89.44.201',
       verificationToken: `cf-verify=sha256:${Math.random().toString(36).substring(2)}${Date.now()}`,
       isPrimary: true,
@@ -389,7 +389,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
           id: `rec_lnk_${Date.now()}_1`,
           type: 'CNAME',
           name: linkDomainInput.split('.')[0] || 'portal',
-          value: 'cname.curriculumflow.com',
+          value: 'cname.curriculumflow.com.ng',
           ttl: 300,
           proxied: true,
           status: 'active',
@@ -1078,7 +1078,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
                           CNAME Record (Subdomain)
                         </span>
                         <button
-                          onClick={() => handleCopyText('cname.curriculumflow.com', 'cname_val')}
+                          onClick={() => handleCopyText('cname.curriculumflow.com.ng', 'cname_val')}
                           className="text-slate-400 hover:text-white flex items-center gap-1 text-[11px]"
                         >
                           <Copy className="w-3 h-3" />
@@ -1087,7 +1087,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
                       </div>
                       <div className="grid grid-cols-2 gap-2 text-[11px]">
                         <div><span className="text-slate-500">Host / Name:</span> <span className="text-white font-bold">{linkDomainInput.split('.')[0] || 'portal'}</span></div>
-                        <div><span className="text-slate-500">Target Value:</span> <span className="text-emerald-400 font-bold">cname.curriculumflow.com</span></div>
+                        <div><span className="text-slate-500">Target Value:</span> <span className="text-emerald-400 font-bold">cname.curriculumflow.com.ng</span></div>
                       </div>
                     </div>
 
@@ -1426,7 +1426,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
                     <label className="text-slate-400 block mb-1">Target / Content Value:</label>
                     <input
                       type="text"
-                      placeholder="e.g. 102.89.44.201 or cname.curriculumflow.com"
+                      placeholder="e.g. 102.89.44.201 or cname.curriculumflow.com.ng"
                       value={newDnsValue}
                       onChange={(e) => setNewDnsValue(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono"

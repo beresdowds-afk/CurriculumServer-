@@ -53,6 +53,7 @@ export default defineConfig(() => {
     },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',
+      ...(process.env.DISABLE_HMR === 'true' ? { ws: false as const } : {}),
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       fs: {
         allow: [path.resolve(__dirname, '.')],

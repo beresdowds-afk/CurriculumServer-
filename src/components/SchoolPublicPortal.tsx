@@ -152,7 +152,7 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
   const _schoolShortName = effectiveBrand?.shortName || tenant.schoolSlug || 'School OS';
   const crestLogoUrl = effectiveBrand?.crestLogoUrl;
   const motto = effectiveBrand?.motto || 'Excellence in Academics, Character & Leadership';
-  const tenantDomain = tenant.customDomain || tenant.subdomain || `${tenant.schoolSlug}.curriculumflow.com`;
+  const tenantDomain = tenant.customDomain || tenant.subdomain || `${tenant.schoolSlug}.curriculumflow.com.ng`;
 
   const defaultCopyrightText = initialFooter?.copyrightText || `© ${new Date().getFullYear()} ${schoolName}. All Rights Reserved`;
   const defaultInstitutionalAddress = initialFooter?.institutionalAddress || 'Plot 44, Academic Way, Victoria Island / Ikeja GRA, Lagos, Nigeria';

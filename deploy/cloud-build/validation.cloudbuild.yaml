@@ -219,6 +219,16 @@ steps:
       echo "==> 4.3 No-Firestore architecture boundary test"
       npx tsx --test server/security/centralFirebaseArchitecture.test.ts | tee "${OUT}/no-firestore-boundary.log"
 
+      echo "==> 4.3b F20 School Finance consolidation, unified GL, payment runtime & 4-suite isolation tests"
+      npx tsx --test \
+        server/schoolFinance/*.test.ts \
+        server/bursary/*.test.ts \
+        server/schoolPaymentProvisioning/*.test.ts \
+        server/schoolPaymentRuntime/*.test.ts \
+        server/db/schoolFinanceTemplate.test.ts \
+        server/features/provisioningReadiness.test.ts \
+        src/components/AccountManagementTab.test.tsx | tee "${OUT}/f20-school-finance-tests.log"
+
       echo "==> 4.4 Full repository unit, security, workflow & API test suite"
       npm test | tee "${OUT}/unit-security-tests.log"
 

@@ -29,6 +29,7 @@ import {
   AskTeacherModal
 } from './StudentParentModals';
 import { ParentF19AssignmentMonitor } from './ParentF19AssignmentMonitor';
+import { GuardianFinancePanel } from './GuardianFinancePanel';
 import {
   LayoutDashboard,
   Calendar,
@@ -622,6 +623,13 @@ export const ParentDashboardTab: React.FC<ParentDashboardTabProps> = ({
               studentName={selectedWard.studentName}
               classGrade={selectedWard.classGroupName}
               schoolName={brandProfile.schoolName || 'Greenfield Academy'}
+            />
+          </div>
+
+          <div className="mt-6">
+            <GuardianFinancePanel
+              schoolId={_activeTenant?.id || ''}
+              applicationInstanceId={_activeTenant?.id || ''}
             />
           </div>
 

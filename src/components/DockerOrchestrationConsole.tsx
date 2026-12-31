@@ -350,7 +350,7 @@ export const DockerOrchestrationConsole: React.FC<DockerOrchestrationConsoleProp
                       >
                         <td className="p-3.5">
                           <span className="font-bold text-white block">{c.tenantSchoolName}</span>
-                          <span className="font-mono text-slate-400 text-[10px]">{c.subdomain}.curriculumflow.com</span>
+                          <span className="font-mono text-slate-400 text-[10px]">{c.subdomain}.curriculumflow.com.ng</span>
                         </td>
                         <td className="p-3.5 font-mono text-slate-400 text-[11px]">{c.nodeHostName}</td>
                         <td className="p-3.5 text-center">{getLifecycleBadge(c.lifecycleState)}</td>

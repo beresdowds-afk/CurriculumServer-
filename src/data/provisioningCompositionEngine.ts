@@ -125,7 +125,8 @@ function getEffectiveChildCapability(
 
 function toLegacyCapabilities(
   canonicalIds: readonly CanonicalFeatureOrFoundationId[],
-  activeCampusLogisticsChildren: readonly CampusLogisticsCapabilityId[]
+  activeCampusLogisticsChildren: readonly CampusLogisticsCapabilityId[],
+  enabledOptionalCapabilities?: Record<string, string[]>
 ): string[] {
   const map: Record<CanonicalFeatureOrFoundationId, string[]> = {
     school_instance_iam: ['school_instance_authentication_template'],
@@ -139,7 +140,8 @@ function toLegacyCapabilities(
     secure_cbt: ['secure_cbt_lockdown'],
     adaptive_learning_remedial: ['adaptive_remedial_engine'],
     academic_records_reporting: ['feat_academic_analytics'],
-    school_finance: ['feat_bursary_billing', 'bursary_psp_multi_split'],
+    // Canonical F20 School Finance (never maps to retired legacy feat_bursary_billing)
+    school_finance: ['school_finance'],
     parent_guardian_engagement: ['parent_ward_security_hub'],
     school_communications: ['whatsapp_sms_broadcast'],
     gate_security_pickup: ['feat_logistics_gate_security'],
@@ -158,6 +160,12 @@ function toLegacyCapabilities(
     for (const item of map[id] || []) {
       legacy.add(item);
     }
+  }
+  if (
+    canonicalIds.includes('school_finance') &&
+    enabledOptionalCapabilities?.school_finance?.includes('bursary_psp_multi_split')
+  ) {
+    legacy.add('bursary_psp_multi_split');
   }
   if (canonicalIds.includes('campus_logistics')) {
     for (const childId of activeCampusLogisticsChildren) {
@@ -860,84 +868,131 @@ export function composeSchoolApplicationProvisioning(
         : 'shared_database';
   const resolvedDatabaseProvider = resolveDatabaseProviderForArchitecture(effectiveDeploymentArch);
 
-  const uniqueErrors = [...new Set(errors)];
-  const valid = uniqueErrors.length === 0;
+  let uniqueErrors = [...new Set(errors)];
+  let valid = uniqueErrors.length === 0;
 
   // 11. Build compatible ApplicationInstanceConfiguration for downstream builders
+  //     CRITICAL: Never silently strip canonical features such as F20 'school_finance' from
+  //     builderConfiguration! If a feature is provisionable but lacks formal human
+  //     'production_approved' sign-off:
+  //       - When request.requireProductionApproval === true: FAIL EXPLICITLY with a governance blocker.
+  //       - Otherwise: RETAIN the canonical feature in builderConfiguration with explicit
+  //         pendingProductionApprovalFeatures disclosure (never faking production_approved).
   let builderConfiguration: ApplicationInstanceConfiguration | null = null;
+  const pendingProductionApprovalFeatures: CanonicalFeatureOrFoundationId[] = [];
   if (valid && appDef) {
     const appTemplate = SUPPORTED_APPLICATION_TEMPLATES.find(t => t.applicationId === appDef.appId);
-    const legacyCapsSet = new Set<string>(toLegacyCapabilities(installOrder, activeCampusLogisticsCapabilities));
+    const legacyCapsSet = new Set<string>(
+      toLegacyCapabilities(installOrder, activeCampusLogisticsCapabilities, enabledOptionalCapabilities)
+    );
     if (legacyCapsSet.size === 0) {
       legacyCapsSet.add('feat_school_administration_identity');
     }
     const registeredById = new Map(INITIAL_REGISTERED_FEATURES.map(f => [f.featureId, f]));
+
     const isBuilderCompatible = (featureId: string): boolean => {
       const reg = registeredById.get(featureId);
       if (!reg) return false;
       if (reg.applicationAssociation !== appDef.appId) return false;
-      return deriveFeatureReadiness(reg).productionReady;
+      const readiness = deriveFeatureReadiness(reg);
+      if (readiness.productionReady) return true;
+      if (readiness.reachedStage === 'provisionable' && !request.requireProductionApproval) {
+        return true;
+      }
+      return false;
     };
 
     for (const capId of [...legacyCapsSet]) {
-      if (!isBuilderCompatible(capId)) {
+      const reg = registeredById.get(capId);
+      if (!reg) {
         legacyCapsSet.delete(capId);
+        continue;
+      }
+      if (reg.applicationAssociation !== appDef.appId) {
+        legacyCapsSet.delete(capId);
+        continue;
+      }
+      const readiness = deriveFeatureReadiness(reg);
+      if (!readiness.productionReady) {
+        if (readiness.reachedStage === 'provisionable') {
+          if (request.requireProductionApproval) {
+            errors.push(
+              `Governance approval required: feature '${capId}' is provisionable (stage=${readiness.reachedStage}) but lacks formal human 'production_approved' sign-off.`
+            );
+            legacyCapsSet.delete(capId);
+          } else {
+            if (isCanonicalFeatureOrFoundationId(capId)) {
+              pendingProductionApprovalFeatures.push(capId);
+            }
+            migrationWarnings.push(
+              `Feature '${capId}' is retained in builderConfiguration pending formal human 'production_approved' governance sign-off (never silently omitted and never falsely marked production_approved).`
+            );
+          }
+        } else {
+          legacyCapsSet.delete(capId);
+        }
       }
     }
 
-    let added = true;
-    while (added) {
-      added = false;
-      for (const capId of [...legacyCapsSet]) {
-        const reg = registeredById.get(capId);
-        if (!reg) {
-          legacyCapsSet.delete(capId);
-          continue;
-        }
-        const incompatibleDep = reg.dependencies.find(dep => !isBuilderCompatible(dep));
-        if (incompatibleDep) {
-          legacyCapsSet.delete(capId);
-          continue;
-        }
-        for (const dep of reg.dependencies) {
-          if (!legacyCapsSet.has(dep)) {
-            legacyCapsSet.add(dep);
-            added = true;
+    uniqueErrors = [...new Set(errors)];
+    valid = uniqueErrors.length === 0;
+
+    if (valid) {
+      let added = true;
+      while (added) {
+        added = false;
+        for (const capId of [...legacyCapsSet]) {
+          const reg = registeredById.get(capId);
+          if (!reg) {
+            legacyCapsSet.delete(capId);
+            continue;
+          }
+          const incompatibleDep = reg.dependencies.find(dep => !isBuilderCompatible(dep));
+          if (incompatibleDep) {
+            legacyCapsSet.delete(capId);
+            continue;
+          }
+          for (const dep of reg.dependencies) {
+            if (!legacyCapsSet.has(dep)) {
+              legacyCapsSet.add(dep);
+              added = true;
+            }
           }
         }
       }
-    }
-    if (legacyCapsSet.size === 0) {
-      legacyCapsSet.add('feat_school_administration_identity');
-    }
+      if (legacyCapsSet.size === 0) {
+        legacyCapsSet.add('feat_school_administration_identity');
+      }
 
-    const legacyCentralServices = [
-      ...new Set(
-        centralServiceAssessments
-          .filter(a => a.status === 'ready')
-          .map(a => toLegacySharedServiceId(a.serviceId))
-          .filter((s): s is string => s !== null)
-      )
-    ];
+      const legacyCentralServices = [
+        ...new Set(
+          centralServiceAssessments
+            .filter(a => a.status === 'ready')
+            .map(a => toLegacySharedServiceId(a.serviceId))
+            .filter((s): s is string => s !== null)
+        )
+      ];
 
-    if (appTemplate) {
-      const built = buildApplicationInstanceConfiguration({
-        applicationId: appDef.appId,
-        templateId: resolvedTemplate.resolvedTemplateId ?? appTemplate.templateId,
-        templateVersion: resolvedTemplate.resolvedTemplateVersion ?? appTemplate.versions[0],
-        enabledCapabilities: [...legacyCapsSet],
-        centralServiceDependencies: legacyCentralServices,
-        // CRITICAL: Preserve requested dedicated_database / dedicated_infrastructure; never silently fall back to shared_database!
-        deploymentArchitecture: effectiveDeploymentArch
-      });
-      builderConfiguration = {
-        ...built,
-        compositionModel: request.compositionModel,
-        selectedSuites,
-        canonicalFeatures: installOrder,
-        campusLogisticsCapabilities: [...activeCampusLogisticsCapabilities],
-        optionalCapabilities: enabledOptionalCapabilities
-      };
+      if (appTemplate) {
+        const built = buildApplicationInstanceConfiguration({
+          applicationId: appDef.appId,
+          templateId: resolvedTemplate.resolvedTemplateId ?? appTemplate.templateId,
+          templateVersion: resolvedTemplate.resolvedTemplateVersion ?? appTemplate.versions[0],
+          enabledCapabilities: [...legacyCapsSet],
+          centralServiceDependencies: legacyCentralServices,
+          // CRITICAL: Preserve requested dedicated_database / dedicated_infrastructure; never silently fall back to shared_database!
+          deploymentArchitecture: effectiveDeploymentArch,
+          allowProvisionablePendingApproval: !request.requireProductionApproval && pendingProductionApprovalFeatures.length > 0
+        });
+        builderConfiguration = {
+          ...built,
+          compositionModel: request.compositionModel,
+          selectedSuites,
+          canonicalFeatures: installOrder,
+          campusLogisticsCapabilities: [...activeCampusLogisticsCapabilities],
+          optionalCapabilities: enabledOptionalCapabilities
+        };
+      }
     }
   }
 
@@ -1053,6 +1108,9 @@ export function composeSchoolApplicationProvisioning(
               : [])
           ]
         : uniqueErrors
-    }
+    },
+    ...(pendingProductionApprovalFeatures.length > 0
+      ? { pendingProductionApprovalFeatures: [...new Set(pendingProductionApprovalFeatures)] }
+      : {})
   };
 }

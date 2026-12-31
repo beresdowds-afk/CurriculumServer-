@@ -55,7 +55,7 @@ export const READINESS_DIMENSIONS = [
 export type ReadinessDimensionId = (typeof READINESS_DIMENSIONS)[number];
 
 export const REMEDIATED_FEATURE_IDS = [
-  'feat_bursary_billing',
+  'school_finance',
   'feat_logistics_gate_security',
   'feat_logistics_elibrary',
   'feat_logistics_boarding_house',
@@ -69,6 +69,26 @@ export const REMEDIATED_FEATURE_IDS = [
 ] as const;
 
 export type RemediatedFeatureId = (typeof REMEDIATED_FEATURE_IDS)[number];
+
+/**
+ * Retired legacy F11 school finance identifiers preserved ONLY for controlled
+ * compatibility resolution and migration of historical records to F20 (school_finance).
+ * Never independently selectable or provisionable.
+ */
+export const RETIRED_PROVISIONING_FEATURE_ALIASES: Readonly<Record<string, RemediatedFeatureId>> = Object.freeze({
+  feat_bursary_billing: 'school_finance',
+  bursary_psp_multi_split: 'school_finance',
+  bursary_finance: 'school_finance',
+  F11: 'school_finance'
+});
+
+export function isRetiredLegacyFinanceFeatureId(featureId: string): boolean {
+  return Object.prototype.hasOwnProperty.call(RETIRED_PROVISIONING_FEATURE_ALIASES, featureId);
+}
+
+export function resolveCanonicalProvisioningFeatureId(featureId: string): string {
+  return RETIRED_PROVISIONING_FEATURE_ALIASES[featureId] ?? featureId;
+}
 
 export type FeatureApplicationOwnership = 'curriculum_flow' | 'curriculum_server';
 

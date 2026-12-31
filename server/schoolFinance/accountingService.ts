@@ -135,9 +135,12 @@ export const DEFAULT_SCHOOL_CHART_OF_ACCOUNTS: ReadonlyArray<{
   normalBalance: NormalBalance;
 }> = [
   { accountCode: '1000', accountName: 'School Operating Bank Account', accountType: 'asset', normalBalance: 'debit' },
+  { accountCode: '1010', accountName: 'PSP Payment Clearing Account', accountType: 'asset', normalBalance: 'debit' },
   { accountCode: '1100', accountName: 'Tuition & Fees Receivable', accountType: 'asset', normalBalance: 'debit' },
   { accountCode: '2000', accountName: 'Accounts Payable & Payroll Deductions', accountType: 'liability', normalBalance: 'credit' },
   { accountCode: '2100', accountName: 'Salaries & Wages Payable', accountType: 'liability', normalBalance: 'credit' },
+  { accountCode: '2150', accountName: 'Split Beneficiary Payable Clearing', accountType: 'liability', normalBalance: 'credit' },
+  { accountCode: '2200', accountName: 'Deferred Tuition Revenue', accountType: 'liability', normalBalance: 'credit' },
   { accountCode: '3000', accountName: 'School Accumulated Surplus / Equity', accountType: 'equity', normalBalance: 'credit' },
   { accountCode: '4000', accountName: 'Tuition & Academic Fees Revenue', accountType: 'revenue', normalBalance: 'credit' },
   { accountCode: '4100', accountName: 'Boarding & Ancillary Fees Revenue', accountType: 'revenue', normalBalance: 'credit' },
@@ -353,6 +356,194 @@ async function postBalancedJournalInClient(
     postedBy: header.posted_by,
     postedAt: new Date(header.posted_at).toISOString(),
     lines: insertedLines
+  };
+}
+
+export const SYSTEM_FINANCE_CONSOLIDATION_ACTOR_ID = '00000000-0000-4000-8000-000000000001';
+
+export type BursarySubledgerSourceType =
+  | 'invoice_issued'
+  | 'payment_settled'
+  | 'split_allocated'
+  | 'refund_issued'
+  | 'fee_adjustment'
+  | 'reconciliation_adjustment';
+
+export function mapBursarySourceTypeToGlSourceType(sourceType: string): JournalSourceType {
+  switch (sourceType) {
+    case 'invoice_issued':
+    case 'fee_adjustment':
+      return 'tuition_invoice';
+    case 'payment_settled':
+    case 'split_allocated':
+      return 'payment_receipt';
+    case 'refund_issued':
+      return 'reversal';
+    default:
+      return 'manual';
+  }
+}
+
+export function mapSubledgerAccountToGlSpec(
+  subledgerAccountCode: string,
+  subledgerAccountName: string
+): {
+  accountCode: string;
+  accountName: string;
+  accountType: AccountType;
+  normalBalance: NormalBalance;
+} {
+  const upper = subledgerAccountCode.trim().toUpperCase();
+  if (upper.startsWith('1010')) {
+    return { accountCode: '1010', accountName: 'PSP Payment Clearing Account', accountType: 'asset', normalBalance: 'debit' };
+  }
+  if (upper.startsWith('1100')) {
+    return { accountCode: '1100', accountName: 'Tuition & Fees Receivable', accountType: 'asset', normalBalance: 'debit' };
+  }
+  if (upper.startsWith('2100-SPLIT') || upper.startsWith('2150')) {
+    return { accountCode: '2150', accountName: 'Split Beneficiary Payable Clearing', accountType: 'liability', normalBalance: 'credit' };
+  }
+  if (upper.startsWith('2200')) {
+    return { accountCode: '2200', accountName: 'Deferred Tuition Revenue', accountType: 'liability', normalBalance: 'credit' };
+  }
+  if (upper.startsWith('4000')) {
+    return { accountCode: '4000', accountName: 'Tuition & School Fees Revenue', accountType: 'revenue', normalBalance: 'credit' };
+  }
+  if (upper.startsWith('4100')) {
+    return { accountCode: '4100', accountName: 'Boarding, Transport & Ancillary Revenue', accountType: 'revenue', normalBalance: 'credit' };
+  }
+  const normalizedCode = upper.replace(/[^A-Z0-9-]/g, '').slice(0, 20) || '1000';
+  const accountType: AccountType =
+    normalizedCode.startsWith('1') ? 'asset' :
+    normalizedCode.startsWith('2') ? 'liability' :
+    normalizedCode.startsWith('3') ? 'equity' :
+    normalizedCode.startsWith('4') ? 'revenue' :
+    'expense';
+  return {
+    accountCode: normalizedCode,
+    accountName: subledgerAccountName.trim() || `School Account ${normalizedCode}`,
+    accountType,
+    normalBalance: expectedNormalBalance(accountType)
+  };
+}
+
+/**
+ * Atomically consolidates a balanced bursary subledger journal (from
+ * `school_finance.ledger_journals` / `ledger_entries`, Migration 045) into the
+ * authoritative F20 General Ledger (`school_finance.journal_entries` /
+ * `journal_lines`, Migration 049) within the same database transaction.
+ *
+ * Guarantees:
+ * - Strict idempotency via (tenant_id, school_id, source_type, source_reference_id)
+ *   so replayed/retried settlements NEVER produce duplicate GL entries.
+ * - Automatic Chart of Accounts resolution/seeding for mapped accounts.
+ * - Double-entry balance invariant enforced by postBalancedJournalInClient.
+ */
+export async function consolidateBursarySubledgerJournalToGlTx(
+  client: DatabaseClient,
+  params: {
+    tenantId: string;
+    schoolId: string;
+    subledgerJournalId: string;
+    subledgerSourceType: string;
+    description: string;
+    currency: string;
+    postedBy: string | null;
+    entries: Array<{
+      accountCode: string;
+      accountName: string;
+      side: 'debit' | 'credit';
+      amountMinor: number;
+      studentId?: string;
+      beneficiaryCode?: string;
+    }>;
+  }
+): Promise<{
+  consolidated: boolean;
+  duplicatePrevented: boolean;
+  glJournalEntryId: string;
+}> {
+  const glSourceType = mapBursarySourceTypeToGlSourceType(params.subledgerSourceType);
+  const actorUserId = params.postedBy && UUID_RE.test(params.postedBy)
+    ? params.postedBy
+    : SYSTEM_FINANCE_CONSOLIDATION_ACTOR_ID;
+
+  // Idempotency guard: prevent duplicate GL postings for the same subledger journal
+  const existingGl = await client.query<{ id: string }>(
+    `SELECT id FROM school_finance.journal_entries
+     WHERE tenant_id = $1 AND school_id = $2 AND source_type = $3 AND source_reference_id = $4
+     LIMIT 1`,
+    [params.tenantId, params.schoolId, glSourceType, params.subledgerJournalId]
+  );
+  if (existingGl.rows.length > 0) {
+    return {
+      consolidated: false,
+      duplicatePrevented: true,
+      glJournalEntryId: existingGl.rows[0].id
+    };
+  }
+
+  const currency = (params.currency || 'NGN').trim().toUpperCase();
+  const accountIdCache = new Map<string, string>();
+  const glLines: JournalLineInput[] = [];
+
+  for (const entry of params.entries) {
+    const spec = mapSubledgerAccountToGlSpec(entry.accountCode, entry.accountName);
+    let accountId = accountIdCache.get(spec.accountCode);
+    if (!accountId) {
+      const acctRes = await client.query<{ id: string }>(
+        `INSERT INTO school_finance.chart_of_accounts (
+           tenant_id, school_id, account_code, account_name, account_type, normal_balance, currency
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (tenant_id, school_id, account_code)
+         DO UPDATE SET account_name = school_finance.chart_of_accounts.account_name
+         RETURNING id`,
+        [
+          params.tenantId,
+          params.schoolId,
+          spec.accountCode,
+          spec.accountName,
+          spec.accountType,
+          spec.normalBalance,
+          currency
+        ]
+      );
+      accountId = acctRes.rows[0]?.id;
+      if (!accountId) {
+        throw new SchoolFinanceAccountingError(
+          'GL_ACCOUNT_RESOLUTION_FAILED',
+          `Unable to resolve general ledger account '${spec.accountCode}' during subledger consolidation.`,
+          500
+        );
+      }
+      accountIdCache.set(spec.accountCode, accountId);
+    }
+
+    const memoParts = [entry.accountCode];
+    if (entry.beneficiaryCode) memoParts.push(`beneficiary:${entry.beneficiaryCode}`);
+    if (entry.studentId) memoParts.push(`student:${entry.studentId}`);
+
+    glLines.push({
+      accountId,
+      debitMinor: entry.side === 'debit' ? entry.amountMinor : 0,
+      creditMinor: entry.side === 'credit' ? entry.amountMinor : 0,
+      memo: memoParts.join(' | ')
+    });
+  }
+
+  const glJournal = await postBalancedJournalInClient(client, params.tenantId, actorUserId, {
+    schoolId: params.schoolId,
+    description: params.description,
+    sourceType: glSourceType,
+    sourceReferenceId: params.subledgerJournalId,
+    currency,
+    lines: glLines
+  });
+
+  return {
+    consolidated: true,
+    duplicatePrevented: false,
+    glJournalEntryId: glJournal.id
   };
 }
 
@@ -630,6 +821,13 @@ export class SchoolFinanceAccountingService {
       }
       if (exp.status !== 'pending_approval') {
         throw new SchoolFinanceAccountingError('INVALID_EXPENSE_STATE', `Expense is already ${exp.status}.`, 409);
+      }
+      if (exp.requested_by === actorUserId) {
+        throw new SchoolFinanceAccountingError(
+          'SEGREGATION_OF_DUTIES_VIOLATION',
+          'Expense requester cannot approve or reject their own expense (maker-checker segregation of duties).',
+          403
+        );
       }
       if (decision === 'rejected') {
         const rejected = await client.query(
@@ -998,6 +1196,215 @@ export class SchoolFinanceAccountingService {
         assetAccounts,
         liabilityAccounts,
         equityAccounts
+      };
+    });
+  }
+
+  async listExpenses(principal: VerifiedTenantPrincipal, schoolId: string): Promise<ExpenseRecord[]> {
+    if (!UUID_RE.test(schoolId)) {
+      throw new SchoolFinanceAccountingError('INVALID_SCHOOL_ID', 'Valid schoolId UUID is required.', 400);
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      const res = await client.query(
+        `SELECT * FROM school_finance.expenses
+         WHERE tenant_id = $1 AND school_id = $2
+         ORDER BY created_at DESC LIMIT 100`,
+        [principal.tenantId, schoolId]
+      );
+      return res.rows.map(mapExpense);
+    });
+  }
+
+  async listPayrollRuns(principal: VerifiedTenantPrincipal, schoolId: string): Promise<PayrollRunRecord[]> {
+    if (!UUID_RE.test(schoolId)) {
+      throw new SchoolFinanceAccountingError('INVALID_SCHOOL_ID', 'Valid schoolId UUID is required.', 400);
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      const res = await client.query(
+        `SELECT * FROM school_finance.payroll_runs
+         WHERE tenant_id = $1 AND school_id = $2
+         ORDER BY created_at DESC LIMIT 50`,
+        [principal.tenantId, schoolId]
+      );
+      return res.rows.map(mapPayroll);
+    });
+  }
+
+  async listDisbursements(principal: VerifiedTenantPrincipal, schoolId: string): Promise<DisbursementRecord[]> {
+    if (!UUID_RE.test(schoolId)) {
+      throw new SchoolFinanceAccountingError('INVALID_SCHOOL_ID', 'Valid schoolId UUID is required.', 400);
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      const res = await client.query(
+        `SELECT * FROM school_finance.disbursements
+         WHERE tenant_id = $1 AND school_id = $2
+         ORDER BY created_at DESC LIMIT 100`,
+        [principal.tenantId, schoolId]
+      );
+      return res.rows.map(mapDisbursement);
+    });
+  }
+
+  /**
+   * Reconciles the bursary subledger (`school_finance.ledger_journals`) against
+   * the authoritative General Ledger (`school_finance.journal_entries`) to detect
+   * unposted historical records or total debit/credit drift.
+   */
+  async reconcileBursarySubledgerToGeneralLedger(
+    principal: VerifiedTenantPrincipal,
+    schoolId: string
+  ): Promise<{
+    schoolId: string;
+    checkedAt: string;
+    subledgerJournalCount: number;
+    consolidatedGlJournalCount: number;
+    unpostedSubledgerJournalIds: string[];
+    subledgerTotalDebitMinor: number;
+    consolidatedGlTotalDebitMinor: number;
+    varianceMinor: number;
+    reconciled: boolean;
+  }> {
+    if (!UUID_RE.test(schoolId)) {
+      throw new SchoolFinanceAccountingError('INVALID_SCHOOL_ID', 'Valid schoolId UUID is required.', 400);
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      const subRes = await client.query<{
+        id: string;
+        total_debit_minor: string;
+        gl_id: string | null;
+        gl_debit_minor: string | null;
+      }>(
+        `SELECT lj.id, lj.total_debit_minor::text, je.id AS gl_id, je.total_debit_minor::text AS gl_debit_minor
+         FROM school_finance.ledger_journals lj
+         LEFT JOIN school_finance.journal_entries je
+           ON je.tenant_id = lj.tenant_id
+          AND je.school_id = lj.school_id
+          AND je.source_reference_id = lj.id::text
+         WHERE lj.tenant_id = $1 AND lj.school_id = $2
+         ORDER BY lj.posted_at ASC`,
+        [principal.tenantId, schoolId]
+      );
+
+      const unpostedSubledgerJournalIds: string[] = [];
+      let subledgerTotalDebitMinor = 0;
+      let consolidatedGlTotalDebitMinor = 0;
+      let consolidatedGlJournalCount = 0;
+
+      for (const row of subRes.rows) {
+        subledgerTotalDebitMinor += Number(row.total_debit_minor || 0);
+        if (row.gl_id) {
+          consolidatedGlJournalCount += 1;
+          consolidatedGlTotalDebitMinor += Number(row.gl_debit_minor || 0);
+        } else {
+          unpostedSubledgerJournalIds.push(row.id);
+        }
+      }
+
+      const varianceMinor = subledgerTotalDebitMinor - consolidatedGlTotalDebitMinor;
+      return {
+        schoolId,
+        checkedAt: new Date().toISOString(),
+        subledgerJournalCount: subRes.rows.length,
+        consolidatedGlJournalCount,
+        unpostedSubledgerJournalIds,
+        subledgerTotalDebitMinor,
+        consolidatedGlTotalDebitMinor,
+        varianceMinor,
+        reconciled: unpostedSubledgerJournalIds.length === 0 && varianceMinor === 0
+      };
+    });
+  }
+
+  /**
+   * Idempotently backfills any historical bursary subledger journals that pre-date
+   * unified GL consolidation into `school_finance.journal_entries` / `journal_lines`,
+   * preserving 100% of historical subledger rows untouched.
+   */
+  async backfillUnpostedSubledgerJournals(
+    principal: VerifiedTenantPrincipal,
+    schoolId: string
+  ): Promise<{
+    schoolId: string;
+    scannedCount: number;
+    consolidatedCount: number;
+    duplicateSkippedCount: number;
+    glJournalEntryIds: string[];
+  }> {
+    const actorUserId = this.requireActorId(principal);
+    if (!UUID_RE.test(schoolId)) {
+      throw new SchoolFinanceAccountingError('INVALID_SCHOOL_ID', 'Valid schoolId UUID is required.', 400);
+    }
+    return withTenantTransaction(this.pool, principal, async client => {
+      const subJournals = await client.query<{
+        id: string;
+        source_type: string;
+        description: string;
+        currency: string;
+        posted_by: string | null;
+      }>(
+        `SELECT lj.id, lj.source_type, lj.description, lj.currency, lj.posted_by
+         FROM school_finance.ledger_journals lj
+         LEFT JOIN school_finance.journal_entries je
+           ON je.tenant_id = lj.tenant_id
+          AND je.school_id = lj.school_id
+          AND je.source_reference_id = lj.id::text
+         WHERE lj.tenant_id = $1 AND lj.school_id = $2 AND je.id IS NULL
+         ORDER BY lj.posted_at ASC`,
+        [principal.tenantId, schoolId]
+      );
+
+      let consolidatedCount = 0;
+      let duplicateSkippedCount = 0;
+      const glJournalEntryIds: string[] = [];
+
+      for (const lj of subJournals.rows) {
+        const linesRes = await client.query<{
+          account_code: string;
+          account_name: string;
+          entry_side: 'debit' | 'credit';
+          amount_minor: string;
+          student_id: string | null;
+          beneficiary_code: string | null;
+        }>(
+          `SELECT account_code, account_name, entry_side, amount_minor::text, student_id, beneficiary_code
+           FROM school_finance.ledger_entries
+           WHERE tenant_id = $1 AND journal_id = $2`,
+          [principal.tenantId, lj.id]
+        );
+        if (linesRes.rows.length < 2) continue;
+
+        const outcome = await consolidateBursarySubledgerJournalToGlTx(client, {
+          tenantId: principal.tenantId,
+          schoolId,
+          subledgerJournalId: lj.id,
+          subledgerSourceType: lj.source_type,
+          description: lj.description,
+          currency: lj.currency,
+          postedBy: lj.posted_by || actorUserId,
+          entries: linesRes.rows.map(r => ({
+            accountCode: r.account_code,
+            accountName: r.account_name,
+            side: r.entry_side,
+            amountMinor: Number(r.amount_minor),
+            studentId: r.student_id ?? undefined,
+            beneficiaryCode: r.beneficiary_code ?? undefined
+          }))
+        });
+
+        if (outcome.consolidated) {
+          consolidatedCount += 1;
+          glJournalEntryIds.push(outcome.glJournalEntryId);
+        } else if (outcome.duplicatePrevented) {
+          duplicateSkippedCount += 1;
+        }
+      }
+
+      return {
+        schoolId,
+        scannedCount: subJournals.rows.length,
+        consolidatedCount,
+        duplicateSkippedCount,
+        glJournalEntryIds
       };
     });
   }

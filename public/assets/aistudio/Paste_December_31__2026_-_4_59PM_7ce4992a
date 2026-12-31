@@ -1,0 +1,827 @@
+IMPLEMENTATION DIRECTIVE: COMPLETE F20 SCHOOL FINANCE CONSOLIDATION, LEGACY F11 RETIREMENT AND APPLICATION SUITE INTEGRATION
+
+1. Mission and implementation objective
+
+Carry out a comprehensive, repository-grounded implementation of the Curriculum Server School Finance architecture.
+
+The objective is to establish F20 — School Finance ("school_finance") as the single authoritative, fully implemented, fully provisionable and suite-integrated School Finance feature across the Curriculum Server platform.
+
+Legacy F11, historically associated with "feat_bursary_billing", must be completely retired as an independent School Finance feature.
+
+This is a functional and architectural consolidation, not a cosmetic renaming exercise.
+
+All valid capabilities, responsibilities, workflows, services, data structures, financial operations, integrations, access controls and provisioning responsibilities belonging to legacy F11 must be migrated, reconciled or formally incorporated into F20.
+
+The final architecture must provide a unified School Finance domain with appropriately differentiated interfaces for:
+
+1. School Administration Suite.
+2. School Management and Operations Suite.
+3. Student-facing applications.
+4. Guardian-facing applications.
+
+Do not create four separate financial systems. These applications must use the same authoritative school finance domain, tenant boundary, financial records, accounting rules and transaction integrity controls.
+
+2. Mandatory repository inspection before implementation
+
+Inspect the existing repository and establish the actual implementation state before changing files.
+
+Use the current "main" branch as the source of truth.
+
+Inspect, at minimum, the following implementation areas:
+
+- "src/data/remediatedFeatureTemplates.ts"
+- "src/data/applicationRegistryData.ts"
+- "src/data/provisioningCompositionEngine.ts"
+- "src/data/canonicalSchoolFeatureCatalog.ts"
+- "server/cfipre/canonical15FeatureManifest.ts"
+- "src/data/applicationInstanceConfiguration.ts"
+- "src/data/schoolFinanceFeatureTemplate.ts"
+- "server/features/provisioningOrchestrator.ts"
+- "server/features/provisioningReadinessRoutes.ts"
+- "server/features/provisioningReadinessEngine.ts"
+- "server/schoolFinance/"
+- "server/bursary/"
+- "server/paymentConnectivity/"
+- "server/schoolPaymentProvisioning/"
+- "server/schoolPaymentRuntime/"
+- "server/scme/"
+- "src/components/AccountManagementTab.tsx"
+- relevant school administration, school management, student and guardian application components.
+- all relevant database migrations, route registrations, capability registries, application manifests and automated tests.
+
+Search the entire repository for:
+
+- "F11"
+- "F20"
+- "feat_bursary_billing"
+- "school_finance"
+- "school-finance-v1"
+- "tpl_school_finance"
+- bursary
+- school finance
+- fee management
+- student invoices
+- payment collection
+- accounting
+- payroll
+- financial reports
+- payment provider provisioning.
+
+Identify every active, legacy, duplicated, inconsistent or orphaned implementation.
+
+Do not assume that a file is authoritative simply because its name contains "schoolFinance".
+
+3. Retire legacy F11 completely as an independent finance feature
+
+Establish F20 as the only active School Finance feature identity.
+
+Canonical identity:
+
+- Feature ID: "school_finance"
+- Feature designation: F20 — School Finance
+- Canonical template: "school-finance-v1"
+- Canonical template version: use the reconciled authoritative version established by this implementation.
+
+Legacy identifier:
+
+- "feat_bursary_billing"
+
+The legacy identifier may be retained temporarily in explicitly documented historical migration mappings, audit records, compatibility translation or data migration code where necessary to preserve existing installations.
+
+However, it must no longer:
+
+- Be independently selectable as a school finance feature.
+- Be independently provisioned.
+- Be independently enabled in application configurations.
+- Have a separate feature readiness lifecycle.
+- Have a separate feature dependency graph.
+- Have an independent feature template.
+- Be independently exposed as a finance capability in the application registry.
+- Be independently advertised in application suite feature catalogues.
+- Cause duplicate finance infrastructure or database provisioning.
+- Be treated as a second finance feature by provisioning, authorization or deployment systems.
+
+Remove or retire obsolete active registry entries, independent template paths and duplicated configuration paths.
+
+Do not delete historical records or break existing school installations.
+
+Where existing deployments use the old identifier, implement a safe, deterministic migration to the canonical F20 identity. Preserve tenant ownership, configuration, data, audit history and existing financial records.
+
+Ensure historical identifiers cannot accidentally reactivate the retired feature.
+
+4. Consolidate every valid legacy capability into F20
+
+F20 must own and expose the complete School Finance functional domain.
+
+Reconcile the existing functionality rather than rebuilding already implemented services unnecessarily.
+
+The unified F20 domain must include:
+
+A. Financial accounting
+
+- Chart of Accounts.
+- Account categories and classifications.
+- Opening balances.
+- General ledger.
+- Double-entry accounting.
+- Journal creation, posting and reversal.
+- Balanced debit and credit validation.
+- Financial period management.
+- Accounting audit trail.
+- Trial balance.
+- Income statement.
+- Balance sheet.
+- Other existing supported financial reports.
+
+B. School fees and student billing
+
+- Fee policies and schedules.
+- Class, programme and student fee assignments.
+- Student invoices.
+- Invoice adjustments.
+- Discounts and scholarships where supported.
+- Bursary administration.
+- Payment allocations.
+- Outstanding balances.
+- Refunds.
+- Payment receipts.
+- Payment reconciliation.
+- Fee collection reporting.
+
+C. School financial operations
+
+- Income management.
+- Expense management.
+- Expense approval.
+- Budget-related capabilities where already implemented.
+- Payroll preparation and approval.
+- Disbursement authorisation.
+- Financial approvals and segregation of duties.
+- Financial summaries for school management.
+
+D. Payment processing
+
+- Payment provider configuration.
+- School-specific payment accounts.
+- Settlement account verification.
+- Provider connectivity.
+- Payment initiation and confirmation.
+- Webhook verification.
+- Idempotent payment processing.
+- Payment reconciliation.
+- Refund processing.
+- Payment audit events.
+
+Do not discard any functioning F11 capability simply because the implementation currently resides in a legacy-named module.
+
+Where functionality already exists in "server/bursary/", "server/schoolFinance/" or other services, integrate it into the canonical F20 domain through explicit service boundaries.
+
+5. Establish one authoritative accounting and ledger architecture
+
+A critical existing inconsistency must be resolved.
+
+The repository contains two different ledger structures:
+
+1. Bursary ledger:
+   
+   - "school_finance.ledger_journals"
+   - "school_finance.ledger_entries"
+
+2. General accounting ledger:
+   
+   - "school_finance.journal_entries"
+   - "school_finance.journal_lines"
+
+The Bursary service posts into the first structure, while general accounting statements are calculated from the second.
+
+Do not leave these as disconnected accounting systems.
+
+Implement one of the following, selecting the architecture that best preserves existing data integrity and compatibility:
+
+Preferred approach: establish one authoritative general ledger and integrate bursary transactions through controlled, balanced journal posting.
+
+Alternatively, retain a formally defined subledger architecture only if every bursary financial transaction is reliably consolidated into the authoritative general ledger.
+
+In either case:
+
+- Every financial transaction must have a traceable accounting impact.
+- Debit and credit totals must balance.
+- Payment allocations and refunds must be correctly represented.
+- Duplicate postings must be prevented.
+- Reversals must be auditable.
+- Financial statements must include all applicable bursary and payment activity.
+- Transaction posting must be atomic where required.
+- Historical ledger records must remain accessible.
+- Reconciliation discrepancies must be detectable.
+
+Provide an explicit mapping of existing ledger records and migration strategy.
+
+Do not silently delete or overwrite historical accounting data.
+
+Add automated tests proving that student fee payments, refunds, allocations and other applicable bursary transactions are reflected correctly in the authoritative accounting reports.
+
+6. Reconcile canonical identity, template and dependencies
+
+Resolve all existing inconsistencies between:
+
+- "remediatedFeatureTemplates.ts"
+- "applicationRegistryData.ts"
+- "canonicalSchoolFeatureCatalog.ts"
+- "canonical15FeatureManifest.ts"
+- "applicationInstanceConfiguration.ts"
+- provisioning composition and execution systems.
+
+There must be one authoritative F20 identity and one authoritative feature provisioning contract.
+
+Reconcile the existing template version inconsistencies, including:
+
+- Registry F20 version "2.1.0".
+- Remediated template version "1.1.0".
+- Canonical catalogue requirement "school-finance-v1@2.1.0".
+- CFIPRE template ID "tpl_school_finance@1.0.0".
+
+Do not arbitrarily choose a version or simply edit version strings. Establish the actual authoritative version and ensure all consumers use the same contract.
+
+Dependency closure
+
+The canonical School Finance dependency requirements include:
+
+- School Instance IAM.
+- School Administration.
+- Student & Guardian Management.
+
+The remediated template currently declares a narrower dependency.
+
+Reconcile these requirements.
+
+F20 must not become provisionable when its required school identity, administration, student or guardian dependencies are absent.
+
+Resolve dependencies through the canonical feature architecture rather than maintaining separate legacy and canonical dependency graphs.
+
+Ensure that dependency closure is deterministic, validated and tested.
+
+7. Reconcile all required database migrations
+
+The canonical migration registry currently identifies nine School Finance migrations:
+
+- 020
+- 029
+- 030
+- 036
+- 037
+- 045
+- 049
+- 064
+- 109
+
+The remediated F20 template currently has a different migration list. Its provisioning instructions also omit migration 109.
+
+Reconcile the canonical migration registry, F20 template, provisioning instructions, migration runner and deployment readiness checks.
+
+There must be one authoritative migration closure.
+
+Requirements:
+
+1. Include every migration actually required by F20.
+2. Preserve migration ordering and dependencies.
+3. Verify that migrations are safe for existing installations.
+4. Verify repeatability and migration-state tracking.
+5. Ensure migration 109 is included where required.
+6. Verify the RLS policies and tenant isolation introduced or affected by these migrations.
+7. Ensure new school installations and existing school installations converge on the same supported schema.
+8. Ensure migration failures stop provisioning safely.
+9. Do not falsely report database readiness when required migrations have not executed.
+
+Do not create duplicate migrations to compensate for inconsistent registries.
+
+If an existing migration must be corrected, follow the repository's established migration governance and backward-compatibility conventions. Never rewrite an already-applied production migration in a way that changes its historical meaning.
+
+8. Fully integrate F20 into school application suites
+
+F20 must be available as a shared capability through the appropriate application suites.
+
+A. School Administration Suite
+
+Integrate the finance capabilities required by school administrators and authorised finance personnel.
+
+Provide appropriate workflows for:
+
+- School fee configuration.
+- Student fee schedules.
+- Invoice creation and management.
+- Bursary and scholarship administration.
+- Payment monitoring.
+- Payment confirmation and reconciliation.
+- Refunds.
+- Financial records.
+- Financial approvals.
+- Expense administration.
+- Payroll administration where authorised.
+- Finance-related reports.
+
+Provide a clear navigation and application entry point.
+
+The School Administration Suite must not implement its own duplicate accounting backend.
+
+B. School Management and Operations Suite
+
+Integrate the management and oversight capabilities.
+
+Provide role-appropriate access to:
+
+- Financial performance dashboards.
+- Income and expenditure.
+- Budgets where supported.
+- Trial balance.
+- Income statement.
+- Balance sheet.
+- Financial period summaries.
+- Payroll and disbursement oversight.
+- Expense approval and monitoring.
+- Fee collection performance.
+- Outstanding school fee liabilities.
+- Financial audit and reconciliation reports.
+
+Management dashboards must use the authoritative F20 accounting and financial records.
+
+Do not expose confidential student or individual payment information to users who lack the necessary permissions.
+
+C. Student-facing applications
+
+Provide students with access to their own authorised financial information, including:
+
+- Assigned fee obligations.
+- Available invoices.
+- Amount payable.
+- Outstanding balances.
+- Payment status.
+- Payment receipts.
+- Payment history.
+- Applicable scholarship or bursary information where authorised.
+
+Students must not be able to access another student's financial information.
+
+Student access must be based on the canonical student identity and school-instance membership.
+
+D. Guardian-facing applications
+
+Provide guardians with access to the financial records of the students for whom they have an established and verified relationship.
+
+Support:
+
+- Student fee invoices.
+- Fee obligations.
+- Outstanding balances.
+- Payment initiation.
+- Payment status.
+- Receipts.
+- Payment history.
+- Refund status where applicable.
+- Applicable bursary or scholarship information.
+
+A guardian must not gain access to unrelated students or financial records merely by knowing a student identifier.
+
+Verify guardian-to-student relationships through the existing authoritative identity and relationship mechanisms.
+
+E. Shared finance domain
+
+All four application surfaces must use:
+
+- One F20 service domain.
+- One authoritative accounting ledger.
+- One tenant-scoped financial data model.
+- One payment transaction lifecycle.
+- One set of financial policies.
+- One consistent audit mechanism.
+- One authoritative authorization model.
+
+Different application interfaces must not produce separate financial records for the same transaction.
+
+9. Implement role-based access and financial governance
+
+Integrate F20 with the existing authoritative identity and permission architecture.
+
+Do not introduce an independent finance identity system.
+
+Use existing PIAM, School Instance IAM, school roles and applicable student/guardian relationship controls.
+
+Implement role-appropriate permissions for:
+
+- School owners and authorised leadership.
+- School administrators.
+- Finance officers.
+- Accountants.
+- Cashiers or payment officers.
+- Payroll officers.
+- Approving officers.
+- Teachers where specific financial workflows require access.
+- Students.
+- Guardians.
+
+Enforce segregation of duties.
+
+For example:
+
+- A user who creates an expense must not automatically be authorised to approve it.
+- A payment officer must not automatically gain unrestricted ledger administration privileges.
+- Students and guardians must have no access to internal school accounting operations.
+- Payroll data must be restricted to appropriately authorised roles.
+
+Apply tenant isolation, least privilege, auditability and existing authorization middleware.
+
+10. Integrate the School Instance Payment Provisioning architecture
+
+Do not conflate the separate payment workloads.
+
+Preserve these distinct responsibilities:
+
+1. Curriculum Billing Payments: platform-level school subscription payments.
+2. Curriculum Payment Provider Provisioner: central provider onboarding and credential provisioning.
+3. School Instance Payment Provisioning Service: manages per-school payment runtime provisioning.
+4. School Payment Provider Runtime Job: executes per-school payment operations.
+5. Curriculum SCME: maintains the school-specific credential and policy boundary.
+
+F20 must integrate with the existing School Instance Payment Provisioning Service.
+
+The F20 provisioning process must:
+
+- Determine whether the school requires payment-provider runtime provisioning.
+- Verify the relevant school-level authorisation.
+- Invoke the correct provisioning service.
+- Provision or update the appropriate per-school payment runtime.
+- Associate the correct school tenant.
+- Verify the runtime's resulting lifecycle state.
+- Synchronise credential and policy state through SCME.
+- Record the provisioning outcome.
+- Fail safely if the required runtime is unavailable or misconfigured.
+
+Do not treat the central payment-provider provisioner as a substitute for the per-school payment provisioning service.
+
+Do not deploy the template-only runtime manifest directly. Its current repository declaration says it is unprovisioned and must not be applied as-is.
+
+Credential security
+
+Do not expose raw PSP secret keys through general frontend or application environment configuration.
+
+Use the established SCME/Secret Manager credential-broker architecture.
+
+Verify provider connectivity through an appropriate authorised health-check mechanism rather than merely checking whether environment variables exist.
+
+F20 must not report payment-provider readiness solely because a key name is present.
+
+11. Fix the provisioning composition and execution defects
+
+A critical existing defect must be corrected.
+
+F20 readiness currently lacks "production_approved", while the composition engine uses production readiness to filter builder-compatible features.
+
+This can silently remove the legacy finance capability from builder configuration even when canonical "school_finance" remains resolved and composition reports success.
+
+Implement a deterministic and explicit solution.
+
+Requirements:
+
+- F20 must not silently disappear from the builder configuration.
+- Canonical "school_finance" must resolve consistently across composition, readiness and executable provisioning.
+- Historical legacy identifiers must translate to F20 only through an explicit compatibility migration boundary.
+- Provisioning must use the canonical F20 feature contract.
+- Production approval must follow the repository's established governance process.
+- Do not bypass required approval controls by arbitrarily adding "production_approved".
+- If approval is missing, return a clear, actionable readiness or governance failure.
+- If approval is satisfied, the feature must be retained and correctly provisioned.
+- The same canonical feature identity must be used throughout the provisioning lifecycle.
+
+Also investigate the existing CS-IIME execution model, particularly the mapping of feature stages to generic "cloud_run_service" resources.
+
+F20 is an application feature within the unified backend and should not be treated as an independent Cloud Run service unless an actual separate service is required by its architecture.
+
+Ensure that feature provisioning invokes the correct application-level migration, configuration, integration and readiness executors.
+
+Do not invent independent Cloud Run services for F20.
+
+12. Improve readiness verification and production acceptance
+
+The existing readiness engine relies partly on test-file existence and generic infrastructure-script presence.
+
+This is insufficient.
+
+Implement evidence-based readiness checks.
+
+The readiness engine must distinguish:
+
+- Source implementation present.
+- Database migrations executed.
+- Database schema verified.
+- RLS policies verified.
+- API routes operational.
+- Authorisation verified.
+- Payment-provider integration verified.
+- Per-school payment runtime provisioned or correctly declared optional.
+- Accounting ledger integrity verified.
+- Financial transaction reconciliation verified.
+- Application suite integration verified.
+- Automated acceptance tests executed successfully.
+- Production approval granted.
+
+A test file existing is not proof that the test passed.
+
+A generic provisioning script existing is not proof that the required infrastructure exists.
+
+Do not report "READY" or "PROVISIONABLE" without the evidence required by the canonical F20 provisioning contract.
+
+Support optional payment-provider configurations where appropriate, but distinguish a valid optional configuration from a missing mandatory infrastructure dependency.
+
+13. Complete the frontend workflows
+
+The existing "AccountManagementTab.tsx" contains messaging that indicates student invoices, balances, payments, receipts, reconciliation, payroll and financial reports are not yet available.
+
+Reconcile this interface with the actual backend capabilities.
+
+Remove obsolete unavailable-feature messaging only when the corresponding complete workflow has actually been implemented and verified.
+
+Do not simply remove the warnings while leaving incomplete screens.
+
+Implement the appropriate finance navigation, views, API integrations, loading states, empty states, validation, errors, success feedback and permission handling.
+
+Ensure that:
+
+- Administrators can manage school financial operations.
+- Management can inspect financial performance.
+- Students can inspect their own financial obligations and payment records.
+- Guardians can inspect and settle the obligations of linked students.
+- All interfaces use the canonical F20 APIs.
+
+Reuse existing components and design conventions where possible.
+
+14. Automated tests and governed deployment verification
+
+Create or update automated tests to cover the complete F20 implementation.
+
+At minimum, include:
+
+Identity and registry tests
+
+- F20 is the only active School Finance feature.
+- Legacy F11 cannot be independently enabled or provisioned.
+- Historical identifier migration resolves safely to F20.
+- Canonical feature IDs and template versions agree.
+
+Provisioning tests
+
+- Canonical dependency closure is enforced.
+- All required migrations are included.
+- F20 cannot be silently removed from builder configuration.
+- Missing production approval produces an explicit governance failure.
+- Successful provisioning uses the canonical feature identity.
+- Existing school installations can migrate without data loss.
+
+Database and accounting tests
+
+- Migration closure.
+- Migration 109 and its RLS policies.
+- Tenant isolation.
+- Double-entry balance enforcement.
+- Bursary-to-general-ledger consolidation.
+- Fee payment accounting.
+- Refund accounting.
+- Duplicate transaction protection.
+- Reversal and audit history.
+- Financial statement accuracy.
+
+Payment integration tests
+
+- School Instance Payment Provisioning Service invocation.
+- Per-school runtime provisioning and lifecycle verification.
+- SCME credential synchronisation.
+- Provider connectivity validation.
+- Webhook verification.
+- Failure and retry handling.
+- Isolation between schools.
+- No exposure of raw provider secrets.
+
+Application suite tests
+
+- School Administration workflows.
+- School Management and Operations dashboards.
+- Student financial access.
+- Guardian financial access.
+- Student/guardian relationship enforcement.
+- Role-based access.
+- Cross-tenant access rejection.
+
+Deployment pipeline
+
+Update the appropriate governed Cloud Build validation and deployment pipelines to execute the relevant F20 test suites.
+
+At minimum, ensure relevant tests from these areas are included:
+
+- "server/schoolFinance/"
+- "server/bursary/"
+- "server/schoolPaymentProvisioning/"
+- "server/schoolPaymentRuntime/"
+- "server/scme/"
+- "server/features/"
+- F20 application suite integration tests.
+
+Do not assume that the existence of tests means they run in Cloud Build.
+
+Preserve the repository's GitHub-source and Cloud Build deployment authority. Do not introduce GitHub Actions as an alternative deployment authority.
+
+15. Existing installations and backward compatibility
+
+The implementation must support existing school instances that may already have legacy F11 configuration, bursary records, invoices, payment history or accounting data.
+
+Provide a controlled transition:
+
+1. Identify existing legacy finance feature registrations.
+2. Map them to canonical F20.
+3. Preserve all existing data and transaction history.
+4. Reconcile feature configuration.
+5. Apply only missing required migrations.
+6. Preserve payment-provider associations and credential references.
+7. Verify ledger integrity.
+8. Verify permissions.
+9. Mark legacy registrations as retired or migrated.
+10. Prevent duplicate F20 provisioning.
+
+The migration must be idempotent and recoverable.
+
+Do not delete historical finance data or disable an existing school's operational financial services during migration.
+
+16. Implementation boundaries and exclusions
+
+Do not:
+
+- Rebuild already functioning finance services without a demonstrated reason.
+- Create a second accounting system.
+- Maintain F11 and F20 as independent finance features.
+- Introduce a new financial identity or authorization architecture.
+- Conflate platform billing with school financial accounting.
+- Conflate central payment-provider provisioning with per-school payment runtime provisioning.
+- Expose payment-provider secrets in frontend configuration.
+- Bypass PIAM or existing school IAM controls.
+- Invent new Cloud Run services for application-level capabilities.
+- Apply the unprovisioned payment runtime template directly.
+- Make destructive production database changes.
+- Modify live GCP infrastructure or provision live school instances as part of this repository implementation.
+- Weaken production approval, migration governance, RLS, tenant isolation or financial audit controls.
+- Change unrelated application features or deployment architecture.
+- Mark an incomplete integration as production-ready.
+
+Preserve existing working functionality and repository conventions.
+
+17. Required implementation sequence
+
+Execute the work in controlled stages:
+
+Stage 1 — Canonical F20 identity and legacy retirement
+
+- Establish the canonical identity.
+- Reconcile registry and template definitions.
+- Remove independent legacy F11 feature paths.
+- Implement safe historical identifier migration.
+
+Stage 2 — Finance capability and accounting consolidation
+
+- Reconcile all legacy finance responsibilities.
+- Establish authoritative ledger architecture.
+- Integrate bursary transactions.
+- Verify financial statements and auditability.
+
+Stage 3 — Database and dependency reconciliation
+
+- Establish canonical dependency closure.
+- Reconcile all nine migrations.
+- Verify tenant isolation and RLS.
+
+Stage 4 — Payment provisioning integration
+
+- Connect F20 to the correct per-school payment provisioning service.
+- Verify SCME and runtime integration.
+- Correct provider readiness evidence.
+
+Stage 5 — Application suite integration
+
+- Integrate School Administration.
+- Integrate School Management and Operations.
+- Integrate student-facing finance workflows.
+- Integrate guardian-facing finance workflows.
+
+Stage 6 — Provisioning and readiness
+
+- Correct composition and feature execution.
+- Eliminate silent feature omission.
+- Implement evidence-based readiness and approval checks.
+
+Stage 7 — Tests and deployment governance
+
+- Add comprehensive automated acceptance tests.
+- Update the appropriate Cloud Build pipelines.
+- Run all applicable tests.
+- Produce evidence-backed final readiness results.
+
+Keep each stage independently reviewable and avoid unnecessary cross-cutting rewrites.
+
+18. Acceptance criteria
+
+The implementation is not complete until all of the following are demonstrated:
+
+1. F20 is the only active canonical School Finance feature.
+2. Legacy F11 is fully retired as an independent finance feature.
+3. No active provisioning or application registry path can independently activate F11.
+4. All valid F11 finance capabilities and responsibilities have been reconciled into F20.
+5. Existing school finance records and configurations remain intact.
+6. The canonical template, feature registry and provisioning manifests agree.
+7. The canonical dependency closure is enforced.
+8. The complete required migration closure is consistent and verified.
+9. Bursary and general accounting transactions are consolidated or formally and completely reconciled through an auditable subledger architecture.
+10. Student fee transactions appear correctly in the authoritative financial reports.
+11. F20 provisioning correctly invokes the per-school payment provisioning architecture where required.
+12. SCME remains the authoritative school-specific credential and policy boundary.
+13. School Administration has working finance administration workflows.
+14. School Management and Operations has working financial oversight workflows.
+15. Students have correctly scoped access to their own financial records.
+16. Guardians have correctly scoped access to their linked students' financial records.
+17. All application suites use the same authoritative financial domain.
+18. No unauthorised cross-tenant or cross-student financial access is possible.
+19. F20 cannot be silently dropped from provisioning configuration.
+20. Production readiness is based on actual test, database, infrastructure and approval evidence.
+21. Relevant F20 automated tests are executed by governed Cloud Build pipelines.
+22. No unrelated architecture or infrastructure has been modified.
+
+19. Final implementation report
+
+When finished, provide a detailed but concise evidence-based report containing:
+
+A. Legacy F11 retirement
+
+- Every retired registry entry, template and provisioning path.
+- Historical compatibility mappings retained.
+- Confirmation that F11 cannot be independently provisioned.
+
+B. Canonical F20 architecture
+
+- Canonical feature identity.
+- Authoritative template and version.
+- Dependencies.
+- Migration closure.
+- Provisioning lifecycle.
+
+C. Consolidated finance capabilities
+
+- All capabilities inherited and integrated.
+- Services reused.
+- Duplicate or obsolete implementations retired.
+
+D. Accounting integrity
+
+- Final ledger architecture.
+- Bursary posting integration.
+- Migration and reconciliation approach.
+- Evidence from accounting tests.
+
+E. Application suite integration
+
+Report separately for:
+
+- School Administration Suite.
+- School Management and Operations Suite.
+- Student-facing applications.
+- Guardian-facing applications.
+
+Identify actual completed interfaces, API connections and permission controls.
+
+F. Payment infrastructure
+
+- Integration with School Instance Payment Provisioning Service.
+- Per-school runtime status verification.
+- SCME integration.
+- Provider health-check implementation.
+
+G. Tests and production readiness
+
+- Tests added or modified.
+- Tests actually executed.
+- Test outcomes.
+- Cloud Build pipeline changes.
+- Outstanding blockers.
+- Production approval status.
+
+H. Files changed
+
+List every modified, created, retired or migrated file with a brief reason.
+
+I. Outstanding work
+
+Separate:
+
+- Repository implementation completed.
+- Repository implementation blocked.
+- External infrastructure verification required.
+- Human approval required.
+
+Do not report production approval unless the actual governance requirements have been satisfied.
+
+---
+
+Final instruction: Implement the architecture, not just the documentation. Make the smallest coherent set of changes that establishes F20 as the single authoritative School Finance feature across the platform. Preserve existing functionality and data, eliminate legacy feature duplication, and prove the integration through executable tests and verifiable implementation evidence.

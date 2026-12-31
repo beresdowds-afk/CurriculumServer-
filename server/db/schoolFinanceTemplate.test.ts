@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  SCHOOL_FINANCE_FEATURE_TEMPLATE as template,
+  SCHOOL_FINANCE_FEATURE_TEMPLATE as retiredTemplate,
   validateSchoolFinanceTemplateSettings
 } from '../../src/data/schoolFinanceFeatureTemplate';
 import {
@@ -17,18 +17,29 @@ const settings = {
   proprietorApprovalRequired: true
 };
 
-test('school finance template records intent and requires proprietor and provider approval', () => {
-  assert.equal(template.status, 'draft');
-  assert.equal(template.provisionable, false);
-  assert.deepEqual(template.settlementAccountApproval, {
+test('legacy F11 school finance draft template is permanently retired while canonical F20 template is registered and provisionable', () => {
+  assert.equal(retiredTemplate.status, 'deprecated');
+  assert.equal(retiredTemplate.provisionable, false);
+  assert.equal(retiredTemplate.retired, true);
+  assert.equal(retiredTemplate.retiredReplacedBy.code, 'F20');
+  assert.equal(retiredTemplate.retiredReplacedBy.featureId, 'school_finance');
+  assert.equal(retiredTemplate.retiredReplacedBy.templateId, 'school-finance-v1');
+  assert.equal(retiredTemplate.retiredReplacedBy.templateVersion, '2.1.0');
+  assert.deepEqual(retiredTemplate.settlementAccountApproval, {
     proposalRole: 'principal',
     approvalRole: 'proprietor',
     proprietorApprovalRequired: true,
     providerVerificationRequired: true
   });
   assert.deepEqual(validateSchoolFinanceTemplateSettings(settings), { valid: true, errors: [], settings });
+
+  // Canonical F20 entry replaces legacy draft in APPLICATION_FEATURE_TEMPLATE_REGISTRY
   assert.ok(APPLICATION_FEATURE_TEMPLATE_REGISTRY.some(entry =>
-    entry.featureId === template.featureId && entry.templateId === template.templateId && !entry.provisionable
+    entry.featureId === 'school_finance' &&
+    entry.templateId === 'school-finance-v1' &&
+    entry.versions.includes('2.1.0') &&
+    entry.status === 'published' &&
+    entry.provisionable === true
   ));
 });
 
@@ -50,10 +61,26 @@ test('template settings reject bypasses, unsupported providers and embedded bank
   }
 });
 
-test('unfinished finance feature and even valid intent settings cannot enter provisioning', () => {
-  assert.equal(validateProvisionableFeatures('app_curriculum_flow', [
-    'feat_student_registration', template.featureId
-  ]).valid, false);
+test('retired legacy feat_bursary_billing cannot enter new provisioning while canonical F20 requires explicit governance approval or opt-in', () => {
+  // Retired legacy F11 feature ID is rejected from new provisioning
+  const legacyValidation = validateProvisionableFeatures('app_curriculum_flow', [
+    'feat_student_registration', retiredTemplate.featureId
+  ]);
+  assert.equal(legacyValidation.valid, false);
+  assert.ok(legacyValidation.errors.some(e => /retired|consolidated into canonical F20/i.test(e)));
+
+  // Canonical F20 without formal human production_approved fails strict default gate unless explicitly opted in
+  const strictF20 = validateProvisionableFeatures('app_curriculum_flow', [
+    'feat_school_administration_identity', 'feat_student_registration', 'school_finance'
+  ]);
+  assert.equal(strictF20.valid, false);
+  const optInF20 = validateProvisionableFeatures(
+    'app_curriculum_flow',
+    ['feat_school_administration_identity', 'feat_student_registration', 'school_finance'],
+    { allowProvisionablePendingApproval: true }
+  );
+  assert.equal(optInF20.valid, true);
+
   const baseline = buildApplicationInstanceConfiguration({
     applicationId: 'app_curriculum_flow',
     templateId: 'school-standard',
@@ -64,14 +91,14 @@ test('unfinished finance feature and even valid intent settings cannot enter pro
   const config = {
     ...baseline,
     featureConfigurations: {
-      [template.featureId]: {
-        templateId: template.templateId,
-        templateVersion: template.templateVersion,
+      [retiredTemplate.featureId]: {
+        templateId: retiredTemplate.templateId,
+        templateVersion: retiredTemplate.templateVersion,
         settings
       }
     }
   };
   const result = validateApplicationInstanceConfiguration(config);
   assert.equal(result.valid, false);
-  assert.ok(result.errors.includes('School finance template is registered but not provisionable.'));
+  assert.ok(result.errors.some(e => /retired|consolidated into canonical F20/i.test(e)));
 });

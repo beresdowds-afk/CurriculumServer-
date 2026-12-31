@@ -16,6 +16,7 @@ import {
   type PspPaymentAdapter,
   type PspSplitLine
 } from './pspPaymentAdapters';
+import { consolidateBursarySubledgerJournalToGlTx } from '../schoolFinance/accountingService';
 
 const SETTLEMENT_EVENT_TYPES = new Set([
   'charge.success',
@@ -207,6 +208,24 @@ export class BursaryPspMultiSplitService {
     tenantId: string,
     instanceId: string
   ): Promise<BursaryPspMultiSplitConfigSettings> {
+    // Check canonical F20 ('school_finance') first; fall back to consolidated optional
+    // capability record ('bursary_psp_multi_split') for pre-migration instances & tests.
+    try {
+      const canonical = await client.query<{ state: string; config: Record<string, unknown> }>(
+        `SELECT state, config
+         FROM production.instance_feature_states
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND feature_id = 'school_finance'
+         LIMIT 1`,
+        [tenantId, instanceId]
+      );
+      const row = canonical.rows[0];
+      if (row && (row.state === 'enabled' || row.state === 'operational')) {
+        return (row.config || {}) as unknown as BursaryPspMultiSplitConfigSettings;
+      }
+    } catch {
+      // Fall through to FeatureLifecycleService check
+    }
+
     try {
       const record = await this.featureService.assertInstanceFeatureActive(
         client,
@@ -1020,6 +1039,24 @@ export class BursaryPspMultiSplitService {
       });
     }
 
+    // Recognize earned Tuition Revenue upon settled fee payment (DR Deferred Tuition, CR Tuition Revenue)
+    entries.push(
+      {
+        accountCode: '2200-DEFERRED-TUITION',
+        accountName: 'Deferred Tuition Revenue',
+        side: 'debit',
+        amountMinor: params.amountMinor,
+        studentId: params.studentId
+      },
+      {
+        accountCode: '4000-TUITION-REVENUE',
+        accountName: 'Tuition & School Fees Revenue',
+        side: 'credit',
+        amountMinor: params.amountMinor,
+        studentId: params.studentId
+      }
+    );
+
     await this.postBalancedJournalTx(client, {
       tenantId: params.tenantId,
       schoolId: params.schoolId,
@@ -1134,6 +1171,21 @@ export class BursaryPspMultiSplitService {
         ]
       );
     }
+
+    // Authoritative F20 General Ledger consolidation: every student invoice, fee payment,
+    // split allocation, and refund atomically posts into school_finance.journal_entries / journal_lines
+    // so Trial Balance, Income Statement, and Balance Sheet are always complete and reconciled.
+    await consolidateBursarySubledgerJournalToGlTx(client, {
+      tenantId: params.tenantId,
+      schoolId: params.schoolId,
+      subledgerJournalId: journalId,
+      subledgerSourceType: params.sourceType,
+      description: params.description,
+      currency: params.currency,
+      postedBy: params.postedBy,
+      entries: params.entries
+    });
+
     return journalId;
   }
 

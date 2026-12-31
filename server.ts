@@ -214,6 +214,7 @@ import {
   CsTameToCsIimeCapacityHandoffService
 } from './server/cstame/capacityHandoffService';
 import { createSchoolFinanceAccountingRouter } from './server/schoolFinance/routes';
+import { createF20SuitePortalRouter } from './server/schoolFinance/suitePortalRoutes';
 import { createIndependentLogisticsRouter } from './server/logistics/independentRoutes';
 import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
@@ -1243,17 +1244,31 @@ app.get('/api/domains/diagnose', (req: Request, res: Response) => {
 
 app.get('/api/admin/adc-diagnostic', (_req: Request, res: Response) => {
   const cfg = resolveGeminiRuntimeConfig();
+  const formattedAuthMode =
+    cfg.authMode === 'vertex_ai_impersonated'
+      ? 'VERTEX_AI_IMPERSONATED'
+      : cfg.authMode === 'vertex_ai_adc'
+        ? 'VERTEX_AI_ADC'
+        : cfg.authMode === 'api_key'
+          ? 'API_KEY'
+          : 'UNCONFIGURED';
   res.json({
     status: cfg.authMode === 'unconfigured' ? 'degraded' : 'ok',
-    authMode: cfg.authMode === 'api_key' ? 'API_KEY' : cfg.authMode === 'vertex_ai_adc' ? 'VERTEX_AI_ADC' : 'UNCONFIGURED',
+    authMode: formattedAuthMode,
     project: cfg.gcpProjectId || PLATFORM_GCP_ENVIRONMENT.projectId,
     location: cfg.gcpLocation || PLATFORM_GCP_ENVIRONMENT.region,
     runtimeServiceAccount: cfg.runtimeServiceAccount,
+    impersonatedServiceAccount: cfg.impersonatedServiceAccount || null,
+    productionMode: cfg.isProduction,
     timestamp: new Date().toISOString(),
     message:
       cfg.authMode === 'unconfigured'
-        ? 'Neither GEMINI_API_KEY nor Vertex AI ADC environment is configured.'
-        : 'Central AI Gateway Gemini runtime environment initialized cleanly.'
+        ? cfg.isProduction
+          ? 'Production Vertex AI service-account impersonation (AI_IMPERSONATED_SERVICE_ACCOUNT) is not configured; Central AI Gateway fails closed.'
+          : 'Central AI Gateway Vertex AI impersonation / local credential environment is not configured.'
+        : cfg.authMode === 'vertex_ai_impersonated'
+          ? 'Central AI Gateway Vertex AI service-account impersonation initialized cleanly.'
+          : 'Central AI Gateway non-production Gemini runtime environment initialized cleanly.'
   });
 });
 
@@ -3633,7 +3648,7 @@ app.get('/api/v1/embed/portal-widget', (req: Request, res: Response) => {
     tenantId: tenantId || 'tenant-kings-college',
     verifiedSchool: "King's College Lagos",
     curriculumStandards: 'NERDC National Curriculum Compliant',
-    portalUrl: `https://${tenantId || 'kingscollege'}.curriculumflow.com`,
+    portalUrl: `https://${tenantId || 'kingscollege'}.curriculumflow.com.ng`,
     badgeHtml: `<div style="font-family:system-ui;padding:12px;border:1px solid #10b981;border-radius:8px;display:inline-flex;align-items:center;gap:8px;"><span style="color:#10b981;font-weight:bold;">✓ CurriculumFlow Verified</span></div>`
   });
 });
@@ -9597,6 +9612,7 @@ app.use(
   createCustomDomainRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createPaymentConnectivityRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createSchoolFinanceAccountingRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createF20SuitePortalRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createIndependentLogisticsRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createHybridEdgeSyncRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createQaRouter({ getPool: getOptionalPool, authorizationMiddleware }),
@@ -10620,11 +10636,23 @@ async function startServer() {
   // Initialize Vite asynchronously while binding the HTTP listener immediately so health checks and
   // dev-server readiness probes succeed without waiting on Vite's cold startup.
   let viteServerRef: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
+  let viteFlowRef: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
   if (process.env.NODE_ENV !== 'production' && process.env.UNIFIED_BACKEND_API_ONLY !== 'true') {
+    const devPreviewRoutesPlugin = {
+      name: 'curriculum-dev-preview-routes',
+      transformIndexHtml(html: string) {
+        return html.replace(
+          '</head>',
+          '    <meta name="curriculum-preview-routes" data-server="/" data-flow="/flow/" />\n  </head>'
+        );
+      }
+    };
+
     const viteReadyPromise = import('vite')
       .then(({ createServer: createStandaloneServerPreview }) =>
         createStandaloneServerPreview({
           configFile: path.resolve(process.cwd(), 'vite.server.config.ts'),
+          plugins: [devPreviewRoutesPlugin],
           server: {
             middlewareMode: true,
             hmr: false,
@@ -10646,12 +10674,47 @@ async function startServer() {
       console.error(`[VitePreview] Initialization failed: ${safeMsg}`);
     });
 
+    const viteFlowReadyPromise = import('vite')
+      .then(({ createServer: createStandaloneFlowPreview }) =>
+        createStandaloneFlowPreview({
+          configFile: path.resolve(process.cwd(), 'vite.flow.config.ts'),
+          base: '/flow/',
+          plugins: [devPreviewRoutesPlugin],
+          server: {
+            middlewareMode: true,
+            hmr: false,
+            ws: false,
+            watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
+            fs: {
+              allow: [process.cwd()]
+            }
+          },
+          appType: 'spa'
+        })
+      )
+      .then(vite => {
+        viteFlowRef = vite;
+        return vite;
+      });
+    viteFlowReadyPromise.catch(err => {
+      const safeMsg = err instanceof Error ? err.message : 'Vite Flow preview initialization failed';
+      console.error(`[ViteFlowPreview] Initialization failed: ${safeMsg}`);
+    });
+
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.path.startsWith('/api') || req.path === '/healthz' || req.path === '/livez' || req.path === '/readyz') {
         next();
         return;
       }
-      res.setHeader('X-Curriculum-App', 'curriculum_server');
+
+      if (req.path === '/flow') {
+        const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+        res.redirect(302, `/flow/${qs}`);
+        return;
+      }
+
+      const isFlowPreviewRoute = req.path.startsWith('/flow/');
+      res.setHeader('X-Curriculum-App', isFlowPreviewRoute ? 'curriculum_flow' : 'curriculum_server');
 
       // Reject obsolete default Vite cache URLs instead of returning SPA HTML fallback
       if (req.path.startsWith('/node_modules/.vite/')) {
@@ -10661,7 +10724,10 @@ async function startServer() {
       }
 
       // Prevent stale browser/proxy caches from serving old ESM transforms referencing outdated dep hashes
-      const isImmutablePrebundledDep = req.path.includes('/.vite-curriculum-server/deps/') && typeof req.query.v === 'string';
+      const isImmutablePrebundledDep =
+        (req.path.includes('/.vite-curriculum-server/deps/') ||
+          req.path.includes('/.vite-curriculum-flow/deps/')) &&
+        typeof req.query.v === 'string';
       if (!isImmutablePrebundledDep) {
         delete req.headers['if-none-match'];
         delete req.headers['if-modified-since'];
@@ -10674,6 +10740,21 @@ async function startServer() {
         }) as typeof res.setHeader;
         originalSetHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         originalSetHeader('Pragma', 'no-cache');
+      }
+
+      if (isFlowPreviewRoute) {
+        if (viteFlowRef) {
+          viteFlowRef.middlewares(req, res, next);
+          return;
+        }
+        viteFlowReadyPromise
+          .then(vite => {
+            vite.middlewares(req, res, next);
+          })
+          .catch(err => {
+            next(err);
+          });
+        return;
       }
 
       if (viteServerRef) {
@@ -10722,7 +10803,10 @@ async function startServer() {
           console.error('Textbook worker shutdown failed:', err instanceof Error ? err.message : String(err));
         })
       : Promise.resolve();
-    const closeVite = viteServerRef ? viteServerRef.close().catch(() => undefined) : Promise.resolve();
+    const closeVite = Promise.allSettled([
+      viteServerRef ? viteServerRef.close().catch(() => undefined) : Promise.resolve(),
+      viteFlowRef ? viteFlowRef.close().catch(() => undefined) : Promise.resolve()
+    ]);
     server.close(() => {
       void Promise.allSettled([
         stopTextbookWorker,

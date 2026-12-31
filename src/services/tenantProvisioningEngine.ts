@@ -247,7 +247,7 @@ export function executeNextProvisioningStep(
     }
 
     case 'domain_dns_routing': {
-      const domainName = tenantDraft.customDomain || tenantDraft.subdomain || `${tenantDraft.schoolSlug}.curriculumflow.com`;
+      const domainName = tenantDraft.customDomain || tenantDraft.subdomain || `${tenantDraft.schoolSlug}.curriculumflow.com.ng`;
       step.logs.push(`[${timestamp}] Routing gateway target: ${domainName}`);
       step.logs.push(`[${timestamp}] Created Anycast Edge CNAME record -> ingress.curriculumserver.ng`);
       currentJob.currentState = 'SSL_CONFIGURING';

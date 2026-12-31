@@ -767,4 +767,287 @@ export class SchoolAiActivationService {
       };
     });
   }
+
+  /**
+   * Inspects authoritative AI entitlement, school budget configuration, and recent activation events
+   * for a specific provisioned school instance (platform control-plane only).
+   */
+  async getSchoolAiStatus(
+    principal: VerifiedTenantPrincipal,
+    input: { tenantId: string; applicationInstanceId: string }
+  ): Promise<{
+    tenantId: string;
+    applicationInstanceId: string;
+    entitlement: Record<string, unknown> | null;
+    schoolConfiguration: Record<string, unknown> | null;
+    recentEvents: Array<Record<string, unknown>>;
+  }> {
+    this.assertPlatformAuthority(principal);
+    return withControlPlaneTransaction(this.pool, principal, async client => {
+      const entRes = await client.query<Record<string, unknown>>(
+        `SELECT id, application_id, status, activation_status, commercial_subscription_id,
+                commercial_subscription_status, allowed_capabilities, allowed_models,
+                daily_request_limit, monthly_request_limit, monthly_token_limit,
+                commercial_monthly_token_cap, max_concurrent_requests, expires_at, updated_at
+         FROM production.tenant_ai_entitlements
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         ORDER BY created_at DESC LIMIT 1`,
+        [input.tenantId, input.applicationInstanceId]
+      );
+      const cfgRes = await client.query<Record<string, unknown>>(
+        `SELECT school_id, curriculum_standard, default_model_tier, monthly_token_budget,
+                authorized_commercial_token_cap, activation_state, soft_cap_percent,
+                require_teacher_review_for_lesson_drafts, enable_student_policy_tutor,
+                require_parent_consent_for_minor_tutoring, updated_at
+         FROM production.school_ai_configurations
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         LIMIT 1`,
+        [input.tenantId, input.applicationInstanceId]
+      );
+      const evtRes = await client.query<Record<string, unknown>>(
+        `SELECT id, action, previous_status, new_status, subscription_status,
+                authorized_monthly_token_cap, actor_user_id, reason, correlation_id, created_at
+         FROM production.school_ai_activation_events
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         ORDER BY created_at DESC LIMIT 15`,
+        [input.tenantId, input.applicationInstanceId]
+      );
+      return {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        entitlement: entRes.rows[0] || null,
+        schoolConfiguration: cfgRes.rows[0] || null,
+        recentEvents: evtRes.rows
+      };
+    });
+  }
+
+  /**
+   * Adjusts a school's platform-authorized commercial monthly token cap, immediately clamping
+   * tenant_ai_entitlements and school_ai_configurations budgets so local configs can never exceed
+   * the commercial tier ceiling, with immutable control-plane audit logging.
+   */
+  async updateSchoolCommercialTokenCap(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      tenantId: string;
+      applicationInstanceId: string;
+      authorizedMonthlyTokenCap: number;
+      reason: string;
+      correlationId?: string;
+    }
+  ): Promise<{
+    tenantId: string;
+    applicationInstanceId: string;
+    previousCommercialTokenCap: number | null;
+    authorizedCommercialTokenCap: number;
+    effectiveSchoolBudget: number | null;
+  }> {
+    this.assertPlatformAuthority(principal);
+    if (!Number.isFinite(input.authorizedMonthlyTokenCap) || input.authorizedMonthlyTokenCap < 10_000) {
+      throw new AiGatewayError(
+        'VALIDATION_ERROR',
+        'authorizedMonthlyTokenCap must be a finite integer >= 10,000 tokens.',
+        400
+      );
+    }
+    if (!input.reason || !input.reason.trim()) {
+      throw new AiGatewayError('VALIDATION_ERROR', 'A governance reason is required when updating commercial token caps.', 400);
+    }
+
+    const cap = Math.floor(input.authorizedMonthlyTokenCap);
+    const correlationId = input.correlationId || crypto.randomUUID();
+
+    return withControlPlaneTransaction(this.pool, principal, async client => {
+      const entRes = await client.query<{
+        id: string;
+        status: string;
+        monthly_token_limit: number;
+        commercial_monthly_token_cap: number | null;
+      }>(
+        `SELECT id, status, monthly_token_limit, commercial_monthly_token_cap
+         FROM production.tenant_ai_entitlements
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         ORDER BY created_at DESC LIMIT 1`,
+        [input.tenantId, input.applicationInstanceId]
+      );
+      if (entRes.rows.length === 0) {
+        throw new AiGatewayError(
+          'ENTITLEMENT_DENIED',
+          'No AI entitlement exists for this school instance.',
+          404
+        );
+      }
+
+      const prevCap = entRes.rows[0].commercial_monthly_token_cap;
+      await client.query(
+        `UPDATE production.tenant_ai_entitlements
+         SET commercial_monthly_token_cap = $3,
+             monthly_token_limit = LEAST(monthly_token_limit, $3),
+             updated_at = now()
+         WHERE id = $1 AND tenant_id = $2`,
+        [entRes.rows[0].id, input.tenantId, cap]
+      );
+
+      const cfgRes = await client.query<{ monthly_token_budget: number }>(
+        `UPDATE production.school_ai_configurations
+         SET authorized_commercial_token_cap = $3,
+             monthly_token_budget = LEAST(monthly_token_budget, $3),
+             updated_at = now()
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         RETURNING monthly_token_budget`,
+        [input.tenantId, input.applicationInstanceId, cap]
+      );
+      const effectiveSchoolBudget =
+        cfgRes.rows[0]?.monthly_token_budget != null ? Number(cfgRes.rows[0].monthly_token_budget) : null;
+
+      await client.query(
+        `INSERT INTO production.school_ai_activation_events (
+           tenant_id, application_instance_id, action, previous_status, new_status,
+           authorized_monthly_token_cap, actor_user_id, actor_role, reason, correlation_id
+         ) VALUES ($1, $2, 'reconcile', $3, $3, $4, $5, $6, $7, $8)`,
+        [
+          input.tenantId,
+          input.applicationInstanceId,
+          entRes.rows[0].status,
+          cap,
+          principal.userId,
+          principal.role,
+          input.reason.trim(),
+          correlationId
+        ]
+      );
+
+      await client.query(
+        `INSERT INTO control_plane.ai_platform_admin_audit_logs (
+           actor_user_id, actor_role, action, target_scope,
+           target_tenant_id, target_application_instance_id, reason,
+           before_state, after_state, correlation_id
+         ) VALUES (
+           $1, $2, 'school_commercial_cap_updated', 'school_instance',
+           $3, $4, $5, $6::jsonb, $7::jsonb, $8
+         )`,
+        [
+          principal.userId,
+          principal.role,
+          input.tenantId,
+          input.applicationInstanceId,
+          input.reason.trim(),
+          JSON.stringify({ commercialMonthlyTokenCap: prevCap }),
+          JSON.stringify({ commercialMonthlyTokenCap: cap, effectiveSchoolBudget }),
+          correlationId
+        ]
+      );
+
+      return {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        previousCommercialTokenCap: prevCap,
+        authorizedCommercialTokenCap: cap,
+        effectiveSchoolBudget
+      };
+    });
+  }
+
+  /**
+   * Synchronizes commercial subscription lifecycle transitions into school AI entitlements.
+   * Non-eligible statuses ('suspended', 'expired', 'cancelled', 'revoked') immediately terminate
+   * live AI access; returning to 'active' updates commercial status without bypassing explicit
+   * restoration approval if the school was previously suspended.
+   */
+  async reconcileCommercialSubscriptionStatus(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      tenantId: string;
+      applicationInstanceId: string;
+      subscriptionId?: string | null;
+      subscriptionStatus: 'active' | 'grace_period' | 'suspended' | 'expired' | 'cancelled' | 'revoked';
+      reason: string;
+      correlationId?: string;
+    }
+  ): Promise<{
+    tenantId: string;
+    applicationInstanceId: string;
+    subscriptionStatus: string;
+    resultingAiStatus: 'active' | 'suspended' | 'revoked' | 'unchanged';
+  }> {
+    this.assertPlatformAuthority(principal);
+    if (!input.reason || !input.reason.trim()) {
+      throw new AiGatewayError('VALIDATION_ERROR', 'A reconciliation reason is required.', 400);
+    }
+
+    if (input.subscriptionStatus === 'revoked' || input.subscriptionStatus === 'cancelled') {
+      await this.revokeSchoolInstanceAi(principal, {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        reason: `Commercial subscription ${input.subscriptionStatus}: ${input.reason.trim()}`,
+        correlationId: input.correlationId
+      });
+      return {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        subscriptionStatus: input.subscriptionStatus,
+        resultingAiStatus: 'revoked'
+      };
+    }
+
+    if (input.subscriptionStatus === 'suspended' || input.subscriptionStatus === 'expired') {
+      await this.suspendSchoolInstanceAi(principal, {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        reason: `Commercial subscription ${input.subscriptionStatus}: ${input.reason.trim()}`,
+        correlationId: input.correlationId
+      });
+      return {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        subscriptionStatus: input.subscriptionStatus,
+        resultingAiStatus: 'suspended'
+      };
+    }
+
+    // Active or grace_period: sync commercial_subscription_status without auto-restoring suspended entitlements
+    const correlationId = input.correlationId || crypto.randomUUID();
+    return withControlPlaneTransaction(this.pool, principal, async client => {
+      const updated = await client.query<{ status: string }>(
+        `UPDATE production.tenant_ai_entitlements
+         SET commercial_subscription_status = $3,
+             commercial_subscription_id = COALESCE($4::uuid, commercial_subscription_id),
+             updated_at = now()
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         RETURNING status`,
+        [input.tenantId, input.applicationInstanceId, input.subscriptionStatus, input.subscriptionId ?? null]
+      );
+      const currentStatus = (updated.rows[0]?.status || 'unchanged') as
+        | 'active'
+        | 'suspended'
+        | 'revoked'
+        | 'unchanged';
+
+      await client.query(
+        `INSERT INTO production.school_ai_activation_events (
+           tenant_id, application_instance_id, action, previous_status, new_status,
+           subscription_id, subscription_status, actor_user_id, actor_role, reason, correlation_id
+         ) VALUES ($1, $2, 'reconcile', $3, $3, $4::uuid, $5, $6, $7, $8, $9)`,
+        [
+          input.tenantId,
+          input.applicationInstanceId,
+          currentStatus,
+          input.subscriptionId ?? null,
+          input.subscriptionStatus,
+          principal.userId,
+          principal.role,
+          input.reason.trim(),
+          correlationId
+        ]
+      );
+
+      return {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        subscriptionStatus: input.subscriptionStatus,
+        resultingAiStatus: currentStatus
+      };
+    });
+  }
 }

@@ -523,22 +523,38 @@ export function validateSchoolFinanceFullSettings(
 
 export const SCHOOL_FINANCE_REMEDIATED_TEMPLATE: ProvisionableFeatureTemplate<SchoolFinanceFullSettings> = {
   templateId: 'school-finance-v1',
-  templateVersion: '1.1.0',
-  featureId: 'feat_bursary_billing',
+  templateVersion: '2.1.0',
+  featureId: 'school_finance',
   featureNumber: 20,
-  name: 'School Finance',
+  name: 'F20 — School Finance',
   ownership: 'curriculum_flow',
   applicationId: 'app_curriculum_flow',
-  description: 'Complete school-instance financial management (F11): immutable fee policies, SCME-governed school PSP credential management, proprietor-governed settlement accounts, Chart of Accounts, balanced double-entry general ledger, expense workflows, payroll & authorized disbursements, and Trial Balance / Income Statement / Balance Sheet reporting.',
+  description: 'Authoritative consolidated F20 School Finance feature (retires legacy F11 feat_bursary_billing): immutable fee policies, student invoicing, optional multi-beneficiary PSP split collection, SCME-governed school PSP credential management, proprietor-governed settlement accounts, Chart of Accounts, consolidated double-entry general ledger, expenses, payroll, disbursements, financial statements, and School Admin / Management / Student / Guardian suite integration.',
   status: 'published',
   provisionable: true,
   requiresHumanApprovalForProvisioning: false,
-  humanApprovalReason: 'Feature installation proceeds via governed automation once billing gate is satisfied; separate proprietor approval is required for financial settlement account activation, payout destination changes, and disbursement authorization.',
-  dependencies: ['feat_school_administration_identity'],
-  optionalDependencies: ['feat_central_storage_services', 'bursary_psp_multi_split', 'feat_payment_provider_connectivity'],
+  humanApprovalReason: 'Feature installation proceeds via governed automation once commercial entitlement and governance readiness are satisfied; separate proprietor approval is required for financial settlement account activation, payout destination changes, and disbursement authorization.',
+  dependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
+  optionalDependencies: ['feat_central_storage_services', 'cf_hr', 'feat_payment_provider_connectivity'],
   conflictsWith: [],
   requiredDatabaseCapabilities: [
     'school_finance.fee_policies',
+    'school_finance.fee_schedules',
+    'school_finance.installment_plans',
+    'school_finance.fee_adjustments',
+    'school_finance.student_invoices',
+    'school_finance.invoice_line_items',
+    'school_finance.allocation_rules',
+    'school_finance.allocation_rule_approvals',
+    'school_finance.psp_transactions',
+    'school_finance.psp_split_distributions',
+    'school_finance.webhook_events',
+    'school_finance.webhook_dead_letters',
+    'school_finance.ledger_journals',
+    'school_finance.ledger_entries',
+    'school_finance.settlement_reconciliations',
+    'school_finance.refunds_and_reversals',
+    'school_finance.official_receipts',
     'school_finance.settlement_account_requests',
     'school_finance.chart_of_accounts',
     'school_finance.journal_entries',
@@ -553,7 +569,7 @@ export const SCHOOL_FINANCE_REMEDIATED_TEMPLATE: ProvisionableFeatureTemplate<Sc
     'school_finance.payment_runtime_checkpoints',
     'school_finance.payment_runtime_audit_events'
   ],
-  requiredMigrations: [29, 30, 36, 37, 45, 49, 109],
+  requiredMigrations: [20, 29, 30, 36, 37, 45, 49, 64, 109, 113],
   requiredStorageCapabilities: ['optional_financial_receipt_archival', 'scme_governed_secret_manager_school_credentials'],
   authRequirements: {
     authentication: 'tenant_user_session',
@@ -562,7 +578,9 @@ export const SCHOOL_FINANCE_REMEDIATED_TEMPLATE: ProvisionableFeatureTemplate<Sc
   },
   requiredPermissions: [
     'school_finance.policies.read',
+    'school_finance.policies.create',
     'school_finance.policies.approve',
+    'school_finance.policies.supersede',
     'school_finance.settlement.read',
     'school_finance.settlement.manage',
     'school_finance.settlement.approve',
@@ -572,17 +590,30 @@ export const SCHOOL_FINANCE_REMEDIATED_TEMPLATE: ProvisionableFeatureTemplate<Sc
     'school_finance.expenses.approve',
     'school_finance.payroll.manage',
     'school_finance.payroll.approve',
-    'school_finance.statements.read'
+    'school_finance.statements.read',
+    'school_finance.management.overview.read',
+    'school_finance.student.self.read',
+    'school_finance.guardian.ward.read',
+    'school_finance.guardian.ward.pay',
+    'bursary.fees.read',
+    'bursary.fees.manage',
+    'bursary.invoices.manage',
+    'bursary.splits.manage',
+    'bursary.splits.approve',
+    'bursary.payments.initiate',
+    'bursary.ledger.read',
+    'bursary.reconcile.manage',
+    'bursary.refunds.manage'
   ],
   infrastructureRequirements: ['postgresql_rls', 'scme_credential_governance', 'school_payment_provider_runtime_job'],
   externalIntegrations: [
     {
       integrationId: 'school_psp_gateway',
-      label: 'School Payment Provider Connectivity (Paystack / Flutterwave / OPay / Interswitch)',
+      label: 'School Payment Provider Connectivity (SCME + SchoolInstancePaymentProvisioningService: Paystack / Flutterwave / OPay / Interswitch)',
       requiredForCoreProvisioning: false,
       requiredForLiveActivation: true,
       requiredEnvVars: ['PAYSTACK_SECRET_KEY', 'FLUTTERWAVE_SECRET_KEY', 'OPAY_SECRET_KEY', 'INTERSWITCH_CLIENT_ID'],
-      failClosedBehavior: 'Internal accounting, Chart of Accounts, expenses, payroll preparation, and financial statements operate on PostgreSQL; live payment settlement and external payout execution fail closed until Payment Provider Connectivity is verified.'
+      failClosedBehavior: 'Internal accounting, Chart of Accounts, fee policies, manual invoicing, expenses, payroll preparation, and financial statements operate on PostgreSQL; live online payment checkout and provider verification fail closed until SCME credentials and per-school payment runtime provisioning are verified.'
     }
   ],
   defaultSettings: {
@@ -597,25 +628,38 @@ export const SCHOOL_FINANCE_REMEDIATED_TEMPLATE: ProvisionableFeatureTemplate<Sc
   },
   validateConfiguration: validateSchoolFinanceFullSettings,
   provisioningInstructions: [
-    'Verify migrations 029, 030, 036, 037, 045, and 049 are applied with Forced RLS.',
-    'Seed default Nigerian school Chart of Accounts (Assets, Liabilities, Equity, Tuition Revenue, Operating Expenses, Payroll).',
-    'Verify strict isolation from Curriculum Server platform subscription billing tables.',
-    'Bind optional Central Storage entitlement for expense vouchers and payroll PDFs.'
+    'Verify all canonical F20 migrations 020, 029, 030, 036, 037, 045, 049, 064, 109, and 113 are applied with Forced RLS and zero duplicate/unposted subledger drift.',
+    'Seed default school Chart of Accounts (Assets, PSP Clearing, Tuition Receivable, Deferred Tuition, Split Beneficiary Clearing, Equity, Revenue, Expenses, Payroll).',
+    'Verify bursary subledger-to-general-ledger consolidation into school_finance.journal_entries and school_finance.journal_lines.',
+    'If online payments are enabled, provision per-school payment runtime via SchoolInstancePaymentProvisioningService, synchronize SCME credential policy, and verify runtime health (never applying the template-only manifest directly or exposing raw PSP secrets).',
+    'Verify strict domain separation from Curriculum Server platform billing (billing.*) and central curriculum-payment-provider-provisioner.',
+    'Bind optional Central Storage entitlement for expense vouchers, official receipts, and payroll summaries.'
   ],
   rollbackInstructions: [
-    'Disable new financial postings while preserving all immutable ledger entries and audit events.'
+    'Disable new financial postings while preserving all immutable subledger and general ledger entries, receipts, and audit events.'
   ],
-  healthChecks: ['GET /api/v1/school-finance-accounting/accounts', 'double_entry_trial_balance_invariant'],
+  healthChecks: [
+    'GET /api/v1/school-finance-accounting/accounts',
+    'GET /api/v1/school-finance/management/dashboard',
+    'double_entry_trial_balance_invariant',
+    'subledger_to_gl_reconciliation_invariant'
+  ],
   acceptanceTests: [
     'server/schoolFinance/schoolFinanceAccounting.test.ts',
+    'server/schoolFinance/f20ConsolidationAndSuites.test.ts',
+    'server/bursary/bursaryMultiSplit.test.ts',
+    'server/bursary/bursaryPaymentIntegrity.test.ts',
     'server/db/schoolFinancePolicies.test.ts',
-    'server/db/schoolSettlementAccounts.test.ts'
+    'server/db/schoolSettlementAccounts.test.ts',
+    'server/schoolPaymentProvisioning/schoolInstancePaymentProvisioning.test.ts',
+    'server/schoolPaymentRuntime/schoolPaymentRemediation.test.ts'
   ],
   productionReadinessRequirements: [
     'Balanced double-entry ledger invariant (SUM(debit) == SUM(credit)) enforced at service and database level',
-    'Immutable posted journals (corrections via reversal entries only)',
-    'Proprietor approval preserved for settlement accounts and disbursements',
-    'Complete domain separation from Curriculum Server platform billing'
+    'Authoritative general ledger consolidation of all student invoices, fee payments, split allocations, refunds, expenses, payroll, and disbursements',
+    'Immutable posted journals (corrections via reversal entries only) and maker-checker segregation of duties on expenses, payroll, disbursements, and settlement accounts',
+    'Strict tenant, role, self-student, and verified parent-ward isolation across all 4 application suites',
+    'Complete domain separation from Curriculum Server platform billing (billing.*)'
   ]
 };
 
@@ -1321,7 +1365,7 @@ export const REMEDIATED_FEATURE_TEMPLATE_REGISTRY: Readonly<Record<RemediatedFea
   feat_central_storage_services: CENTRAL_STORAGE_SERVICES_TEMPLATE,
   feat_custom_domain_whitelabel: CUSTOM_DOMAIN_WHITELABEL_TEMPLATE,
   feat_payment_provider_connectivity: PAYMENT_PROVIDER_CONNECTIVITY_TEMPLATE,
-  feat_bursary_billing: SCHOOL_FINANCE_REMEDIATED_TEMPLATE,
+  school_finance: SCHOOL_FINANCE_REMEDIATED_TEMPLATE,
   feat_logistics_gate_security: GATE_SECURITY_TEMPLATE,
   feat_logistics_elibrary: DIGITAL_LIBRARY_TEMPLATE,
   feat_logistics_boarding_house: BOARDING_HOUSE_TEMPLATE,
@@ -1338,10 +1382,42 @@ export function getRemediatedFeatureTemplate(featureId: string): ProvisionableFe
   return (REMEDIATED_FEATURE_TEMPLATE_REGISTRY as Record<string, ProvisionableFeatureTemplate<unknown>>)[featureId];
 }
 
+/**
+ * Controlled legacy compatibility resolver used ONLY for migrating historical
+ * F11 (`feat_bursary_billing` / `bursary_psp_multi_split`) installations into
+ * canonical F20 (`school_finance`). Never used to independently provision F11.
+ */
+export function resolveRemediatedFeatureTemplateForMigration(featureId: string): {
+  template: ProvisionableFeatureTemplate<unknown> | undefined;
+  canonicalFeatureId: string;
+  migratedFromRetiredAlias: boolean;
+} {
+  if (featureId === 'feat_bursary_billing' || featureId === 'bursary_psp_multi_split' || featureId === 'F11' || featureId === 'bursary_finance') {
+    return {
+      template: SCHOOL_FINANCE_REMEDIATED_TEMPLATE,
+      canonicalFeatureId: 'school_finance',
+      migratedFromRetiredAlias: true
+    };
+  }
+  return {
+    template: getRemediatedFeatureTemplate(featureId),
+    canonicalFeatureId: featureId,
+    migratedFromRetiredAlias: false
+  };
+}
+
 export function validateRemediatedFeatureConfiguration(
   featureId: string,
   settings: unknown
 ): FeatureTemplateValidationResult<unknown> {
+  if (featureId === 'feat_bursary_billing' || featureId === 'F11' || featureId === 'bursary_finance') {
+    return {
+      valid: false,
+      errors: [
+        `Legacy F11 identifier '${featureId}' is retired and cannot be configured independently. Use canonical F20 ('school_finance', template 'school-finance-v1@2.1.0').`
+      ]
+    };
+  }
   const template = getRemediatedFeatureTemplate(featureId);
   if (!template) {
     return { valid: false, errors: [`No remediated feature template registered for '${featureId}'.`] };

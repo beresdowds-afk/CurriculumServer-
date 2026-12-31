@@ -425,6 +425,71 @@ export function createAiAdvisorAndPlatformAdminRouter(
   );
 
   router.get(
+    '/platform/ai/schools/:tenantId/instances/:instanceId/status',
+    options.authorizationMiddleware.platformAdministrator,
+    async (req, res) => {
+      try {
+        const status = await getService().getSchoolAiStatus(toPrincipal(req), {
+          tenantId: String(req.params.tenantId),
+          applicationInstanceId: String(req.params.instanceId)
+        });
+        res.json({ status });
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
+
+  router.put(
+    '/platform/ai/schools/:tenantId/instances/:instanceId/commercial-cap',
+    options.authorizationMiddleware.platformAdministrator,
+    async (req, res) => {
+      try {
+        const body = (req.body || {}) as Record<string, unknown>;
+        const updated = await getService().updateSchoolCommercialTokenCap(toPrincipal(req), {
+          tenantId: String(req.params.tenantId),
+          applicationInstanceId: String(req.params.instanceId),
+          authorizedMonthlyTokenCap: Number(body.authorizedMonthlyTokenCap),
+          reason: String(body.reason || '')
+        });
+        res.json({ commercialCap: updated });
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/platform/ai/schools/:tenantId/instances/:instanceId/reconcile-subscription',
+    options.authorizationMiddleware.platformAdministrator,
+    async (req, res) => {
+      try {
+        const body = (req.body || {}) as Record<string, unknown>;
+        const status = String(body.subscriptionStatus || '') as
+          | 'active'
+          | 'grace_period'
+          | 'suspended'
+          | 'expired'
+          | 'cancelled'
+          | 'revoked';
+        if (!['active', 'grace_period', 'suspended', 'expired', 'cancelled', 'revoked'].includes(status)) {
+          throw new AiGatewayError('VALIDATION_ERROR', `Unsupported subscriptionStatus '${status}'.`, 400);
+        }
+        const reconciliation = await getService().reconcileSchoolSubscriptionAiState(toPrincipal(req), {
+          tenantId: String(req.params.tenantId),
+          applicationInstanceId: String(req.params.instanceId),
+          subscriptionId: body.subscriptionId ? String(body.subscriptionId) : null,
+          subscriptionStatus: status,
+          reason: String(body.reason || '')
+        });
+        res.json({ reconciliation });
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
     '/platform/ai/usage',
     options.authorizationMiddleware.platformAdministrator,
     async (req, res) => {

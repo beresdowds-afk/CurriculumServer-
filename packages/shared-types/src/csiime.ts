@@ -282,12 +282,16 @@ export interface CsIimeGitHubWorkflowRunRecord {
   readonly completedAt: string | null;
   readonly updatedAt: string;
   readonly executionPlatform?: 'GOOGLE_CLOUD_BUILD';
+  readonly cloudBuildProjectId?: string | null;
+  readonly cloudBuildRegion?: string | null;
   readonly cloudBuildTriggerName?: string | null;
   readonly cloudBuildConfigFile?: string | null;
+  readonly cloudBuildOperationName?: string | null;
   readonly cloudBuildBuildId?: string | null;
   readonly cloudBuildLogUrl?: string | null;
   readonly auditCorrelationId?: string | null;
   readonly callingServiceIdentity?: string | null;
+  readonly submissionAmbiguous?: boolean;
   readonly executionContractEnvelope?: CsIimeCloudBuildExecutionContractEnvelope | null;
 }
 

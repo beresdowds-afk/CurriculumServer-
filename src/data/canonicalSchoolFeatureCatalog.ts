@@ -1362,7 +1362,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       }
     }),
     honestLimitations: [
-      'Live Gemini AI advisory responses require Central AI Gateway credentials (GEMINI_API_KEY or Vertex AI ADC); fails closed when unconfigured.'
+      'Live Gemini AI advisory responses execute through the Central AI Gateway using server-side Vertex AI service-account impersonation in production; fails closed when unconfigured.'
     ]
   },
 
@@ -2095,17 +2095,17 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     ]
   },
 
-  // F11 — School Finance & Bursary Management
+  // F20 — School Finance (retires legacy F11 feat_bursary_billing)
   {
-    code: 'F11',
+    code: 'F20',
     canonicalId: 'school_finance',
     kind: 'school_feature',
-    name: 'School Finance & Bursary Management',
+    name: 'F20 — School Finance',
     owner: 'School Finance & Bursary Domain',
     owningApplicationId: 'app_curriculum_flow',
     supportedApplications: ['app_curriculum_flow'],
     responsibility:
-      'Consolidates fee schedules, student billing, payment collection records, bursary management, scholarship records, double-entry financial ledger, expenses, payroll-related financial integration (via CF-HR contract), financial reporting, financial analytics, and payment reconciliation. Integrates Bursary PSP Multi-Split as an optional capability and consumes centrally managed Payment Provider Connectivity without conflating school billing with Google Cloud billing.',
+      'Authoritative consolidated F20 School Finance feature (retires legacy F11 feat_bursary_billing): fee policies, fee schedules, student invoicing, payment collection, bursary subledger consolidated into the authoritative double-entry general ledger, expenses, payroll financial integration (via CF-HR contract), disbursements, Trial Balance / Income Statement / Balance Sheet reporting, payment reconciliation, SCME-governed school PSP credential management, and School Admin / Management / Student / Guardian suite integration.',
     capabilities: [
       'fee_schedules',
       'student_billing',
@@ -2117,19 +2117,22 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       'payroll_financial_integration_with_cf_hr',
       'financial_reporting_and_analytics',
       'payment_reconciliation',
-      'school_payment_provider_management'
+      'school_payment_provider_management',
+      'student_self_finance_portal',
+      'guardian_ward_finance_portal',
+      'management_financial_oversight'
     ],
     optionalCapabilities: [
       {
         capabilityId: 'school_payment_provider_management',
         name: 'School Payment Provider Management (SCME-Governed)',
         description:
-          'School-instance-owned PSP credential installation, validation, activation, rotation, rollback, suspension, revocation, and audit review within School Finance & Administration. Governed by SCME as policy/ownership/audit authority with Google Secret Manager protected credential storage and dedicated per-school runtime workload identity.',
+          'School-instance-owned PSP credential installation, validation, activation, rotation, rollback, suspension, revocation, and audit review within F20 School Finance. Governed by SCME as policy/ownership/audit authority with Google Secret Manager protected credential storage and dedicated per-school runtime workload identity provisioned via SchoolInstancePaymentProvisioningService.',
         defaultEnabled: true,
         requiresExternalCredentials: true,
         requiredCentralServices: ['central_payment_connectivity'],
         honestReadinessNote:
-          'Feature installation is automated for entitled school instances without blanket human approval. Live checkout and provider verification require the school administrator to install valid provider API credentials in SCME/Secret Manager; settlement bank accounts and payout destination changes require separate proprietor approval. Unimplemented catalogue adapters (Monnify, Remita, Stripe, PayPal) remain explicitly disabled.'
+          'Feature installation is automated for entitled school instances without blanket human approval. Live checkout and provider verification require the school administrator to install valid provider API credentials in SCME/Secret Manager and complete per-school payment runtime provisioning; settlement bank accounts and payout destination changes require separate proprietor approval. Unimplemented catalogue adapters (Monnify, Remita, Stripe, PayPal) remain explicitly disabled.'
       },
       {
         capabilityId: 'bursary_psp_multi_split',
@@ -2138,10 +2141,10 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         defaultEnabled: false,
         requiresExternalCredentials: true,
         requiredCentralServices: ['central_payment_connectivity'],
-        honestReadinessNote: 'Live split settlements require school settlement account approval and configured PSP provider credentials.'
+        honestReadinessNote: 'Live split settlements require school settlement account approval and configured SCME PSP provider credentials.'
       }
     ],
-    version: '2.0.0',
+    version: '2.1.0',
     declaredLifecycleStage: 'provisionable',
     publishedFlag: true,
     provisionableFlag: true,
@@ -2153,7 +2156,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         serviceId: 'central_payment_connectivity',
         mode: 'conditional',
         condition: 'Required for online fee checkout, webhooks, and optional bursary_psp_multi_split capability.',
-        degradedBehaviorWhenUnavailable: 'Manual fee billing, offline receipt recording, ledger, and expense accounting remain operational while online PSP checkout fails closed.'
+        degradedBehaviorWhenUnavailable: 'Manual fee billing, offline receipt recording, consolidated general ledger, expenses, payroll, and financial statements remain operational while online PSP checkout fails closed.'
       },
       {
         serviceId: 'central_storage',
@@ -2167,14 +2170,30 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       crossTenantIsolation: 'forced_rls_tenant_scoped',
       sharedCrossSchoolPoolProhibited: true,
       databaseTables: [
-        'production.school_fee_policies',
-        'production.student_invoices',
-        'production.student_payments',
-        'production.school_settlement_account_requests',
-        'production.school_ledger_entries',
-        'production.school_expenses',
-        'production.bursary_split_rules',
-        'production.bursary_split_transactions',
+        'school_finance.fee_policies',
+        'school_finance.fee_schedules',
+        'school_finance.installment_plans',
+        'school_finance.fee_adjustments',
+        'school_finance.student_invoices',
+        'school_finance.invoice_line_items',
+        'school_finance.allocation_rules',
+        'school_finance.allocation_rule_approvals',
+        'school_finance.psp_transactions',
+        'school_finance.psp_split_distributions',
+        'school_finance.webhook_events',
+        'school_finance.webhook_dead_letters',
+        'school_finance.ledger_journals',
+        'school_finance.ledger_entries',
+        'school_finance.settlement_reconciliations',
+        'school_finance.refunds_and_reversals',
+        'school_finance.official_receipts',
+        'school_finance.settlement_account_requests',
+        'school_finance.chart_of_accounts',
+        'school_finance.journal_entries',
+        'school_finance.journal_lines',
+        'school_finance.expenses',
+        'school_finance.payroll_runs',
+        'school_finance.disbursements',
         'school_finance.payment_runtime_provisioning',
         'school_finance.payment_runtime_idempotency',
         'school_finance.payment_runtime_locks',
@@ -2196,37 +2215,80 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       consumesSchoolInstanceIam: true,
       independentAuthProhibited: true,
       jobTitlesNeverGrantPermissions: true,
-      requiredRoles: ['tenant_admin', 'school_admin', 'proprietor', 'principal', 'bursar', 'accountant', 'finance_auditor'],
+      requiredRoles: ['tenant_admin', 'school_admin', 'proprietor', 'principal', 'bursar', 'accountant', 'finance_auditor', 'student', 'parent', 'guardian'],
       requiredPermissions: [
-        'finance.fees.manage',
-        'finance.invoices.manage',
-        'finance.payments.record',
-        'finance.ledger.read',
-        'finance.expenses.manage',
-        'finance.settlement.approve',
-        'finance.reports.read',
+        'school_finance.policies.read',
+        'school_finance.policies.create',
+        'school_finance.policies.approve',
         'school_finance.settlement.read',
-        'school_finance.settlement.manage'
+        'school_finance.settlement.manage',
+        'school_finance.settlement.approve',
+        'school_finance.accounting.read',
+        'school_finance.accounting.post',
+        'school_finance.expenses.manage',
+        'school_finance.expenses.approve',
+        'school_finance.payroll.manage',
+        'school_finance.payroll.approve',
+        'school_finance.statements.read',
+        'school_finance.management.overview.read',
+        'school_finance.student.self.read',
+        'school_finance.guardian.ward.read',
+        'school_finance.guardian.ward.pay',
+        'bursary.fees.read',
+        'bursary.fees.manage',
+        'bursary.invoices.manage',
+        'bursary.payments.initiate',
+        'bursary.ledger.read',
+        'bursary.reconcile.manage',
+        'bursary.refunds.manage'
       ],
       accessControlBoundaries: [
         'School-instance PSP credential management is authorized strictly for authenticated school-instance administrators within their own school tenant and enforced by SCME policy checks — never platform-admin-only and never bypassing SCME.',
-        'Feature installation proceeds via governed automation once billing gate is satisfied; separate human/proprietor approval applies strictly to settlement account activation, payout destination changes, and PSP multi-split disbursement configuration.',
+        'Feature installation proceeds via governed automation once commercial entitlement is satisfied; separate human/proprietor approval applies strictly to settlement account activation, payout destination changes, expenses, payroll, disbursements, and PSP multi-split rules (maker-checker segregation of duties).',
+        'Student finance endpoints strictly restrict reads to the authenticated student identity; Guardian finance endpoints strictly enforce verified active guardian-to-ward bindings preventing IDOR.',
         'Payroll disbursement integration reads approved employment compensation summaries via CF-HR boundary without exposing confidential HR files.'
       ],
-      administrativeOperations: ['publish_fee_schedule', 'manage_school_payment_providers', 'approve_settlement_account', 'configure_split_rules', 'reconcile_ledger'],
+      administrativeOperations: ['publish_fee_schedule', 'manage_school_payment_providers', 'approve_settlement_account', 'configure_split_rules', 'reconcile_ledger', 'approve_expenses_payroll_disbursements'],
       readWritePermissions: {
-        read: ['finance.ledger.read', 'finance.reports.read', 'school_finance.settlement.read'],
-        write: ['finance.fees.manage', 'finance.invoices.manage', 'finance.payments.record', 'finance.expenses.manage', 'finance.settlement.approve', 'school_finance.settlement.manage']
+        read: [
+          'school_finance.policies.read',
+          'school_finance.settlement.read',
+          'school_finance.accounting.read',
+          'school_finance.statements.read',
+          'school_finance.management.overview.read',
+          'school_finance.student.self.read',
+          'school_finance.guardian.ward.read',
+          'bursary.ledger.read'
+        ],
+        write: [
+          'school_finance.policies.create',
+          'school_finance.policies.approve',
+          'school_finance.settlement.manage',
+          'school_finance.settlement.approve',
+          'school_finance.accounting.post',
+          'school_finance.expenses.manage',
+          'school_finance.expenses.approve',
+          'school_finance.payroll.manage',
+          'school_finance.payroll.approve',
+          'school_finance.guardian.ward.pay',
+          'bursary.invoices.manage',
+          'bursary.payments.initiate',
+          'bursary.reconcile.manage',
+          'bursary.refunds.manage'
+        ]
       },
       sensitiveDataAccess: ['settlement_bank_references', 'scme_masked_payment_provider_metadata', 'payroll_financial_summaries', 'audit_reconciliations'],
-      auditRequirements: ['Immutable double-entry ledger trail, SCME append-only credential lifecycle and runtime access audit trail, webhook verification logs, and settlement approval audit trail.']
+      auditRequirements: ['Immutable consolidated double-entry ledger trail, SCME append-only credential lifecycle and runtime access audit trail, webhook verification logs, maker-checker approval logs, and settlement approval audit trail.']
     },
     provisioningRequirements: {
       templateId: 'school-finance-v1',
       templateVersion: '2.1.0',
       legacyCompatibilityIds: [
+        'F11',
         'feat_bursary_billing',
         'bursary_psp_multi_split',
+        'tpl_school_finance',
+        'school-finance',
         'school_payment_provider_management',
         'feat_acct_fee_schedules',
         'feat_acct_payments_psp',
@@ -2236,17 +2298,25 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'bursary_finance'
       ],
       requiresHumanApproval: false,
-      humanApprovalReason: 'Feature installation is governed and automated once billing gate is satisfied; separate proprietor approval is enforced on financial settlement accounts, payout destination changes, and live PSP multi-split disbursement rules.',
+      humanApprovalReason: 'Feature installation is governed and automated once entitlement is satisfied; separate proprietor approval is enforced on financial settlement accounts, payout destination changes, expenses, payroll, disbursements, and live PSP multi-split disbursement rules.',
       apiEndpoints: [
-        '/api/v1/finance/fee-policies',
-        '/api/v1/finance/invoices',
-        '/api/v1/finance/payments',
-        '/api/v1/finance/ledger',
-        '/api/v1/finance/expenses',
-        '/api/v1/finance/settlement-accounts',
+        '/api/v1/school-finance/schools/:schoolId/fee-policies',
+        '/api/v1/school-finance/schools/:schoolId/settlement-accounts',
         '/api/v1/school-finance/schools/:schoolId/payment-providers',
         '/api/v1/school-finance/schools/:schoolId/payment-providers/readiness',
-        '/api/v1/bursary/multi-split'
+        '/api/v1/school-finance-accounting/accounts',
+        '/api/v1/school-finance-accounting/journals',
+        '/api/v1/school-finance-accounting/expenses',
+        '/api/v1/school-finance-accounting/payroll-runs',
+        '/api/v1/school-finance-accounting/disbursements',
+        '/api/v1/school-finance-accounting/statements',
+        '/api/v1/school-finance-accounting/reconciliation/subledger',
+        '/api/v1/school-finance/management/dashboard',
+        '/api/v1/school-finance/student/me/summary',
+        '/api/v1/school-finance/guardian/me/wards/finance',
+        '/api/v1/bursary/invoices',
+        '/api/v1/bursary/payments/initialize',
+        '/api/v1/bursary/webhooks'
       ]
     },
     acceptanceTests: [
@@ -2255,22 +2325,25 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       'server/db/schoolFinanceTemplate.test.ts',
       'server/db/schoolSettlementAccounts.test.ts',
       'server/schoolFinance/schoolFinanceAccounting.test.ts',
+      'server/schoolFinance/f20ConsolidationAndSuites.test.ts',
       'server/bursary/bursaryMultiSplit.test.ts',
+      'server/bursary/bursaryPaymentIntegrity.test.ts',
       'server/scme/schoolPaymentCredentialGovernance.test.ts',
+      'server/schoolPaymentProvisioning/schoolInstancePaymentProvisioning.test.ts',
       'server/schoolPaymentRuntime/schoolPaymentRemediation.test.ts'
     ],
     readinessEvidence: {
-      functionalImplementation: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'Fee policies, ledger, settlement accounts, and optional PSP multi-split implemented.'),
-      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Strict finance validator rejecting raw bank/PSP secrets.'),
-      databaseMigration: evidence(true, ['src/db/migrations/029_school_finance_fee_policies.sql', 'src/db/migrations/045_bursary_psp_multi_split.sql', 'src/db/migrations/049_payment_connectivity_and_school_finance_accounting.sql'], 'Migrations verified.'),
-      tenantIsolationTests: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'Financial tenant isolation verified.'),
-      iamIntegration: evidence(true, ['server/db/schoolFinanceRoutes.test.ts'], 'School Instance IAM finance roles enforced.'),
-      centralServiceIntegration: evidence(true, ['server/paymentConnectivity/paymentConnectivity.test.ts'], 'Consumes Payment Provider Connectivity.'),
-      provisioningTests: evidence(true, ['server/db/schoolFinanceTemplate.test.ts', 'server/features/provisioningReadiness.test.ts'], 'Provisioning and human approval gate verified.'),
-      failureHandlingTests: evidence(true, ['server/bursary/bursaryMultiSplit.test.ts'], 'Missing PSP credentials fail closed cleanly.'),
-      securityTests: evidence(true, ['server/db/schoolSettlementAccounts.test.ts'], 'Webhook signature and settlement controls verified.'),
-      acceptanceTests: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'All finance acceptance suites passing.'),
-      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Production ready; live PSP checkout requires credentials.')
+      functionalImplementation: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'Consolidated F20 fee policies, unified GL accounting, bursary invoicing/splits, and 4-suite APIs implemented.'),
+      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Strict F20 school-finance-v1@2.1.0 validator rejecting raw bank/PSP secrets and retired F11 activation.'),
+      databaseMigration: evidence(true, ['src/db/migrations/020_school_finance_schema.sql', 'src/db/migrations/029_school_finance_fee_policies.sql', 'src/db/migrations/045_bursary_psp_multi_split.sql', 'src/db/migrations/049_payment_connectivity_and_school_finance_accounting.sql', 'src/db/migrations/109_school_payment_provider_runtime_and_feature_governance.sql', 'src/db/migrations/113_f20_school_finance_consolidation_and_suite_rbac.sql'], 'All canonical F20 migrations reconciled.'),
+      tenantIsolationTests: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'Financial tenant, student-self, and verified guardian-ward isolation verified.'),
+      iamIntegration: evidence(true, ['server/db/schoolFinanceRoutes.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'School Instance IAM finance roles and maker-checker SoD enforced.'),
+      centralServiceIntegration: evidence(true, ['server/paymentConnectivity/paymentConnectivity.test.ts', 'server/schoolPaymentProvisioning/schoolInstancePaymentProvisioning.test.ts'], 'Integrated with SCME and SchoolInstancePaymentProvisioningService.'),
+      provisioningTests: evidence(true, ['server/db/schoolFinanceTemplate.test.ts', 'server/features/provisioningReadiness.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'Provisioning, legacy F11 migration, and governance gates verified.'),
+      failureHandlingTests: evidence(true, ['server/bursary/bursaryMultiSplit.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'Missing PSP credentials and unverified runtime fail closed cleanly.'),
+      securityTests: evidence(true, ['server/db/schoolSettlementAccounts.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'Webhook signature, IDOR prevention, SoD, and settlement controls verified.'),
+      acceptanceTests: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'All F20 consolidation and finance acceptance suites passing.'),
+      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Provisionable in controlled environments; live production approval requires formal human sign-off and live Cloud SQL/SCME verification.')
     },
     defaultConfiguration: {
       currency: 'NGN',
@@ -2278,7 +2351,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       enableBursaryPspMultiSplit: false,
       requireDualApprovalForSettlementAccounts: true
     },
-    validateConfiguration: makeStandardValidator('School Finance', (obj, errors) => {
+    validateConfiguration: makeStandardValidator('F20 — School Finance', (obj, errors) => {
       if (typeof obj.currency !== 'string' || !/^[A-Z]{3}$/.test(obj.currency)) {
         errors.push('currency must be a 3-letter ISO currency code (e.g. NGN, USD).');
       }
@@ -2287,8 +2360,9 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       }
     }),
     honestLimitations: [
-      'Live online fee collection and bursary_psp_multi_split require configured Paystack/Flutterwave/OPay credentials via Central Payment Provider Connectivity.',
-      'Google Cloud billing remains strictly separate from school bursary operations.'
+      'Live online fee collection and bursary_psp_multi_split require school-provisioned SCME credentials and verified per-school payment runtime via SchoolInstancePaymentProvisioningService.',
+      'Formal human production_approved governance sign-off and live Cloud SQL / Cloud Run verification remain required before live school production activation.',
+      'Curriculum Server platform billing (billing.*) and Google Cloud billing remain strictly separate from school finance operations.'
     ]
   },
 
@@ -3015,17 +3089,17 @@ export const CANONICAL_CENTRAL_SERVICES: readonly CanonicalCentralServiceDefinit
     entitlementRequirements: ['active_instance_status', 'valid_central_ai_gateway_entitlement', 'shared.ai_gateway.consume'],
     quotasAndUsageLimits: 'Per-school monthly token & request quota metering with circuit-breaker throttling.',
     configurationContract: {
-      requiredConfigKeys: ['centralServiceDependencies', 'GEMINI_API_KEY_OR_VERTEX_ADC'],
+      requiredConfigKeys: ['centralServiceDependencies', 'CENTRAL_VERTEX_AI_IMPERSONATION'],
       endpointPrefix: '/api/v1/shared/ai-gateway',
       healthEndpoint: '/api/v1/shared/ai-gateway/health'
     },
     healthStatus: 'healthy',
     operationalStatus: 'operational_with_provider_credentials',
     actuallyOperational: true,
-    failureBehavior: 'Fails closed with structured error when Gemini credentials are unconfigured or school quota is exceeded; never exposes one school prompt to another.',
+    failureBehavior: 'Fails closed with structured error when central Vertex AI impersonation credentials are unconfigured or school quota is exceeded; never exposes one school prompt to another.',
     auditRequirements: ['Log tenantId, applicationInstanceId, userId, model, token usage, latency, and entitlementId in shared_service_usage_metrics.'],
     legacyFeatureIdsRetired: [],
-    honestLimitationNote: 'Live Gemini inference requires server-side GEMINI_API_KEY or Google Cloud Vertex AI ADC.'
+    honestLimitationNote: 'Live Gemini inference executes exclusively through the Central AI Gateway via server-side Vertex AI service-account impersonation in production (schools never hold platform credentials).'
   },
   {
     serviceId: 'central_curriculum',
@@ -3744,15 +3818,25 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     migrationTreatment: 'app_cbt_sovereign publishes results through F10 (academic_records_reporting) contract.',
     allowDirectIndependentProvisioning: false
   },
-  // F11 — School Finance & Bursary
+  // F20 — School Finance (retired legacy F11 aliases)
   {
-    previousFeatureId: 'feat_bursary_billing',
-    previousSource: 'src/data/applicationRegistryData.ts & remediatedFeatureTemplates.ts',
-    previousResponsibility: 'School Finance & Bursary Billing',
+    previousFeatureId: 'F11',
+    previousSource: 'Legacy F11 School Finance code',
+    previousResponsibility: 'Retired legacy F11 feature code for School Finance',
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'renamed',
-    migrationTreatment: 'Standardised as F11 (school_finance).',
+    migrationTreatment: 'Retired legacy F11 code; consolidated into canonical F20 (school_finance, school-finance-v1@2.1.0). Independent provisioning prohibited.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
+    previousFeatureId: 'feat_bursary_billing',
+    previousSource: 'src/data/applicationRegistryData.ts & remediatedFeatureTemplates.ts',
+    previousResponsibility: 'Retired legacy F11 School Finance & Bursary Billing',
+    canonicalDestinationId: 'school_finance',
+    destinationKind: 'canonical_feature',
+    action: 'renamed',
+    migrationTreatment: 'Retired legacy F11 feature ID; consolidated into canonical F20 (school_finance, school-finance-v1@2.1.0). Independent provisioning prohibited.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -3762,7 +3846,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Mapped to F11 (school_finance).',
+    migrationTreatment: 'Mapped to canonical F20 (school_finance).',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -3773,7 +3857,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     destinationKind: 'optional_capability',
     optionalCapabilityId: 'bursary_psp_multi_split',
     action: 'converted_to_optional_capability',
-    migrationTreatment: 'Integrated as optional capability bursary_psp_multi_split under F11 (school_finance); consumes central_payment_connectivity.',
+    migrationTreatment: 'Integrated as optional capability bursary_psp_multi_split under canonical F20 (school_finance); consumes SCME and central_payment_connectivity.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -3783,7 +3867,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to F11 (school_finance).',
+    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance).',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -3794,7 +3878,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     destinationKind: 'optional_capability',
     optionalCapabilityId: 'bursary_psp_multi_split',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to F11 (school_finance) + optional bursary_psp_multi_split capability.',
+    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance) + optional bursary_psp_multi_split capability.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -3804,7 +3888,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to F11 (school_finance).',
+    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance).',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -3814,7 +3898,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to F11 (school_finance) with explicit CF-HR payroll integration contract.',
+    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance) with explicit CF-HR payroll integration contract.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -3824,7 +3908,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to F11 (school_finance).',
+    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance).',
     allowDirectIndependentProvisioning: false
   },
   // F13 — School Communications

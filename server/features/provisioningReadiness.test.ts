@@ -190,11 +190,16 @@ test('authoritative readiness engine evaluates all 12 dimensions for all 11 feat
   }
 
   // Features requiring live external credentials must honestly report READY_WITH_OPTIONS and liveExternalIntegrationVerified=false
-  for (const extFeatureId of ['feat_custom_domain_whitelabel', 'feat_payment_provider_connectivity', 'feat_central_storage_services', 'feat_bursary_billing', 'feat_logistics_elibrary']) {
+  for (const extFeatureId of ['feat_custom_domain_whitelabel', 'feat_payment_provider_connectivity', 'feat_central_storage_services', 'school_finance', 'feat_logistics_elibrary']) {
     const extEval = evaluations.find(e => e.featureId === extFeatureId)!;
     assert.equal(extEval.liveExternalIntegrationVerified, false, `${extFeatureId} must report unverified live external integration`);
     assert.equal(extEval.readinessStatus, 'READY_WITH_OPTIONS', `${extFeatureId} must NOT claim full READY without external credentials`);
   }
+
+  // Retired legacy F11 identifier must fail closed as BLOCKED and non-provisionable
+  const retiredF11Eval = await evaluateAuthoritativeFeatureReadiness('feat_bursary_billing', { pool: undefined, env: cleanEnv });
+  assert.equal(retiredF11Eval.readinessStatus, 'BLOCKED');
+  assert.equal(retiredF11Eval.independentlyProvisionable, false);
 
   // School Transport works without GPS (optional external integration), so it reports READY_WITH_OPTIONS with central_traccar_gps unavailable
   const transportEval = evaluations.find(e => e.featureId === 'feat_logistics_transportation')!;

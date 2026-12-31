@@ -296,6 +296,92 @@ export function createSchoolFinanceAccountingRouter(
   );
 
   router.get(
+    '/school-finance-accounting/expenses',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceAccountingRead),
+    async (req: Request, res: Response) => {
+      try {
+        const service = requireService(res);
+        if (!service) return;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const expenses = await service.listExpenses(principal, String(req.query.schoolId || ''));
+        res.json({ success: true, expenses });
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/school-finance-accounting/payroll',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceAccountingRead),
+    async (req: Request, res: Response) => {
+      try {
+        const service = requireService(res);
+        if (!service) return;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const payrollRuns = await service.listPayrollRuns(principal, String(req.query.schoolId || ''));
+        res.json({ success: true, payrollRuns });
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/school-finance-accounting/disbursements',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceAccountingRead),
+    async (req: Request, res: Response) => {
+      try {
+        const service = requireService(res);
+        if (!service) return;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const disbursements = await service.listDisbursements(principal, String(req.query.schoolId || ''));
+        res.json({ success: true, disbursements });
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/school-finance-accounting/reconciliation/subledger',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceStatementsRead),
+    async (req: Request, res: Response) => {
+      try {
+        const service = requireService(res);
+        if (!service) return;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const reconciliation = await service.reconcileBursarySubledgerToGeneralLedger(
+          principal,
+          String(req.query.schoolId || '')
+        );
+        res.json({ success: true, reconciliation });
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/school-finance-accounting/reconciliation/subledger/backfill',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceAccountingPost),
+    async (req: Request, res: Response) => {
+      try {
+        const service = requireService(res);
+        if (!service) return;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const result = await service.backfillUnpostedSubledgerJournals(
+          principal,
+          String(req.body?.schoolId || '')
+        );
+        res.json({ success: true, ...result });
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
     '/school-finance-accounting/statements/:statementType',
     options.authorizationMiddleware.requirePermission(PERMISSIONS.schoolFinanceStatementsRead),
     async (req: Request, res: Response) => {

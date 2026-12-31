@@ -85,7 +85,7 @@ export function evaluateFeatureExternalDependencies(
       status: configured ? 'ready' : 'unconfigured',
       detail: configured
         ? `Authenticated via ${authMode}`
-        : 'GEMINI_API_KEY and Google Cloud Vertex AI ADC are not configured; AI generation routes fail closed cleanly.'
+        : 'Vertex AI service-account impersonation (AI_IMPERSONATED_SERVICE_ACCOUNT) and local Gemini credentials are not configured; AI generation routes fail closed cleanly.'
     });
   }
 

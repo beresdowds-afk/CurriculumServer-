@@ -1,7 +1,7 @@
 # AI Usage Metering & Cost Accounting Specification
 
-**Implementation:** `server/ai/modelConfig.ts`, `server/ai/geminiProvider.ts`, `server/ai/usageMetering.ts`, `server/ai/advisorAndAdminService.ts`
-**Database Tables:** `production.ai_gateway_requests`, `production.ai_gateway_usage_metrics`, `production.ai_quota_reservations` (Migrations `017` & `098`)
+**Implementation:** `server/ai/modelConfig.ts`, `server/ai/geminiProvider.ts`, `server/ai/usageMetering.ts`, `server/ai/gatewayService.ts`, `server/ai/advisorAndAdminService.ts`
+**Database Tables:** `production.ai_gateway_requests`, `production.ai_gateway_usage_metrics`, `production.ai_quota_reservations` (Migrations `017`, `098` & `112`)
 
 ---
 
@@ -28,15 +28,16 @@ Vertex AI `generateContent` responses return token counts, **not** invoiced Goog
 
 ---
 
-## 3. Fixed Analytics SQL Contracts
+## 3. Remediated Usage & Analytics Contracts
 
-Prior to remediation, `advisorAndAdminService.ts` queried nonexistent columns (`total_tokens`, `application_id`, `capability`) directly on `production.ai_gateway_requests` and checked status `'succeeded'` instead of `'completed'`.
-
-Remediated analytics queries (`getSchoolUsageSummary()` and `getPlatformAiUsageAnalytics()`):
-- Join `production.ai_gateway_requests r LEFT JOIN production.ai_gateway_usage_metrics u ON u.request_id = r.id`.
-- Aggregate `COALESCE(u.total_tokens, 0)`, `COALESCE(u.estimated_cost_usd, 0)`, and `COALESCE(u.verified_provider_cost_usd, 0)`.
-- Group by authentic columns `r.calling_application`, `r.capability_id`, `r.model_id`, and `u.billing_period_utc`.
-- Count failures accurately via `r.status NOT IN ('completed', 'succeeded')`.
+1. **Tenant Gateway Usage Endpoint (`CentralAiGatewayService.getUsageStats()`):**
+   - Previously returned a hardcoded `monthlyTokensUsed: 0`.
+   - Now queries authentic tenant/instance consumption via `store.getTenantMonthlyTokenUsage(tenantId, billingPeriod, applicationInstanceId)` and `store.getTenantMonthlyCostSummary(tenantId, billingPeriod, applicationInstanceId)`, returning live `dailyRequestsUsed`, `monthlyRequestsUsed`, `monthlyTokensUsed`, `estimatedCostUsd`, `verifiedProviderCostUsd`, and `costBasis`.
+2. **School & Platform Analytics SQL (`getSchoolUsageSummary()` and `getPlatformAiUsageAnalytics()`):**
+   - Join `production.ai_gateway_requests r LEFT JOIN production.ai_gateway_usage_metrics u ON u.request_id = r.id`.
+   - Aggregate `COALESCE(u.total_tokens, 0)`, `COALESCE(u.estimated_cost_usd, 0)`, and `COALESCE(u.verified_provider_cost_usd, 0)`.
+   - Group by authentic columns `r.calling_application`, `r.capability_id`, `r.model_id`, and `u.billing_period_utc`.
+   - Count failures accurately via `r.status NOT IN ('completed', 'succeeded')`.
 
 ---
 
@@ -45,8 +46,8 @@ Remediated analytics queries (`getSchoolUsageSummary()` and `getPlatformAiUsageA
 Every metered usage record is attributed to:
 - `tenant_id` (UUID, immutable)
 - `application_instance_id` (UUID)
-- `calling_application` (`CURRICULUM_SERVER`, `CURRICULUM_FLOW`, `SCHOOL_INSTANCE`, `PROVISIONING_AGENT`)
-- `capability_id` (e.g., `TEXTBOOK_GENERATION`, `SCHOOL_EXAMINATION_GENERATION`, `SCHOOL_CBT_GENERATION`)
+- `calling_application` (`CURRICULUM_SERVER`, `CURRICULUM_FLOW`, `SCHOOL_INSTANCE`, `PROVISIONING_AGENT`, `TEACHERS_SUITE`)
+- `capability_id` (e.g., `TEXTBOOK_GENERATION`, `SCHOOL_EXAMINATION_GENERATION`, `SCHOOL_CBT_GENERATION`, `ASSIGNMENT_GENERATION`, `LECTURE_NOTES_GENERATION`, `TEACHING_GUIDE_GENERATION`)
 - `model_id` (actual executed model including fallback transitions)
 - `actor_user_id`
 - `billing_period_utc` (`YYYY-MM`)

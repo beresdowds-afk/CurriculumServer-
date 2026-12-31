@@ -90,6 +90,13 @@ const SAFE_GCP_REGION_PATTERN = /^[a-z]+-[a-z]+[0-9]+$/;
 const SAFE_TRIGGER_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
+export interface CsIimeCloudBuildErrorDetails {
+  readonly ambiguous?: boolean;
+  readonly upstreamHttpStatus?: number;
+  readonly dispatchId?: string;
+  readonly auditCorrelationId?: string;
+}
+
 export class CsIimeCloudBuildError extends Error {
   constructor(
     public readonly code:
@@ -103,16 +110,75 @@ export class CsIimeCloudBuildError extends Error {
       | 'CONTRACT_EXPIRED'
       | 'DISPATCH_NOT_FOUND'
       | 'REPLAY_OR_ALREADY_CLAIMED'
+      | 'STATE_TRANSITION_CONFLICT'
       | 'CLAIM_VALIDATION_FAILED'
       | 'EVIDENCE_SIGNATURE_INVALID'
       | 'EVIDENCE_VERIFICATION_FAILED'
       | 'INVALID_REPOSITORY_OR_REF',
     message: string,
-    public readonly httpStatus = 403
+    public readonly httpStatus = 403,
+    public readonly details?: CsIimeCloudBuildErrorDetails
   ) {
     super(message);
     this.name = 'CsIimeCloudBuildError';
   }
+}
+
+const APPROVAL_PENDING_STATUSES: readonly CsIimeCloudBuildRunRecord['status'][] = [
+  'GITHUB_APPROVAL_PENDING',
+  'CLOUD_BUILD_APPROVAL_PENDING'
+];
+
+const TERMINAL_DISPATCH_STATUSES: readonly CsIimeCloudBuildRunRecord['status'][] = [
+  'COMPLETED',
+  'FAILED',
+  'EXPIRED',
+  'REJECTED',
+  'MANUAL_RECOVERY_REQUIRED'
+];
+
+const RECONCILABLE_DISPATCH_STATUSES: readonly CsIimeCloudBuildRunRecord['status'][] = [
+  'READY_TO_EXECUTE',
+  'EXECUTING',
+  'VERIFYING'
+];
+
+function classifyTriggerSubmissionFailure(err: unknown): { ambiguous: boolean; reason: string } {
+  const reason = err instanceof Error ? err.message : String(err);
+  if (err instanceof CsIimeCloudBuildError) {
+    if (typeof err.details?.ambiguous === 'boolean') {
+      return { ambiguous: err.details.ambiguous, reason };
+    }
+    if (
+      err.code === 'INVALID_REPOSITORY_OR_REF' ||
+      err.code === 'TRIGGER_PROTECTION_INVALID'
+    ) {
+      return { ambiguous: false, reason };
+    }
+    if (typeof err.details?.upstreamHttpStatus === 'number') {
+      const s = err.details.upstreamHttpStatus;
+      return { ambiguous: s === 408 || s >= 500, reason };
+    }
+    if (err.httpStatus === 504) {
+      return { ambiguous: true, reason };
+    }
+    if (err.httpStatus >= 400 && err.httpStatus < 500) {
+      return { ambiguous: false, reason };
+    }
+    if (/(?:timed out|timeout|network|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|HTTP 5\d\d|HTTP 408|ambiguous)/i.test(reason)) {
+      return { ambiguous: true, reason };
+    }
+    return { ambiguous: false, reason };
+  }
+  if (err instanceof Error) {
+    if (
+      err.name === 'AbortError' ||
+      /(?:timed out|timeout|network|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|fetch failed|HTTP 5\d\d|HTTP 408|ambiguous)/i.test(reason)
+    ) {
+      return { ambiguous: true, reason };
+    }
+  }
+  return { ambiguous: false, reason };
 }
 
 /**
@@ -306,7 +372,8 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
       throw new CsIimeCloudBuildError(
         'CLOUD_BUILD_UNAVAILABLE',
         'Google Cloud Build bearer token (ADC / metadata server / GCP_ACCESS_TOKEN) is not configured; Cloud Build governed dispatch fails closed.',
-        503
+        503,
+        { ambiguous: false }
       );
     }
     return token;
@@ -352,7 +419,8 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
             isTimeout
               ? `Google Cloud Build API request timed out after ${this.timeoutMs}ms.`
               : `Google Cloud Build API request failed: ${err instanceof Error ? err.message : 'network error'}.`,
-            504
+            504,
+            { ambiguous: !allowTransientRetry }
           );
         }
       }
@@ -361,7 +429,8 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
     throw new CsIimeCloudBuildError(
       'CLOUD_BUILD_UNAVAILABLE',
       `Google Cloud Build API request failed after retries: ${lastError instanceof Error ? lastError.message : 'unknown error'}.`,
-      502
+      502,
+      { ambiguous: !allowTransientRetry }
     );
   }
 
@@ -430,23 +499,40 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
           'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
         },
         body: JSON.stringify({
-          branchName: input.branchName,
-          substitutions: input.substitutions
+          source: {
+            branchName: input.branchName,
+            substitutions: input.substitutions
+          }
         })
       },
       false
     );
     if (!res.ok) {
+      const isAmbiguous = res.status === 408 || res.status >= 500;
       throw new CsIimeCloudBuildError(
         'CLOUD_BUILD_UNAVAILABLE',
         `Google Cloud Build trigger '${input.triggerName}:run' failed with HTTP ${res.status}.`,
-        502
+        502,
+        { ambiguous: isAmbiguous, upstreamHttpStatus: res.status }
       );
     }
-    const body = (await res.json()) as {
+    let body: {
       name?: string;
       metadata?: { build?: { id?: string; logUrl?: string } };
     };
+    try {
+      body = (await res.json()) as {
+        name?: string;
+        metadata?: { build?: { id?: string; logUrl?: string } };
+      };
+    } catch (err: unknown) {
+      throw new CsIimeCloudBuildError(
+        'CLOUD_BUILD_UNAVAILABLE',
+        `Google Cloud Build trigger '${input.triggerName}:run' returned HTTP ${res.status} with an unreadable response body: ${err instanceof Error ? err.message : 'invalid JSON'}.`,
+        502,
+        { ambiguous: true, upstreamHttpStatus: res.status }
+      );
+    }
     const buildId = body.metadata?.build?.id ?? null;
     const logUrl =
       body.metadata?.build?.logUrl ??
@@ -1063,19 +1149,300 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       ? [...new Set(plan.steps.flatMap(s => s.requiredPermissions))]
       : [];
 
-    const dispatchRes = await this.apiClient.runTrigger({
-      projectId: this.cloudBuildProjectId,
-      region: this.cloudBuildRegion,
+    const substitutions: Record<string, string> = {
+      _DISPATCH_ID: dispatchId,
+      _EXECUTION_ID: input.executionId,
+      _CONTRACT_ID: contract.contractId,
+      _TARGET_ENVIRONMENT: targetEnvironment,
+      _AUDIT_CORRELATION_ID: auditCorrelationId
+    };
+
+    const pendingNow = new Date().toISOString();
+    const pendingEnvelope = this.buildExecutionEnvelope({
+      executionId: input.executionId,
+      contract,
+      requestingPrincipal: input.dispatchedBy.trim(),
+      callingServiceIdentity,
       triggerName,
-      branchName: CSIIME_ALLOWED_BRANCH,
-      substitutions: {
-        _DISPATCH_ID: dispatchId,
-        _EXECUTION_ID: input.executionId,
-        _CONTRACT_ID: contract.contractId,
-        _TARGET_ENVIRONMENT: targetEnvironment,
-        _AUDIT_CORRELATION_ID: auditCorrelationId
-      }
+      piamApprovalId: input.piamApprovalId.trim(),
+      piamVerified: true,
+      shellGovernanceVerified: true,
+      projectAuthorizationId: input.authorizationId ?? null,
+      requestedPermissions,
+      executionStatus: 'DISPATCH_PENDING',
+      auditCorrelationId
     });
+
+    // 9. Persist durable DISPATCH_PENDING record BEFORE invoking external Cloud Build trigger
+    const pendingRecord: CsIimeCloudBuildRunRecord = {
+      dispatchId,
+      executionId: input.executionId,
+      contractId: contract.contractId,
+      contractHash: contract.contractHash,
+      workflowFile: configFile,
+      repository,
+      ref,
+      targetEnvironment,
+      githubEnvironment: targetEnvironmentGate,
+      githubRunId: null,
+      githubRunUrl: null,
+      piamApprovalId: input.piamApprovalId.trim(),
+      piamVerified: true,
+      githubEnvironmentApproved: false,
+      approvedByEnvironmentReviewer: null,
+      status: 'DISPATCH_PENDING',
+      cloudBuildStatus: 'DISPATCH_PENDING',
+      evidenceHash: null,
+      evidenceVerified: false,
+      evidenceSummary: {
+        targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
+        cloudBuildProjectId: this.cloudBuildProjectId,
+        cloudBuildRegion: this.cloudBuildRegion,
+        cloudBuildTriggerName: triggerName,
+        cloudBuildConfigFile: configFile,
+        cloudBuildOperationName: null,
+        cloudBuildStatus: 'DISPATCH_PENDING',
+        expectedApprovalRequired,
+        auditCorrelationId,
+        callingServiceIdentity,
+        submissionAmbiguous: false,
+        executionContractEnvelope: pendingEnvelope
+      },
+      failureReason: null,
+      dispatchedBy: input.dispatchedBy.trim(),
+      dispatchedAt: pendingNow,
+      claimedByRunId: null,
+      claimedAt: null,
+      claimTokenHash: null,
+      completedAt: null,
+      updatedAt: pendingNow,
+      executionPlatform: 'GOOGLE_CLOUD_BUILD',
+      cloudBuildProjectId: this.cloudBuildProjectId,
+      cloudBuildRegion: this.cloudBuildRegion,
+      cloudBuildTriggerName: triggerName,
+      cloudBuildConfigFile: configFile,
+      cloudBuildOperationName: null,
+      cloudBuildBuildId: null,
+      cloudBuildLogUrl: null,
+      auditCorrelationId,
+      callingServiceIdentity,
+      submissionAmbiguous: false,
+      executionContractEnvelope: pendingEnvelope
+    };
+
+    const persistedPending = await this.ledger.saveGitHubWorkflowRun(pendingRecord, principal);
+
+    // 10. Submit Cloud Build trigger (single non-retried POST after durable record exists)
+    let dispatchRes: CloudBuildTriggerRunResponse;
+    try {
+      dispatchRes = await this.apiClient.runTrigger({
+        projectId: this.cloudBuildProjectId,
+        region: this.cloudBuildRegion,
+        triggerName,
+        branchName: CSIIME_ALLOWED_BRANCH,
+        substitutions
+      });
+    } catch (err: unknown) {
+      const outcome = classifyTriggerSubmissionFailure(err);
+      const errNow = new Date().toISOString();
+
+      if (outcome.ambiguous) {
+        const ambiguousReason =
+          `Ambiguous Google Cloud Build trigger submission outcome for dispatch '${dispatchId}' ` +
+          `(correlationId='${auditCorrelationId}'): ${outcome.reason}. Manual reconciliation required; do not blindly resubmit.`;
+        const ambiguousRecord: CsIimeCloudBuildRunRecord = {
+          ...persistedPending,
+          status: 'DISPATCH_PENDING',
+          cloudBuildStatus: 'DISPATCH_PENDING',
+          submissionAmbiguous: true,
+          failureReason: ambiguousReason,
+          completedAt: null,
+          updatedAt: errNow,
+          evidenceSummary: {
+            ...(persistedPending.evidenceSummary ?? {}),
+            cloudBuildStatus: 'DISPATCH_PENDING',
+            submissionAmbiguous: true,
+            ambiguousObservedAt: errNow,
+            ambiguousReason: outcome.reason,
+            dispatchId,
+            auditCorrelationId
+          }
+        };
+        await this.ledger.transitionGitHubWorkflowRun(
+          {
+            dispatchId,
+            expectedStatuses: ['DISPATCH_PENDING'],
+            nextRecord: ambiguousRecord
+          },
+          principal
+        );
+        await this.ledger.appendAuditEvent(
+          {
+            executionId: input.executionId,
+            planId: contract.planId,
+            tenantId: contract.tenantId,
+            targetProjectId: contract.targetProjectId,
+            requestedBy: input.dispatchedBy,
+            authorizedBy: input.piamApprovalId,
+            executionIdentity: 'curriculum-ci-deployer',
+            action: 'cloud_build_governed.dispatch_ambiguous',
+            adapterOrScriptVersion: this.adapterVersion,
+            resourceIdentifier: dispatchId,
+            verificationOutcome: 'not_applicable',
+            outcome: 'failed',
+            details: {
+              dispatchId,
+              auditCorrelationId,
+              callingServiceIdentity,
+              cloudBuildProjectId: this.cloudBuildProjectId,
+              cloudBuildRegion: this.cloudBuildRegion,
+              cloudBuildTriggerName: triggerName,
+              submissionAmbiguous: true,
+              reason: outcome.reason
+            }
+          },
+          principal
+        );
+        if (err instanceof CsIimeCloudBuildError) {
+          throw new CsIimeCloudBuildError(
+            err.code,
+            `${err.message} (dispatchId=${dispatchId}, auditCorrelationId=${auditCorrelationId}; state preserved as DISPATCH_PENDING for reconciliation)`,
+            err.httpStatus,
+            {
+              ...err.details,
+              ambiguous: true,
+              dispatchId,
+              auditCorrelationId
+            }
+          );
+        }
+        throw new CsIimeCloudBuildError(
+          'CLOUD_BUILD_UNAVAILABLE',
+          `${ambiguousReason}`,
+          504,
+          { ambiguous: true, dispatchId, auditCorrelationId }
+        );
+      }
+
+      const failedReason = `Google Cloud Build trigger submission failed: ${outcome.reason}`;
+      const failedRecord: CsIimeCloudBuildRunRecord = {
+        ...persistedPending,
+        status: 'FAILED',
+        cloudBuildStatus: 'FAILED',
+        submissionAmbiguous: false,
+        failureReason: failedReason,
+        completedAt: errNow,
+        updatedAt: errNow,
+        evidenceSummary: {
+          ...(persistedPending.evidenceSummary ?? {}),
+          cloudBuildStatus: 'FAILED',
+          submissionAmbiguous: false,
+          dispatchFailureReason: outcome.reason,
+          dispatchId,
+          auditCorrelationId
+        }
+      };
+      await this.ledger.transitionGitHubWorkflowRun(
+        {
+          dispatchId,
+          expectedStatuses: ['DISPATCH_PENDING'],
+          nextRecord: failedRecord
+        },
+        principal
+      );
+      await this.ledger.appendAuditEvent(
+        {
+          executionId: input.executionId,
+          planId: contract.planId,
+          tenantId: contract.tenantId,
+          targetProjectId: contract.targetProjectId,
+          requestedBy: input.dispatchedBy,
+          authorizedBy: input.piamApprovalId,
+          executionIdentity: 'curriculum-ci-deployer',
+          action: 'cloud_build_governed.dispatch_failed',
+          adapterOrScriptVersion: this.adapterVersion,
+          resourceIdentifier: dispatchId,
+          verificationOutcome: 'failed',
+          outcome: 'failed',
+          details: {
+            dispatchId,
+            auditCorrelationId,
+            callingServiceIdentity,
+            cloudBuildProjectId: this.cloudBuildProjectId,
+            cloudBuildRegion: this.cloudBuildRegion,
+            cloudBuildTriggerName: triggerName,
+            submissionAmbiguous: false,
+            reason: outcome.reason
+          }
+        },
+        principal
+      );
+      if (err instanceof CsIimeCloudBuildError) {
+        throw err;
+      }
+      throw new CsIimeCloudBuildError(
+        'CLOUD_BUILD_UNAVAILABLE',
+        failedReason,
+        502,
+        { ambiguous: false, dispatchId, auditCorrelationId }
+      );
+    }
+
+    if (!dispatchRes.accepted) {
+      const rejectNow = new Date().toISOString();
+      const rejectReason = `Google Cloud Build trigger '${triggerName}' did not accept dispatch '${dispatchId}'.`;
+      const rejectedDispatch: CsIimeCloudBuildRunRecord = {
+        ...persistedPending,
+        status: 'FAILED',
+        cloudBuildStatus: 'FAILED',
+        submissionAmbiguous: false,
+        failureReason: rejectReason,
+        completedAt: rejectNow,
+        updatedAt: rejectNow,
+        evidenceSummary: {
+          ...(persistedPending.evidenceSummary ?? {}),
+          cloudBuildStatus: 'FAILED',
+          submissionAmbiguous: false,
+          dispatchFailureReason: rejectReason
+        }
+      };
+      await this.ledger.transitionGitHubWorkflowRun(
+        {
+          dispatchId,
+          expectedStatuses: ['DISPATCH_PENDING'],
+          nextRecord: rejectedDispatch
+        },
+        principal
+      );
+      await this.ledger.appendAuditEvent(
+        {
+          executionId: input.executionId,
+          planId: contract.planId,
+          tenantId: contract.tenantId,
+          targetProjectId: contract.targetProjectId,
+          requestedBy: input.dispatchedBy,
+          authorizedBy: input.piamApprovalId,
+          executionIdentity: 'curriculum-ci-deployer',
+          action: 'cloud_build_governed.dispatch_failed',
+          adapterOrScriptVersion: this.adapterVersion,
+          resourceIdentifier: dispatchId,
+          verificationOutcome: 'failed',
+          outcome: 'failed',
+          details: {
+            dispatchId,
+            auditCorrelationId,
+            cloudBuildTriggerName: triggerName,
+            reason: rejectReason
+          }
+        },
+        principal
+      );
+      throw new CsIimeCloudBuildError('CLOUD_BUILD_UNAVAILABLE', rejectReason, 502, {
+        ambiguous: false,
+        dispatchId,
+        auditCorrelationId
+      });
+    }
 
     const now = new Date().toISOString();
     // Preserve Migration 059 SQL CHECK constraint value on `status` while exposing
@@ -1101,55 +1468,63 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       auditCorrelationId
     });
 
-    const runRecord: CsIimeCloudBuildRunRecord = {
-      dispatchId,
-      executionId: input.executionId,
-      contractId: contract.contractId,
-      contractHash: contract.contractHash,
-      workflowFile: configFile,
-      repository,
-      ref,
-      targetEnvironment,
-      githubEnvironment: targetEnvironmentGate,
+    const acceptedOperationName = dispatchRes.operationName ?? null;
+    const acceptedRunRecord: CsIimeCloudBuildRunRecord = {
+      ...persistedPending,
       githubRunId: dispatchRes.cloudBuildBuildId,
       githubRunUrl: dispatchRes.cloudBuildLogUrl,
-      piamApprovalId: input.piamApprovalId.trim(),
-      piamVerified: true,
-      githubEnvironmentApproved: false,
-      approvedByEnvironmentReviewer: null,
       status: initialPersistedStatus,
       cloudBuildStatus: initialCloudBuildStatus,
-      evidenceHash: null,
-      evidenceVerified: false,
       evidenceSummary: {
         targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
+        cloudBuildProjectId: this.cloudBuildProjectId,
+        cloudBuildRegion: this.cloudBuildRegion,
         cloudBuildTriggerName: triggerName,
         cloudBuildConfigFile: configFile,
+        cloudBuildOperationName: acceptedOperationName,
+        cloudBuildBuildId: dispatchRes.cloudBuildBuildId,
+        cloudBuildLogUrl: dispatchRes.cloudBuildLogUrl,
         cloudBuildStatus: initialCloudBuildStatus,
         expectedApprovalRequired,
         auditCorrelationId,
         callingServiceIdentity,
+        submissionAmbiguous: false,
         executionContractEnvelope: envelope
       },
       failureReason: null,
-      dispatchedBy: input.dispatchedBy.trim(),
-      dispatchedAt: now,
-      claimedByRunId: null,
-      claimedAt: null,
-      claimTokenHash: null,
-      completedAt: null,
       updatedAt: now,
       executionPlatform: 'GOOGLE_CLOUD_BUILD',
+      cloudBuildProjectId: this.cloudBuildProjectId,
+      cloudBuildRegion: this.cloudBuildRegion,
       cloudBuildTriggerName: triggerName,
       cloudBuildConfigFile: configFile,
+      cloudBuildOperationName: acceptedOperationName,
       cloudBuildBuildId: dispatchRes.cloudBuildBuildId,
       cloudBuildLogUrl: dispatchRes.cloudBuildLogUrl,
       auditCorrelationId,
       callingServiceIdentity,
+      submissionAmbiguous: false,
       executionContractEnvelope: envelope
     };
 
-    const saved = await this.ledger.saveGitHubWorkflowRun(runRecord, principal);
+    const acceptedTransition = await this.ledger.transitionGitHubWorkflowRun(
+      {
+        dispatchId,
+        expectedStatuses: ['DISPATCH_PENDING'],
+        nextRecord: acceptedRunRecord
+      },
+      principal
+    );
+    if (!acceptedTransition.transitioned || !acceptedTransition.record) {
+      throw new CsIimeCloudBuildError(
+        'STATE_TRANSITION_CONFLICT',
+        `Dispatch '${dispatchId}' could not transition from DISPATCH_PENDING to '${initialPersistedStatus}' (observed=${acceptedTransition.record?.status ?? 'missing'}).`,
+        409,
+        { dispatchId, auditCorrelationId }
+      );
+    }
+    const saved = acceptedTransition.record;
+
     await this.ledger.appendAuditEvent(
       {
         executionId: input.executionId,
@@ -1169,8 +1544,13 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
           auditCorrelationId,
           callingServiceIdentity,
           targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
+          cloudBuildProjectId: this.cloudBuildProjectId,
+          cloudBuildRegion: this.cloudBuildRegion,
           cloudBuildTriggerName: triggerName,
           cloudBuildConfigFile: configFile,
+          cloudBuildOperationName: acceptedOperationName,
+          cloudBuildBuildId: saved.cloudBuildBuildId ?? saved.githubRunId,
+          cloudBuildLogUrl: saved.cloudBuildLogUrl ?? saved.githubRunUrl,
           contractId: contract.contractId,
           contractHash: contract.contractHash,
           targetEnvironmentGate,
@@ -1183,19 +1563,24 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     return {
       ...saved,
       executionPlatform: 'GOOGLE_CLOUD_BUILD',
-      cloudBuildTriggerName: triggerName,
-      cloudBuildConfigFile: configFile,
-      cloudBuildBuildId: saved.githubRunId,
-      cloudBuildLogUrl: saved.githubRunUrl,
-      auditCorrelationId,
-      callingServiceIdentity,
-      executionContractEnvelope: envelope
+      cloudBuildProjectId: saved.cloudBuildProjectId ?? this.cloudBuildProjectId,
+      cloudBuildRegion: saved.cloudBuildRegion ?? this.cloudBuildRegion,
+      cloudBuildTriggerName: saved.cloudBuildTriggerName ?? triggerName,
+      cloudBuildConfigFile: saved.cloudBuildConfigFile ?? configFile,
+      cloudBuildOperationName: saved.cloudBuildOperationName ?? acceptedOperationName,
+      cloudBuildBuildId: saved.cloudBuildBuildId ?? saved.githubRunId,
+      cloudBuildLogUrl: saved.cloudBuildLogUrl ?? saved.githubRunUrl,
+      auditCorrelationId: saved.auditCorrelationId ?? auditCorrelationId,
+      callingServiceIdentity: saved.callingServiceIdentity ?? callingServiceIdentity,
+      submissionAmbiguous: false,
+      executionContractEnvelope: saved.executionContractEnvelope ?? envelope
     };
   }
 
   /**
    * Records human approval/rejection from the Google Cloud Build manual approval gate.
-   * Enforces preventSelfReview, contract expiry, and dual control (PIAM + Cloud Build human approval).
+   * Enforces preventSelfReview, contract expiry, terminal-state protection, atomic conditional
+   * ledger transitions, and dual control (PIAM + Cloud Build human approval).
    */
   async recordCloudBuildApproval(
     dispatchId: string,
@@ -1219,21 +1604,53 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       throw new CsIimeCloudBuildError('DISPATCH_NOT_FOUND', `Execution contract '${existing.contractId}' not found.`, 404);
     }
 
+    // Stale approval/rejection/expiry must NEVER revive terminal or already-progressed dispatches
+    if (TERMINAL_DISPATCH_STATUSES.includes(existing.status)) {
+      throw new CsIimeCloudBuildError(
+        'STATE_TRANSITION_CONFLICT',
+        `Cannot record Cloud Build approval decision for dispatch '${dispatchId}': dispatch is already in terminal state '${existing.status}'.`,
+        409
+      );
+    }
+    if (!APPROVAL_PENDING_STATUSES.includes(existing.status)) {
+      throw new CsIimeCloudBuildError(
+        'STATE_TRANSITION_CONFLICT',
+        `Cannot record Cloud Build approval decision for dispatch '${dispatchId}': expected approval-pending status, observed '${existing.status}'.`,
+        409
+      );
+    }
+
     const nowMs = input.nowMs ?? Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const buildId = input.cloudBuildBuildId ?? input.githubRunId ?? existing.githubRunId;
-    const logUrl = input.cloudBuildLogUrl ?? input.githubRunUrl ?? existing.githubRunUrl;
+    const buildId = input.cloudBuildBuildId ?? input.githubRunId ?? existing.cloudBuildBuildId ?? existing.githubRunId;
+    const logUrl = input.cloudBuildLogUrl ?? input.githubRunUrl ?? existing.cloudBuildLogUrl ?? existing.githubRunUrl;
 
-    // Check expiry before allowing approval transition
+    // Check expiry before allowing approval transition (conditional atomic update)
     if (Date.parse(contract.approvalExpiry) <= nowMs || Date.parse(contract.executionDeadline) <= nowMs) {
       const expired: CsIimeCloudBuildRunRecord = {
         ...existing,
         status: 'EXPIRED',
+        cloudBuildStatus: 'EXPIRED',
         failureReason: `Execution contract '${contract.contractId}' expired before Cloud Build dual-control approval completed.`,
         completedAt: nowIso,
         updatedAt: nowIso
       };
-      await this.ledger.updateGitHubWorkflowRun(expired, principal);
+      const expiryTransition = await this.ledger.transitionGitHubWorkflowRun(
+        {
+          dispatchId,
+          expectedStatuses: APPROVAL_PENDING_STATUSES,
+          requireUnclaimed: true,
+          nextRecord: expired
+        },
+        principal
+      );
+      if (!expiryTransition.transitioned) {
+        throw new CsIimeCloudBuildError(
+          'STATE_TRANSITION_CONFLICT',
+          `Cannot expire dispatch '${dispatchId}': state changed concurrently to '${expiryTransition.record?.status ?? 'missing'}'.`,
+          409
+        );
+      }
       throw new CsIimeCloudBuildError('CONTRACT_EXPIRED', expired.failureReason!, 403);
     }
 
@@ -1251,14 +1668,33 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
         ...existing,
         githubRunId: buildId,
         githubRunUrl: logUrl,
+        cloudBuildBuildId: buildId,
+        cloudBuildLogUrl: logUrl,
         githubEnvironmentApproved: false,
         approvedByEnvironmentReviewer: input.reviewerIdentity.trim(),
         status: 'REJECTED',
+        cloudBuildStatus: 'REJECTED',
         failureReason: `Rejected by Cloud Build human approver '${input.reviewerIdentity.trim()}'.`,
         completedAt: nowIso,
         updatedAt: nowIso
       };
-      return this.ledger.updateGitHubWorkflowRun(rejected, principal);
+      const rejectTransition = await this.ledger.transitionGitHubWorkflowRun(
+        {
+          dispatchId,
+          expectedStatuses: APPROVAL_PENDING_STATUSES,
+          requireUnclaimed: true,
+          nextRecord: rejected
+        },
+        principal
+      );
+      if (!rejectTransition.transitioned || !rejectTransition.record) {
+        throw new CsIimeCloudBuildError(
+          'STATE_TRANSITION_CONFLICT',
+          `Cannot reject dispatch '${dispatchId}': expected approval-pending state, observed '${rejectTransition.record?.status ?? 'missing'}'.`,
+          409
+        );
+      }
+      return rejectTransition.record;
     }
 
     if (!existing.piamVerified) {
@@ -1276,12 +1712,30 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       githubEnvironmentApproved: true,
       approvedByEnvironmentReviewer: input.reviewerIdentity.trim(),
       status: 'READY_TO_EXECUTE',
+      cloudBuildStatus: 'READY_TO_EXECUTE',
       updatedAt: nowIso,
       executionPlatform: 'GOOGLE_CLOUD_BUILD',
       cloudBuildBuildId: buildId,
       cloudBuildLogUrl: logUrl
     };
-    const saved = await this.ledger.updateGitHubWorkflowRun(ready, principal);
+    const approveTransition = await this.ledger.transitionGitHubWorkflowRun(
+      {
+        dispatchId,
+        expectedStatuses: APPROVAL_PENDING_STATUSES,
+        requireUnclaimed: true,
+        nextRecord: ready
+      },
+      principal
+    );
+    if (!approveTransition.transitioned || !approveTransition.record) {
+      throw new CsIimeCloudBuildError(
+        'STATE_TRANSITION_CONFLICT',
+        `Cannot approve dispatch '${dispatchId}': expected approval-pending state, observed '${approveTransition.record?.status ?? 'missing'}'.`,
+        409
+      );
+    }
+    const saved = approveTransition.record;
+
     await this.ledger.appendAuditEvent(
       {
         executionId: saved.executionId,
@@ -1301,6 +1755,7 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
           targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
           contractHash: contract.contractHash,
           targetEnvironmentGate: existing.githubEnvironment,
+          cloudBuildOperationName: saved.cloudBuildOperationName ?? null,
           cloudBuildBuildId: buildId,
           reviewer: input.reviewerIdentity.trim()
         }
@@ -1311,8 +1766,8 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     return {
       ...saved,
       executionPlatform: 'GOOGLE_CLOUD_BUILD',
-      cloudBuildBuildId: saved.githubRunId,
-      cloudBuildLogUrl: saved.githubRunUrl
+      cloudBuildBuildId: saved.cloudBuildBuildId ?? saved.githubRunId,
+      cloudBuildLogUrl: saved.cloudBuildLogUrl ?? saved.githubRunUrl
     };
   }
 
@@ -1525,30 +1980,66 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
         const expired: CsIimeCloudBuildRunRecord = {
           ...existing,
           status: 'EXPIRED',
+          cloudBuildStatus: 'EXPIRED',
           failureReason: err instanceof Error ? err.message : 'Execution contract expired before Cloud Build claim.',
           completedAt: nowIso,
           updatedAt: nowIso
         };
-        await this.ledger.updateGitHubWorkflowRun(expired, principal);
+        const expiryTransition = await this.ledger.transitionGitHubWorkflowRun(
+          {
+            dispatchId: input.dispatchId,
+            expectedStatuses: ['READY_TO_EXECUTE'],
+            requireUnclaimed: true,
+            nextRecord: expired
+          },
+          principal
+        );
+        if (!expiryTransition.transitioned) {
+          throw new CsIimeCloudBuildError(
+            'REPLAY_OR_ALREADY_CLAIMED',
+            `Governed dispatch '${input.dispatchId}' could not be expired before claim (currentStatus=${expiryTransition.record?.status ?? 'missing'}, claimedByRunId=${expiryTransition.record?.claimedByRunId ?? 'none'}).`,
+            409
+          );
+        }
         throw new CsIimeCloudBuildError('CONTRACT_EXPIRED', expired.failureReason!, 403);
       }
 
       const claimToken = randomBytes(32).toString('hex');
+      const resolvedLogUrl = buildLogUrl || existing.cloudBuildLogUrl || existing.githubRunUrl;
       const claimedRecord: CsIimeCloudBuildRunRecord = {
         ...existing,
         githubRunId: buildRunId,
-        githubRunUrl: buildLogUrl || existing.githubRunUrl,
+        githubRunUrl: resolvedLogUrl,
         status: 'EXECUTING',
+        cloudBuildStatus: 'EXECUTING',
         claimedByRunId: buildRunId,
         claimedAt: nowIso,
         claimTokenHash: sha256Hex(claimToken),
         updatedAt: nowIso,
         executionPlatform: 'GOOGLE_CLOUD_BUILD',
         cloudBuildBuildId: buildRunId,
-        cloudBuildLogUrl: buildLogUrl || existing.githubRunUrl
+        cloudBuildLogUrl: resolvedLogUrl
       };
 
-      const saved = await this.ledger.updateGitHubWorkflowRun(claimedRecord, principal);
+      const claimTransition = await this.ledger.transitionGitHubWorkflowRun(
+        {
+          dispatchId: input.dispatchId,
+          expectedStatuses: ['READY_TO_EXECUTE'],
+          requireUnclaimed: true,
+          nextRecord: claimedRecord
+        },
+        principal
+      );
+      if (!claimTransition.transitioned || !claimTransition.record) {
+        const latest = claimTransition.record;
+        throw new CsIimeCloudBuildError(
+          'REPLAY_OR_ALREADY_CLAIMED',
+          `Governed dispatch '${input.dispatchId}' has already been claimed or transitioned (status=${latest?.status ?? 'missing'}, claimedByRunId=${latest?.claimedByRunId ?? 'none'}).`,
+          409
+        );
+      }
+      const saved = claimTransition.record;
+
       if (parentRun) {
         await this.ledger.updateExecutionRun(
           {
@@ -1579,6 +2070,7 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
             targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
             contractId: contract.contractId,
             contractHash: contract.contractHash,
+            cloudBuildOperationName: saved.cloudBuildOperationName ?? null,
             cloudBuildBuildId: saved.claimedByRunId,
             targetEnvironmentGate: saved.githubEnvironment
           }
@@ -1591,8 +2083,8 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
         runRecord: {
           ...saved,
           executionPlatform: 'GOOGLE_CLOUD_BUILD',
-          cloudBuildBuildId: saved.claimedByRunId,
-          cloudBuildLogUrl: saved.githubRunUrl
+          cloudBuildBuildId: saved.cloudBuildBuildId ?? saved.claimedByRunId,
+          cloudBuildLogUrl: saved.cloudBuildLogUrl ?? saved.githubRunUrl
         },
         contract,
         plan,
@@ -1669,6 +2161,22 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
           403
         );
       }
+    }
+
+    // Protect terminal and ineligible dispatch states before any validation or inventory mutation
+    if (TERMINAL_DISPATCH_STATUSES.includes(existing.status)) {
+      throw new CsIimeCloudBuildError(
+        'STATE_TRANSITION_CONFLICT',
+        `Cannot reconcile evidence for dispatch '${dispatchId}': dispatch is already finalized in terminal state '${existing.status}'.`,
+        409
+      );
+    }
+    if (!RECONCILABLE_DISPATCH_STATUSES.includes(existing.status)) {
+      throw new CsIimeCloudBuildError(
+        'STATE_TRANSITION_CONFLICT',
+        `Cannot reconcile evidence for dispatch '${dispatchId}': status '${existing.status}' is not eligible for evidence reconciliation.`,
+        409
+      );
     }
 
     const errors: string[] = [];
@@ -1812,23 +2320,9 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     }
 
     if (errors.length > 0) {
-      const now = new Date(nowMs).toISOString();
-      const failedRecord: CsIimeCloudBuildRunRecord = {
-        ...existing,
-        githubRunId: evidence.githubRunId || existing.githubRunId,
-        githubRunUrl: evidence.githubRunUrl || existing.githubRunUrl,
-        status: 'FAILED',
-        evidenceHash: evidence.evidenceHash || null,
-        evidenceVerified: false,
-        evidenceSummary: {
-          targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
-          rejectionReasons: errors
-        },
-        failureReason: `Cloud Build evidence rejected: ${errors.join('; ')}`,
-        completedAt: now,
-        updatedAt: now
-      };
-      await this.ledger.updateGitHubWorkflowRun(failedRecord, principal);
+      const failureReason = `Cloud Build evidence rejected: ${errors.join('; ')}`;
+      // Do NOT prematurely finalize an active dispatch to terminal FAILED on invalid/tampered
+      // evidence; record tamper-evident rejection audit and fail closed.
       await this.ledger.appendAuditEvent(
         {
           executionId: existing.executionId,
@@ -1843,19 +2337,91 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
           resourceIdentifier: dispatchId,
           verificationOutcome: 'failed',
           outcome: 'failed',
-          details: { dispatchId, errors }
+          details: { dispatchId, currentStatus: existing.status, errors }
         },
         principal
       );
-      throw new CsIimeCloudBuildError('EVIDENCE_VERIFICATION_FAILED', failedRecord.failureReason!, 403);
+      throw new CsIimeCloudBuildError('EVIDENCE_VERIFICATION_FAILED', failureReason, 403);
     }
 
-    // Record independently verified resources into CS-IIME inventory (preserving partial verified evidence too)
     const verifiedCount = resources.filter(r => r.verified).length;
     const unverifiedCount = resources.length - verifiedCount;
     const allResourcesVerified = resources.length > 0 && unverifiedCount === 0;
     const isPartialFailure = verifiedCount > 0 && unverifiedCount > 0;
 
+    const now = new Date(nowMs).toISOString();
+    const finalStatus: CsIimeCloudBuildRunRecord['status'] =
+      evidence.outcome === 'manual_recovery_required' || isPartialFailure
+        ? 'MANUAL_RECOVERY_REQUIRED'
+        : evidence.outcome === 'succeeded' && allResourcesVerified
+          ? 'COMPLETED'
+          : 'FAILED';
+
+    const resolvedLogUrl = evidence.cloudBuildLogUrl || evidence.githubRunUrl || existing.cloudBuildLogUrl || existing.githubRunUrl;
+    const updated: CsIimeCloudBuildRunRecord = {
+      ...existing,
+      githubRunId: buildId,
+      githubRunUrl: resolvedLogUrl,
+      githubEnvironmentApproved: true,
+      status: finalStatus,
+      cloudBuildStatus: finalStatus,
+      evidenceHash: evidence.evidenceHash,
+      evidenceVerified: finalStatus === 'COMPLETED',
+      evidenceSummary: {
+        targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
+        cloudBuildProjectId: existing.cloudBuildProjectId ?? this.cloudBuildProjectId,
+        cloudBuildRegion: existing.cloudBuildRegion ?? this.cloudBuildRegion,
+        cloudBuildTriggerName: existing.cloudBuildTriggerName ?? null,
+        cloudBuildConfigFile: existing.cloudBuildConfigFile ?? existing.workflowFile,
+        cloudBuildOperationName: existing.cloudBuildOperationName ?? null,
+        cloudBuildBuildId: buildId,
+        cloudBuildLogUrl: resolvedLogUrl,
+        auditCorrelationId: existing.auditCorrelationId ?? evidence.auditCorrelationId ?? null,
+        callingServiceIdentity: existing.callingServiceIdentity ?? null,
+        commitSha: evidence.commitSha,
+        cloudBuildServiceAccount: evidence.cloudBuildServiceAccount ?? evidence.wifPrincipal ?? this.executionServiceAccount,
+        executedOperations: evidence.executedOperations,
+        verifiedResourceCount: verifiedCount,
+        unverifiedResourceCount: unverifiedCount,
+        partialFailure: isPartialFailure,
+        outcome: evidence.outcome
+      },
+      failureReason:
+        finalStatus === 'COMPLETED'
+          ? null
+          : finalStatus === 'MANUAL_RECOVERY_REQUIRED'
+            ? isPartialFailure
+              ? `Partial governed Cloud Build execution (${verifiedCount} verified, ${unverifiedCount} failed); manual recovery required.`
+              : 'Cloud Build governed execution reported MANUAL_RECOVERY_REQUIRED.'
+            : 'Cloud Build governed execution failed or resource verification did not pass.',
+      completedAt: evidence.completedAt || now,
+      updatedAt: now,
+      executionPlatform: 'GOOGLE_CLOUD_BUILD',
+      cloudBuildBuildId: buildId,
+      cloudBuildLogUrl: resolvedLogUrl,
+      submissionAmbiguous: false
+    };
+
+    // Atomically finalize dispatch BEFORE writing verified inventory so concurrent or stale
+    // reconciliations cannot double-finalize or overwrite terminal state.
+    const reconcileTransition = await this.ledger.transitionGitHubWorkflowRun(
+      {
+        dispatchId,
+        expectedStatuses: RECONCILABLE_DISPATCH_STATUSES,
+        nextRecord: updated
+      },
+      principal
+    );
+    if (!reconcileTransition.transitioned || !reconcileTransition.record) {
+      throw new CsIimeCloudBuildError(
+        'STATE_TRANSITION_CONFLICT',
+        `Cannot finalize evidence reconciliation for dispatch '${dispatchId}': state changed concurrently to '${reconcileTransition.record?.status ?? 'missing'}'.`,
+        409
+      );
+    }
+    const saved = reconcileTransition.record;
+
+    // Record independently verified resources into CS-IIME inventory (preserving partial verified evidence too)
     for (const res of resources) {
       if (!res.verified) continue;
       await this.ledger.upsertDiscoveredResource(
@@ -1892,48 +2458,6 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
       );
     }
 
-    const now = new Date(nowMs).toISOString();
-    const finalStatus: CsIimeCloudBuildRunRecord['status'] =
-      evidence.outcome === 'manual_recovery_required' || isPartialFailure
-        ? 'MANUAL_RECOVERY_REQUIRED'
-        : evidence.outcome === 'succeeded' && allResourcesVerified
-          ? 'COMPLETED'
-          : 'FAILED';
-
-    const updated: CsIimeCloudBuildRunRecord = {
-      ...existing,
-      githubRunId: buildId,
-      githubRunUrl: evidence.cloudBuildLogUrl || evidence.githubRunUrl,
-      githubEnvironmentApproved: true,
-      status: finalStatus,
-      evidenceHash: evidence.evidenceHash,
-      evidenceVerified: finalStatus === 'COMPLETED',
-      evidenceSummary: {
-        targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
-        commitSha: evidence.commitSha,
-        cloudBuildServiceAccount: evidence.cloudBuildServiceAccount ?? evidence.wifPrincipal ?? this.executionServiceAccount,
-        executedOperations: evidence.executedOperations,
-        verifiedResourceCount: verifiedCount,
-        unverifiedResourceCount: unverifiedCount,
-        partialFailure: isPartialFailure,
-        outcome: evidence.outcome
-      },
-      failureReason:
-        finalStatus === 'COMPLETED'
-          ? null
-          : finalStatus === 'MANUAL_RECOVERY_REQUIRED'
-            ? isPartialFailure
-              ? `Partial governed Cloud Build execution (${verifiedCount} verified, ${unverifiedCount} failed); manual recovery required.`
-              : 'Cloud Build governed execution reported MANUAL_RECOVERY_REQUIRED.'
-            : 'Cloud Build governed execution failed or resource verification did not pass.',
-      completedAt: evidence.completedAt || now,
-      updatedAt: now,
-      executionPlatform: 'GOOGLE_CLOUD_BUILD',
-      cloudBuildBuildId: buildId,
-      cloudBuildLogUrl: evidence.cloudBuildLogUrl || evidence.githubRunUrl
-    };
-
-    const saved = await this.ledger.updateGitHubWorkflowRun(updated, principal);
     await this.ledger.appendAuditEvent(
       {
         executionId: saved.executionId,
@@ -1951,6 +2475,7 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
         details: {
           dispatchId,
           targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD',
+          cloudBuildOperationName: saved.cloudBuildOperationName ?? null,
           cloudBuildBuildId: buildId,
           evidenceHash: evidence.evidenceHash,
           verifiedResourceCount: verifiedCount,
@@ -1964,8 +2489,8 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     return {
       ...saved,
       executionPlatform: 'GOOGLE_CLOUD_BUILD',
-      cloudBuildBuildId: saved.githubRunId,
-      cloudBuildLogUrl: saved.githubRunUrl
+      cloudBuildBuildId: saved.cloudBuildBuildId ?? saved.githubRunId,
+      cloudBuildLogUrl: saved.cloudBuildLogUrl ?? saved.githubRunUrl
     };
   }
 

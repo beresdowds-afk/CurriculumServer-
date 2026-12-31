@@ -10,10 +10,11 @@ import type {
   AiCapabilityId,
   AiGatewayResponseEnvelope
 } from '../../packages/shared-types/src/aiGatewayContracts';
-import { MODEL_PRICING_VERSION } from './modelConfig';
+import { isProductionRuntime, MODEL_PRICING_VERSION } from './modelConfig';
 import type { PlatformRoutingGovernanceConfig } from './router';
-import type {
-  AiGatewayAuditEventRecord,
+import {
+  AiGatewayError,
+  type AiGatewayAuditEventRecord,
   AiGatewayRequestRecord,
   AiGatewayStore,
   AiGatewayUsageRecord,
@@ -354,7 +355,8 @@ export class PostgresAiGatewayStore implements AiGatewayStore {
             `SELECT enabled, emergency_shutdown, emergency_shutdown_reason,
                     default_fast_model, default_standard_model, default_reasoning_model,
                     fallback_model, fallback_enabled, disabled_models, disabled_capabilities,
-                    global_rate_limit_rpm, estimated_cost_per_1k_input_usd, estimated_cost_per_1k_output_usd
+                    global_rate_limit_rpm, global_daily_request_limit, global_monthly_token_limit,
+                    estimated_cost_per_1k_input_usd, estimated_cost_per_1k_output_usd
              FROM control_plane.ai_platform_provider_configs
              WHERE provider_id = 'GOOGLE_GEMINI'
              LIMIT 1`
@@ -373,6 +375,10 @@ export class PostgresAiGatewayStore implements AiGatewayStore {
             disabledModels: Array.isArray(r.disabled_models) ? r.disabled_models.map(String) : [],
             disabledCapabilities: Array.isArray(r.disabled_capabilities) ? r.disabled_capabilities.map(String) : [],
             globalRateLimitRpm: r.global_rate_limit_rpm != null ? Number(r.global_rate_limit_rpm) : null,
+            globalDailyRequestLimit:
+              r.global_daily_request_limit != null ? Number(r.global_daily_request_limit) : null,
+            globalMonthlyTokenLimit:
+              r.global_monthly_token_limit != null ? Number(r.global_monthly_token_limit) : null,
             estimatedCostPer1kInputUsd:
               r.estimated_cost_per_1k_input_usd != null ? Number(r.estimated_cost_per_1k_input_usd) : null,
             estimatedCostPer1kOutputUsd:
@@ -380,7 +386,15 @@ export class PostgresAiGatewayStore implements AiGatewayStore {
           };
         }
       );
-    } catch {
+    } catch (err) {
+      if (isProductionRuntime()) {
+        throw new AiGatewayError(
+          'PROVIDER_UNAVAILABLE',
+          'Platform AI governance configuration could not be verified from PostgreSQL; failing closed to protect emergency shutdown and global caps.',
+          503,
+          { cause: err instanceof Error ? err.message : 'database_unavailable' }
+        );
+      }
       return null;
     }
   }
@@ -458,23 +472,50 @@ export class PostgresAiGatewayStore implements AiGatewayStore {
 
   async getTenantMonthlyTokenUsage(
     tenantId: string,
-    applicationInstanceId: string,
+    applicationInstanceId?: string | null,
     billingPeriodUtc: string = getUtcBillingPeriod()
   ): Promise<number> {
     const tenantUuid = asUuidOrNull(tenantId);
     const instanceUuid = asUuidOrNull(applicationInstanceId);
-    if (!tenantUuid || !instanceUuid) return 0;
+    if (!tenantUuid) return 0;
 
     return this.runScoped(async client => {
       const res = await client.query<{ total: string }>(
         `SELECT COALESCE(SUM(total_tokens), 0)::text AS total
          FROM production.ai_gateway_usage_metrics
          WHERE tenant_id = $1
-           AND application_instance_id = $2
+           AND ($2::uuid IS NULL OR application_instance_id = $2)
            AND billing_period_utc = $3`,
         [tenantUuid, instanceUuid, billingPeriodUtc]
       );
       return Number(res.rows[0]?.total || 0);
+    });
+  }
+
+  async getTenantMonthlyCostSummary(
+    tenantId: string,
+    applicationInstanceId?: string | null,
+    billingPeriodUtc: string = getUtcBillingPeriod()
+  ): Promise<{ estimatedCostUsd: number; verifiedProviderCostUsd: number | null }> {
+    const tenantUuid = asUuidOrNull(tenantId);
+    const instanceUuid = asUuidOrNull(applicationInstanceId);
+    if (!tenantUuid) return { estimatedCostUsd: 0, verifiedProviderCostUsd: null };
+
+    return this.runScoped(async client => {
+      const res = await client.query<{ est: string; ver: string | null }>(
+        `SELECT COALESCE(SUM(estimated_cost_usd), 0)::text AS est,
+                SUM(verified_provider_cost_usd)::text AS ver
+         FROM production.ai_gateway_usage_metrics
+         WHERE tenant_id = $1
+           AND ($2::uuid IS NULL OR application_instance_id = $2)
+           AND billing_period_utc = $3`,
+        [tenantUuid, instanceUuid, billingPeriodUtc]
+      );
+      return {
+        estimatedCostUsd: Number(Number(res.rows[0]?.est || 0).toFixed(6)),
+        verifiedProviderCostUsd:
+          res.rows[0]?.ver != null ? Number(Number(res.rows[0].ver).toFixed(6)) : null
+      };
     });
   }
 
@@ -563,7 +604,15 @@ export class PostgresAiGatewayStore implements AiGatewayStore {
         if (res.rows.length === 0) return true;
         return Boolean(res.rows[0].is_enabled);
       });
-    } catch {
+    } catch (err) {
+      if (isProductionRuntime()) {
+        throw new AiGatewayError(
+          'PROVIDER_UNAVAILABLE',
+          `AI capability registry check failed for '${capabilityId}'; failing closed in production.`,
+          503,
+          { capabilityId, cause: err instanceof Error ? err.message : 'database_unavailable' }
+        );
+      }
       return true;
     }
   }
@@ -826,7 +875,7 @@ export class InMemoryAiGatewayStore implements AiGatewayStore {
 
   async getTenantMonthlyTokenUsage(
     tenantId: string,
-    applicationInstanceId: string,
+    applicationInstanceId?: string | null,
     billingPeriodUtc?: string
   ): Promise<number> {
     const period = billingPeriodUtc || getUtcBillingPeriod(this.nowFn());
@@ -834,10 +883,34 @@ export class InMemoryAiGatewayStore implements AiGatewayStore {
       .filter(
         u =>
           u.tenantId === tenantId &&
-          u.applicationInstanceId === applicationInstanceId &&
+          (!applicationInstanceId || u.applicationInstanceId === applicationInstanceId) &&
           (u.billingPeriodUtc || period) === period
       )
       .reduce((acc, u) => acc + (u.usage.totalTokens || 0), 0);
+  }
+
+  async getTenantMonthlyCostSummary(
+    tenantId: string,
+    applicationInstanceId?: string | null,
+    billingPeriodUtc?: string
+  ): Promise<{ estimatedCostUsd: number; verifiedProviderCostUsd: number | null }> {
+    const period = billingPeriodUtc || getUtcBillingPeriod(this.nowFn());
+    const rows = this.usageRecords.filter(
+      u =>
+        u.tenantId === tenantId &&
+        (!applicationInstanceId || u.applicationInstanceId === applicationInstanceId) &&
+        (u.billingPeriodUtc || period) === period
+    );
+    const est = rows.reduce((acc, u) => acc + (u.usage.estimatedCostUsd ?? 0), 0);
+    const verifiedRows = rows.filter(u => typeof u.verifiedProviderCostUsd === 'number');
+    const ver =
+      verifiedRows.length > 0
+        ? Number(verifiedRows.reduce((acc, u) => acc + (u.verifiedProviderCostUsd ?? 0), 0).toFixed(6))
+        : null;
+    return {
+      estimatedCostUsd: Number(est.toFixed(6)),
+      verifiedProviderCostUsd: ver
+    };
   }
 
   async reserveQuota(input: ReserveAiQuotaInput): Promise<AiQuotaReservationResult> {

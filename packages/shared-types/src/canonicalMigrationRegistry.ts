@@ -1767,6 +1767,51 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     centralServices: ['central_payment_connectivity'],
     dependsOnVersions: [5, 10, 49, 79, 92],
     postgresql17Compatible: true
+  },
+  {
+    version: 111,
+    filename: '111_csiime_cloud_build_dispatch_metadata_and_atomic_transitions.sql',
+    purpose: 'CS-IIME Stage 1 durable Cloud Build dispatch metadata columns (operation name, build ID, log URL, project, region, trigger, correlation, submission ambiguity) and supporting indexes on control_plane.cs_iime_github_workflow_runs',
+    scope: 'control_plane_governance',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'csiime_governed_execution',
+    features: [],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [59],
+    postgresql17Compatible: true
+  },
+  {
+    version: 112,
+    filename: '112_central_ai_rls_and_application_hardening.sql',
+    purpose: 'Central AI Gateway Forced RLS upgrade on request/usage/audit ledgers requiring verified tenant context kind, TEACHERS_SUITE CHECK constraint alignment, capability seeding, and REVOKE ALL FROM PUBLIC',
+    scope: 'central_shared_service',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: true,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'central_ai_gateway',
+    features: ['curriculum_intelligence', 'question_bank_assessment', 'lesson_planning_delivery', 'adaptive_learning_remedial'],
+    childCapabilities: [],
+    centralServices: ['central_ai_gateway'],
+    dependsOnVersions: [17, 19, 43, 98],
+    postgresql17Compatible: true
+  },
+  {
+    version: 113,
+    filename: '113_f20_school_finance_consolidation_and_suite_rbac.sql',
+    purpose: 'F20 School Finance consolidation: authoritative GL source_reference_id deduplication index, Forced-RLS legacy F11-to-F20 migration audit ledger, student/guardian invoice & receipt indexes, and Management/Student/Guardian suite RBAC permissions',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'school_finance',
+    features: ['school_finance'],
+    childCapabilities: [],
+    centralServices: ['central_payment_connectivity'],
+    dependsOnVersions: [8, 20, 29, 45, 49, 109],
+    postgresql17Compatible: true
   }
 ];
 

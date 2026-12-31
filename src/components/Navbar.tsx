@@ -158,7 +158,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const crestLogoUrl = effectiveBrand?.crestLogoUrl;
   const logoShape = effectiveBrand?.logoShape || 'rounded';
   const tenantAppId = activeTenant?.appId || 'CF-ROOT-INSTANCE';
-  const tenantDomain = activeTenant?.customDomain || activeTenant?.subdomain || (activeTenant ? `${activeTenant.schoolSlug}.curriculumflow.com` : 'curriculumflow.com');
+  const tenantDomain = activeTenant?.customDomain || activeTenant?.subdomain || (activeTenant ? `${activeTenant.schoolSlug}.curriculumflow.com.ng` : 'curriculumflow.com.ng');
 
   const getLogoShapeClass = (shape: string) => {
     switch (shape) {

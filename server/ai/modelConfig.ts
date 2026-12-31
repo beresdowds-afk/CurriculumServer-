@@ -33,7 +33,9 @@ export const DEFAULT_REASONING_MODEL = 'gemini-4-hydrogen';
 export const ALLOWED_GEMINI_MODELS = new Set<string>([
   'gemini-4-hydrogen',
   'gemini-4-argon',
+  'gemini-4-neon',
   'gemini-4-carbon',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite'
 ]);
 
@@ -42,7 +44,7 @@ export type GeminiModelAvailabilityStatus = 'available' | 'deprecated' | 'unavai
 export interface GeminiModelDescriptor {
   readonly modelId: string;
   readonly displayName: string;
-  readonly family: 'gemini-4' | 'gemini-3.1';
+  readonly family: 'gemini-4' | 'gemini-3.5' | 'gemini-3.1';
   readonly availabilityStatus: GeminiModelAvailabilityStatus;
   readonly supportedTiers: readonly AiModelTier[];
   readonly vertexAiSupported: boolean;
@@ -94,6 +96,23 @@ export const GEMINI_MODEL_REGISTRY: Readonly<Record<string, GeminiModelDescripto
     pricingVersion: MODEL_PRICING_VERSION,
     notes: 'Low-latency cost-efficient model for curriculum Q&A, advisory tutoring, and fallback routing.'
   },
+  'gemini-3.5-flash-lite': {
+    modelId: 'gemini-3.5-flash-lite',
+    displayName: 'Gemini 3.5 Flash Lite (Fast Tier)',
+    family: 'gemini-3.5',
+    availabilityStatus: 'available',
+    supportedTiers: ['fast'],
+    vertexAiSupported: true,
+    vertexAiRegions: ['europe-west1', 'us-central1', 'global'],
+    maxInputTokens: 1_048_576,
+    maxOutputTokens: 65_536,
+    supportedResponseMimeTypes: ['application/json', 'text/plain'],
+    omitSamplingTemperature: false,
+    estimatedCostPer1kInputUsd: 0.000075,
+    estimatedCostPer1kOutputUsd: 0.0003,
+    pricingVersion: MODEL_PRICING_VERSION,
+    notes: 'Next-generation low-latency fast-tier model approved for high-volume curriculum Q&A and fallback routing.'
+  },
   'gemini-4-argon': {
     modelId: 'gemini-4-argon',
     displayName: 'Gemini 4 Argon (Balanced Standard)',
@@ -110,6 +129,23 @@ export const GEMINI_MODEL_REGISTRY: Readonly<Record<string, GeminiModelDescripto
     estimatedCostPer1kOutputUsd: 0.0012,
     pricingVersion: MODEL_PRICING_VERSION,
     notes: 'Balanced Gemini 4 model suitable for fast/standard school workflows.'
+  },
+  'gemini-4-neon': {
+    modelId: 'gemini-4-neon',
+    displayName: 'Gemini 4 Neon (Structured Reasoning)',
+    family: 'gemini-4',
+    availabilityStatus: 'available',
+    supportedTiers: ['standard', 'reasoning'],
+    vertexAiSupported: true,
+    vertexAiRegions: ['europe-west1', 'us-central1', 'global'],
+    maxInputTokens: 1_048_576,
+    maxOutputTokens: 65_536,
+    supportedResponseMimeTypes: ['application/json', 'text/plain'],
+    omitSamplingTemperature: true,
+    estimatedCostPer1kInputUsd: 0.0006,
+    estimatedCostPer1kOutputUsd: 0.004,
+    pricingVersion: MODEL_PRICING_VERSION,
+    notes: 'Mid-high reasoning Gemini 4 model for complex curriculum alignment and marking rubrics.'
   },
   'gemini-4-carbon': {
     modelId: 'gemini-4-carbon',

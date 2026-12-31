@@ -168,7 +168,11 @@ steps:
             server/releasePipelineGovernance.test.ts \
             server/csiime/shellScriptGovernance.test.ts \
             server/wp5PersistenceAndHttpErrors.test.ts \
-            server/wp6DurablePersistence.test.ts
+            server/wp6DurablePersistence.test.ts \
+            server/schoolFinance/*.test.ts \
+            server/bursary/*.test.ts \
+            server/schoolPaymentProvisioning/*.test.ts \
+            server/schoolPaymentRuntime/*.test.ts
         elif [ "${_DEPLOY_TARGET}" = "curriculum-scme" ]; then
           npm run test:migrations:static
           SCME_COMMISSIONING_APPROVED="${_SCME_COMMISSIONING_APPROVED}" \
