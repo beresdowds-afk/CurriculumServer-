@@ -286,6 +286,24 @@ export const PERMISSIONS = {
   messagingEcdRevoke: 'messaging.ecd.revoke',
   messagingEcdConsentManage: 'messaging.ecd.consent.manage',
 
+  // F21 — Staff Salaries, Allowances & Payments Management
+  payrollView: 'payroll.view',
+  payrollStaffManage: 'payroll.staff.manage',
+  payrollCompensationManage: 'payroll.compensation.manage',
+  payrollAllowancesManage: 'payroll.allowances.manage',
+  payrollDeductionsManage: 'payroll.deductions.manage',
+  payrollPrepare: 'payroll.prepare',
+  payrollSubmit: 'payroll.submit',
+  payrollReview: 'payroll.review',
+  payrollFinalize: 'payroll.finalize',
+  payrollPaymentAuthorize: 'payroll.payment.authorize',
+  payrollPaymentInitiate: 'payroll.payment.initiate',
+  payrollPaymentView: 'payroll.payment.view',
+  payrollReconcile: 'payroll.reconcile',
+  payrollReportsView: 'payroll.reports.view',
+  payrollConfigurationManage: 'payroll.configuration.manage',
+  payrollSelfRead: 'payroll.self.read',
+
   // CS-SCME — Central Secrets & Credentials Management Engine (platform-only; never tenant-assignable)
   scmeDashboardRead: 'scme.dashboard.read',
   scmeCredentialsRead: 'scme.credentials.read',
@@ -380,6 +398,7 @@ export const TENANT_ROLES = {
   departmentHead: 'department_head',
   examinationOfficer: 'examination_officer',
   bursar: 'bursar',
+  schoolBursar: 'school_bursar',
   deanStudentAffairs: 'dean_student_affairs',
   ictSystemAdministrator: 'ict_system_administrator',
   ictTechnician: 'ict_technician',
@@ -654,6 +673,97 @@ export const CANONICAL_SCHOOL_ADMIN_AND_HR_ROLE_MATRIX: Readonly<
     PERMISSIONS.hrInterviewsAssess,
     PERMISSIONS.hrDirectoryRead
   ]
+});
+
+export const SCHOOL_BURSAR_ROLE = TENANT_ROLES.schoolBursar;
+
+/**
+ * Canonical F21 Staff Payroll least-privilege permission matrix.
+ * Authoritative runtime grants live in PostgreSQL (production.role_permissions, migration 117).
+ *
+ * CRITICAL SECURITY INVARIANT:
+ *   - `school_bursar` and `bursar` NEVER receive `payroll.finalize` or `payroll.payment.authorize`.
+ *   - `teacher` and `non_teaching_staff` receive `payroll.self.read` ONLY.
+ *   - Mode-specific finalization authority (Mode A Proprietor, Mode B Principal, Mode C Principal-only)
+ *     is additionally enforced server-side in StaffPayrollService.
+ */
+export const CANONICAL_F21_PAYROLL_ROLE_MATRIX: Readonly<
+  Record<
+    | 'proprietor'
+    | 'principal'
+    | 'school_admin'
+    | 'school_bursar'
+    | 'bursar'
+    | 'teacher'
+    | 'non_teaching_staff',
+    readonly PermissionCode[]
+  >
+> = Object.freeze({
+  proprietor: [
+    PERMISSIONS.payrollView,
+    PERMISSIONS.payrollReview,
+    PERMISSIONS.payrollFinalize,
+    PERMISSIONS.payrollPaymentAuthorize,
+    PERMISSIONS.payrollPaymentView,
+    PERMISSIONS.payrollReportsView,
+    PERMISSIONS.payrollConfigurationManage
+  ],
+  principal: [
+    PERMISSIONS.payrollView,
+    PERMISSIONS.payrollStaffManage,
+    PERMISSIONS.payrollCompensationManage,
+    PERMISSIONS.payrollAllowancesManage,
+    PERMISSIONS.payrollDeductionsManage,
+    PERMISSIONS.payrollPrepare,
+    PERMISSIONS.payrollSubmit,
+    PERMISSIONS.payrollReview,
+    PERMISSIONS.payrollFinalize,
+    PERMISSIONS.payrollPaymentAuthorize,
+    PERMISSIONS.payrollPaymentInitiate,
+    PERMISSIONS.payrollPaymentView,
+    PERMISSIONS.payrollReconcile,
+    PERMISSIONS.payrollReportsView,
+    PERMISSIONS.payrollConfigurationManage,
+    PERMISSIONS.payrollSelfRead
+  ],
+  school_admin: [
+    PERMISSIONS.payrollView,
+    PERMISSIONS.payrollPaymentView,
+    PERMISSIONS.payrollReportsView,
+    PERMISSIONS.payrollConfigurationManage
+  ],
+  school_bursar: [
+    PERMISSIONS.payrollView,
+    PERMISSIONS.payrollStaffManage,
+    PERMISSIONS.payrollCompensationManage,
+    PERMISSIONS.payrollAllowancesManage,
+    PERMISSIONS.payrollDeductionsManage,
+    PERMISSIONS.payrollPrepare,
+    PERMISSIONS.payrollSubmit,
+    PERMISSIONS.payrollReview,
+    PERMISSIONS.payrollPaymentInitiate,
+    PERMISSIONS.payrollPaymentView,
+    PERMISSIONS.payrollReconcile,
+    PERMISSIONS.payrollReportsView,
+    PERMISSIONS.payrollSelfRead
+  ],
+  bursar: [
+    PERMISSIONS.payrollView,
+    PERMISSIONS.payrollStaffManage,
+    PERMISSIONS.payrollCompensationManage,
+    PERMISSIONS.payrollAllowancesManage,
+    PERMISSIONS.payrollDeductionsManage,
+    PERMISSIONS.payrollPrepare,
+    PERMISSIONS.payrollSubmit,
+    PERMISSIONS.payrollReview,
+    PERMISSIONS.payrollPaymentInitiate,
+    PERMISSIONS.payrollPaymentView,
+    PERMISSIONS.payrollReconcile,
+    PERMISSIONS.payrollReportsView,
+    PERMISSIONS.payrollSelfRead
+  ],
+  teacher: [PERMISSIONS.payrollSelfRead],
+  non_teaching_staff: [PERMISSIONS.payrollSelfRead]
 });
 
 // Platform administration is deliberately not a tenant role.

@@ -23,6 +23,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { createSign, generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -68,9 +69,12 @@ import {
 import { F0TeacherIdentityService } from './teachersSuite/f0TeacherIdentityService';
 import {
   OFFICIAL_TRCN_PARTNER_API_BASE_URL,
+  OFFICIAL_TRCN_PARTNER_JWKS_URL,
   TrcnAuthoritativeVerificationService,
   TrcnVerificationError,
-  signTrcnPayload
+  signTrcnWebhookPayload,
+  type TrcnJwksDocument,
+  type TrcnJwksKey
 } from './teachersSuite/trcnVerificationService';
 import {
   TeacherSchoolAssociationError,
@@ -999,10 +1003,23 @@ test('Part 5: NERDC Scheduler (0 2 15 8 * Africa/Lagos), Cloud Tasks bounded fan
 
   // Concurrency lease blocks second worker while leased
   const taskId = trigger1.tasks[0].taskId;
-  coordinator.claimTaskLease(taskId, 'worker-1');
-  assert.throws(
+  await coordinator.claimTaskLease(taskId, 'worker-1');
+  await assert.rejects(
     () => coordinator.claimTaskLease(taskId, 'worker-2'),
     (err: unknown) => err instanceof NerdcProductionExecutionError && err.code === 'NERDC_LEASE_CONFLICT'
+  );
+
+  const pdfTextLines = [
+    '(NERDC Official National Curriculum 2026 Syllabus) Tj',
+    '(Class: Primary 1) Tj',
+    '(Subject: Mathematics) Tj',
+    '(Theme: Number and Numeration) Tj',
+    '(Topic: Whole Numbers 1 to 100) Tj',
+    '(Objective: Pupils should be able to count, read, and write whole numbers from 1 to 100 accurately and apply place value concepts in daily counting tasks.) Tj'
+  ].join('\n');
+  const validPdfFixture = Buffer.from(
+    `%PDF-1.7\n1 0 obj\n<< /Length ${pdfTextLines.length + 10} >>\nstream\nBT\n${pdfTextLines}\nET\nendstream\nendobj\n%%EOF`,
+    'latin1'
   );
 
   // Auto-publish into schools is unconditionally forbidden
@@ -1014,7 +1031,7 @@ test('Part 5: NERDC Scheduler (0 2 15 8 * Africa/Lagos), Cloud Tasks bounded fan
         autoPublishToSchools: true,
         fetcher: {
           fetchOfficialDocument: async () => ({
-            contentBytes: Buffer.from('%PDF-1.7 NERDC Curriculum Test Fixture'),
+            contentBytes: validPdfFixture,
             contentType: 'application/pdf',
             httpStatus: 200
           })
@@ -1023,13 +1040,13 @@ test('Part 5: NERDC Scheduler (0 2 15 8 * Africa/Lagos), Cloud Tasks bounded fan
     (err: unknown) => err instanceof NerdcProductionExecutionError && err.code === 'NERDC_AUTO_PUBLISH_FORBIDDEN'
   );
 
-  // Legitimate execution hashes document (SHA-256) and persists in editorial-review-pending state
+  // Legitimate execution hashes document (SHA-256), stores real original bytes, extracts & persists in editorial-review-pending state
   const completed = await coordinator.executeClaimedTask({
     taskId,
     workerId: 'worker-1',
     fetcher: {
       fetchOfficialDocument: async () => ({
-        contentBytes: Buffer.from('%PDF-1.7 NERDC Curriculum 2026 Official Syllabus'),
+        contentBytes: validPdfFixture,
         contentType: 'application/pdf',
         httpStatus: 200
       })
@@ -1042,6 +1059,8 @@ test('Part 5: NERDC Scheduler (0 2 15 8 * Africa/Lagos), Cloud Tasks bounded fan
   const docs = await store.listDocuments();
   assert.equal(docs.length, 1);
   assert.equal(docs[0].processingStatus, 'AWAITING_EDITORIAL_REVIEW');
+  const integrity = await coordinator.orchestrator.verifyDocumentIntegrity(docs[0].id);
+  assert.equal(integrity.verified, true);
 });
 
 // =============================================================================
@@ -1164,12 +1183,30 @@ test('Part 7: TRCN never locally auto-verifies, rejects NIN, separates Route A I
   assert.equal(f0Sub.grantsWorkspaceAccess, false);
 
   // 2. Route A Interim default when Route B is NOT yet production-approved (even if API key present!)
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const exportedJwk = publicKey.export({ format: 'jwk' }) as unknown as TrcnJwksKey;
+  const testJwks: TrcnJwksDocument = {
+    keys: [{ ...exportedJwk, kty: 'RSA', kid: 'trcn-test-rsa-2026', alg: 'RS256', use: 'sig' }]
+  };
+  const signTestJws = (claims: Record<string, unknown>, alg = 'RS256', kid = 'trcn-test-rsa-2026') => {
+    const headerB64 = Buffer.from(JSON.stringify({ alg, kid, typ: 'JWT' })).toString('base64url');
+    const payloadB64 = Buffer.from(JSON.stringify(claims)).toString('base64url');
+    const signer = createSign('RSA-SHA256');
+    signer.update(`${headerB64}.${payloadB64}`);
+    signer.end();
+    const sigB64 = signer.sign(privateKey).toString('base64url');
+    return `${headerB64}.${payloadB64}.${sigB64}`;
+  };
+
   const trcnSvc = new TrcnAuthoritativeVerificationService({
     baseUrl: OFFICIAL_TRCN_PARTNER_API_BASE_URL,
+    jwksUrl: OFFICIAL_TRCN_PARTNER_JWKS_URL,
+    staticJwks: testJwks,
+    expectedIssuer: 'https://api.trcn.gov.ng/v1/inter-agency',
+    expectedAudience: 'eastforte-partner-01',
     partnerId: 'eastforte-partner-01',
     apiKeySecretConfigured: true,
-    signingSecret: 'test-trcn-partner-hmac-secret-32-chars',
-    webhookSigningSecret: 'test-trcn-webhook-secret-32-chars',
+    webhookSigningSecret: 'whsec_test_trcn_webhook_secret_32_chars',
     authenticated: true,
     connectivityTested: true,
     productionApproved: false, // NOT yet approved -> MUST stay on Route A!
@@ -1199,26 +1236,32 @@ test('Part 7: TRCN never locally auto-verifies, rejects NIN, separates Route A I
   assert.equal(interimPending.verificationRoute, 'interim_manual_register');
   assert.equal(interimPending.automatedRegulatorApiVerified, false);
 
-  const interimDone = trcnSvc.recordInterimManualReviewOutcome({
+  const interimDone = await trcnSvc.recordInterimManualReviewOutcome({
     csuid: teacher.csuid,
-    reviewerId: 'compliance-officer-1',
+    reviewerActorId: 'compliance-officer-1',
+    reviewerEmail: 'compliance@eastforte.com',
+    teacherEmail: teacher.email,
     outcome: 'approved_interim',
     registerCheckReference: 'TRCN-PUBLIC-REG-2026-881'
   });
   assert.equal(interimDone.status, 'verified');
   assert.equal(interimDone.interimVerificationCompleted, true);
   assert.equal(interimDone.automatedRegulatorApiVerified, false);
+  assert.equal(interimDone.partnerAttestationSigned, false);
 
-  // 3. Route B Official Partner API (controlled test double — does NOT prove live regulator availability)
-  const partnerSecret = 'test-trcn-partner-hmac-secret-32-chars';
-  const webhookSecret = 'test-trcn-webhook-secret-32-chars';
+  // 3. Route B Official Inter-Agency Partner API (controlled RS256 JWS test double — does NOT prove live regulator availability)
+  const webhookSecret = 'whsec_test_trcn_webhook_secret_32_chars';
   let simulateOutage = false;
+  let currentNowMs = Date.parse('2026-10-12T09:00:00.000Z');
   const routeBSvc = new TrcnAuthoritativeVerificationService(
     {
       baseUrl: OFFICIAL_TRCN_PARTNER_API_BASE_URL,
+      jwksUrl: OFFICIAL_TRCN_PARTNER_JWKS_URL,
+      staticJwks: testJwks,
+      expectedIssuer: 'https://api.trcn.gov.ng/v1/inter-agency',
+      expectedAudience: 'eastforte-partner-01',
       partnerId: 'eastforte-partner-01',
       apiKeySecretConfigured: true,
-      signingSecret: partnerSecret,
       webhookSigningSecret: webhookSecret,
       authenticated: true,
       connectivityTested: true,
@@ -1229,24 +1272,24 @@ test('Part 7: TRCN never locally auto-verifies, rejects NIN, separates Route A I
       lookupRegistration: async req => {
         if (simulateOutage) throw new Error('503 TRCN Partner API unreachable');
         const issuedAt = '2026-10-12T09:00:00.000Z';
-        const licenceStatus = 'active' as const;
-        const responseSignatureHex = signTrcnPayload(
-          partnerSecret,
-          `${req.correlationId}|${req.registrationNumber}|${licenceStatus}|${issuedAt}`
-        );
-        return {
+        const iat = Math.floor(currentNowMs / 1000);
+        const jws = signTestJws({
+          iss: 'https://api.trcn.gov.ng/v1/inter-agency',
+          aud: 'eastforte-partner-01',
+          iat,
+          exp: iat + 300,
           correlationId: req.correlationId,
           registrationNumber: req.registrationNumber,
-          licenceStatus,
+          licenceStatus: 'active',
           qualification: 'B.Ed Physics',
           issuingState: 'Lagos',
           licenceExpiresAt: '2028-12-31T23:59:59.000Z',
-          issuedAt,
-          responseSignatureHex
-        };
+          issuedAt
+        });
+        return { jws };
       }
     },
-    () => Date.parse('2026-10-12T09:00:00.000Z')
+    () => currentNowMs
   );
   assert.equal(routeBSvc.evaluateHealthAndActiveRoute().activeRoute, 'official_trcn_partner_api');
 
@@ -1259,29 +1302,41 @@ test('Part 7: TRCN never locally auto-verifies, rejects NIN, separates Route A I
   assert.equal(routeBVerified.status, 'verified');
   assert.equal(routeBVerified.verificationRoute, 'official_trcn_partner_api');
   assert.equal(routeBVerified.automatedRegulatorApiVerified, true);
+  assert.equal(routeBVerified.partnerAttestationSigned, true);
   assert.equal(routeBVerified.grantsAuthentication, false);
 
   // Signed webhook revocation updates status cleanly; bad signature rejected
+  currentNowMs = Date.parse('2026-11-01T10:01:00.000Z');
   const revokeTs = '2026-11-01T10:00:00.000Z';
-  const goodWebhookSig = signTrcnPayload(webhookSecret, `TRCN/LA/2026/00991|revoked|${revokeTs}`);
-  assert.throws(
+  const revokePayload = JSON.stringify({
+    eventId: 'evt_trcn_revoke_01',
+    registrationNumber: 'TRCN/LA/2026/00991',
+    newLicenceStatus: 'revoked'
+  });
+  const goodWebhookSig = signTrcnWebhookPayload(webhookSecret, revokeTs, revokePayload);
+  await assert.rejects(
     () =>
       routeBSvc.handlePartnerStatusWebhook({
+        eventId: 'evt_trcn_bad_sig',
         registrationNumber: 'TRCN/LA/2026/00991',
         newLicenceStatus: 'revoked',
         eventTimestampIso: revokeTs,
+        rawPayload: revokePayload,
         webhookSignatureHex: 'f'.repeat(64)
       }),
     (err: unknown) => err instanceof TrcnVerificationError && err.code === 'TRCN_SIGNATURE_INVALID'
   );
-  const revoked = routeBSvc.handlePartnerStatusWebhook({
+  const revoked = await routeBSvc.handlePartnerStatusWebhook({
+    eventId: 'evt_trcn_revoke_01',
     registrationNumber: 'TRCN/LA/2026/00991',
     newLicenceStatus: 'revoked',
     eventTimestampIso: revokeTs,
+    rawPayload: revokePayload,
     webhookSignatureHex: goodWebhookSig
   });
-  assert.equal(revoked.status, 'rejected');
-  assert.equal(revoked.automatedRegulatorApiVerified, false);
+  assert.equal(revoked.outcomeStatus, 'applied');
+  assert.equal(revoked.record?.status, 'rejected');
+  assert.equal(revoked.record?.automatedRegulatorApiVerified, false);
 
   // Outage fallback fails safely into pending_review (never falsifying verified)
   simulateOutage = true;
@@ -1292,6 +1347,7 @@ test('Part 7: TRCN never locally auto-verifies, rejects NIN, separates Route A I
     idempotencyKey: 'routeB-outage-1'
   });
   assert.equal(fallback.status, 'pending_review');
+  assert.equal(fallback.temporarilyUnavailable, true);
   assert.equal(fallback.automatedRegulatorApiVerified, false);
 });
 

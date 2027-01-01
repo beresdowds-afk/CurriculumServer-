@@ -37,6 +37,7 @@ import {
   type ProvisioningCompositionRequest,
   type ProvisioningCompositionResult
 } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
+import { resolveCanonicalMigrationClosure } from '../../packages/shared-types/src/canonicalMigrationRegistry';
 import {
   evaluateCanonicalFeatureEntitlements,
   evaluateCanonicalFeatureEvidenceReadiness,
@@ -145,7 +146,8 @@ function toLegacyCapabilities(
     parent_guardian_engagement: ['parent_ward_security_hub'],
     school_communications: ['whatsapp_sms_broadcast'],
     gate_security_pickup: ['feat_logistics_gate_security'],
-    campus_logistics: []
+    campus_logistics: [],
+    staff_payroll_management: ['staff_payroll_management']
   };
 
   const childMap: Record<CampusLogisticsCapabilityId, string[]> = {
@@ -1023,6 +1025,40 @@ export function composeSchoolApplicationProvisioning(
       }))
   ];
 
+  const standaloneSchoolDatabaseOnly = effectiveDeploymentArch !== 'shared_database';
+  const migrationClosure = resolveCanonicalMigrationClosure({
+    features: installOrder,
+    childCapabilities: activeCampusLogisticsCapabilities,
+    standaloneSchoolDatabaseOnly
+  });
+  const featureSpecificSet = new Set<number>(migrationClosure.featureSpecificMigrations);
+  const featureBrokenDeps = migrationClosure.brokenStandaloneDependencies.filter(v =>
+    featureSpecificSet.has(v.migrationVersion)
+  );
+  if (featureBrokenDeps.length > 0) {
+    errors.push(
+      `Standalone school migration closure has broken feature dependencies: ${featureBrokenDeps
+        .map(v => `${v.migrationVersion}->${v.excludedDependencyVersion}`)
+        .join(', ')}.`
+    );
+  }
+  const baselineBrokenDeps = migrationClosure.brokenStandaloneDependencies.filter(
+    v => !featureSpecificSet.has(v.migrationVersion)
+  );
+  if (baselineBrokenDeps.length > 0) {
+    migrationWarnings.push(
+      `Non-feature baseline standalone dependency notices: ${baselineBrokenDeps
+        .map(v => `${v.migrationVersion}->${v.excludedDependencyVersion}`)
+        .join(', ')}.`
+    );
+  }
+  const excludedControlPlaneSet = new Set<number>(migrationClosure.excludedControlPlaneOnlyMigrations);
+  for (const m of migrationClosure.orderedMigrations) {
+    requiredMigrations.add(m);
+  }
+  for (const excluded of excludedControlPlaneSet) {
+    requiredMigrations.delete(excluded);
+  }
   const sortedMigrations = [...requiredMigrations].sort((a, b) => a - b);
   const compositionHash = computeDeterministicCompositionHash({
     compositionVersion: PROVISIONING_COMPOSITION_VERSION,

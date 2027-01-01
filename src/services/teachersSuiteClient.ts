@@ -236,8 +236,7 @@ export const teachersSuiteClient = {
   async activateSubscription(input: {
     billingCycle: TeacherSuiteBillingCycle;
     paymentReference: string;
-    amountPaidNgn: number;
-    paymentVerified: boolean;
+    provider?: 'paystack' | 'flutterwave' | 'monnify';
   }): Promise<{
     workspace: TeacherSuiteWorkspaceRecord;
     subscription: TeacherSuiteSubscriptionRecord;
@@ -245,7 +244,11 @@ export const teachersSuiteClient = {
   }> {
     return apiRequest('/api/v1/teachers-suite/subscriptions/activate', {
       method: 'POST',
-      body: input
+      body: {
+        billingCycle: input.billingCycle,
+        paymentReference: input.paymentReference,
+        ...(input.provider ? { provider: input.provider } : {})
+      }
     });
   },
 
@@ -278,32 +281,62 @@ export const teachersSuiteClient = {
     trcnRegistrationNumber: string;
     qualification: string;
     issuingState?: string;
+    idempotencyKey?: string;
   }): Promise<TeacherTrcnVerificationRecord> {
     const res = await apiRequest<{ trcn: TeacherTrcnVerificationRecord }>('/api/v1/teachers-suite/trcn/verify', {
       method: 'POST',
-      body: input
+      body: {
+        trcnRegistrationNumber: input.trcnRegistrationNumber,
+        qualification: input.qualification,
+        ...(input.issuingState ? { issuingState: input.issuingState } : {}),
+        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {})
+      }
     });
     return res.trcn;
   },
 
+  async getTrcnStatus(): Promise<{
+    trcn: TeacherTrcnVerificationRecord | null;
+    routeHealth?: {
+      activeRoute: string;
+      partnerApiOperational: boolean;
+      publicApiOperational: boolean;
+    };
+  }> {
+    return apiRequest('/api/v1/teachers-suite/trcn/status');
+  },
+
   async linkSchoolAffiliation(input: {
-    tenantId: string;
-    schoolId: string;
-    schoolName: string;
-    applicationInstanceId: string;
-    roleInSchool?: string;
+    schoolLookupCode?: string;
+    applicationInstanceId?: string;
+    domain?: string;
+    invitationCode?: string;
+    teacherConsented: boolean;
   }): Promise<TeacherSchoolAffiliationRecord> {
     const res = await apiRequest<{ affiliation: TeacherSchoolAffiliationRecord }>(
       '/api/v1/teachers-suite/affiliations/link',
-      { method: 'POST', body: input }
+      {
+        method: 'POST',
+        body: {
+          schoolLookupCode: input.schoolLookupCode,
+          applicationInstanceId: input.applicationInstanceId,
+          domain: input.domain,
+          invitationCode: input.invitationCode,
+          teacherConsented: input.teacherConsented
+        }
+      }
     );
     return res.affiliation;
   },
 
-  async revokeSchoolAffiliation(tenantId: string, applicationInstanceId: string): Promise<TeacherSchoolAffiliationRecord> {
+  async revokeSchoolAffiliation(
+    tenantId: string,
+    applicationInstanceId: string,
+    schoolId?: string
+  ): Promise<TeacherSchoolAffiliationRecord> {
     const res = await apiRequest<{ affiliation: TeacherSchoolAffiliationRecord }>(
       '/api/v1/teachers-suite/affiliations/revoke',
-      { method: 'POST', body: { tenantId, applicationInstanceId } }
+      { method: 'POST', body: { tenantId, applicationInstanceId, ...(schoolId ? { schoolId } : {}) } }
     );
     return res.affiliation;
   },
@@ -501,17 +534,16 @@ export const teachersSuiteClient = {
     return res.events;
   },
 
-  // Student-facing Curriculum Flow F18 Library
+  // Student-facing Curriculum Flow F18 Library (strictly requires school-mediated student bearer token)
   async listStudentLibraryF18(params: {
-    studentId: string;
-    tenantId: string;
-    schoolId: string;
-    classGrade: string;
-    academicSession: string;
+    schoolStudentSessionToken?: string;
   }): Promise<F18StudentPublicationRecord[]> {
-    const qs = new URLSearchParams(params).toString();
-    const res = await apiRequest<{ publications: F18StudentPublicationRecord[] }>(`/api/v1/f18/student/library?${qs}`, {
-      token: ''
+    const bearer = (params.schoolStudentSessionToken || '').trim();
+    if (!bearer) {
+      return [];
+    }
+    const res = await apiRequest<{ publications: F18StudentPublicationRecord[] }>('/api/v1/f18/student/library', {
+      token: bearer
     });
     return res.publications;
   },

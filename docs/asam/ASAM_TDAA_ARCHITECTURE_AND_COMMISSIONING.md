@@ -79,3 +79,55 @@ Live production Cloud SQL migrations, GCP infrastructure changes, and school-wid
 5. Publish the NDPA 2023 staff privacy notice and dispute policy (`privacy_notice_published`).
 6. Complete School Admin and Teacher pilot walkthrough (`admin_and_teacher_training_completed`).
 7. Record explicit executive sign-off via `human_production_activation_approved` to transition the school instance from Pilot Mode to Production Active.
+
+---
+
+## 7. School-Instance Provisioning Integration Remediation
+
+ASAM/TDAA is canonically integrated into Curriculum Server's school-instance provisioning lifecycle without duplicating or replacing the authoritative ASAM domain services (`AsamAttendanceService`, `AsamOnboardingService`, `DurableAsamAttendanceEngine`, `PostgresAsamDurableRepository`).
+
+### 7.1 Canonical Ownership & Feature Composition (CF-HR / F3)
+
+- **Canonical Owner:** `cf_hr` (F3 — Curriculum Flow Human Resource Management Suite) owns school-local staff attendance and punctuality, including ASAM/TDAA twin-device attendance assurance and QR workstation commissioning.
+- **Strict Separation from F4 (`attendance_punctuality`):** F4 owns student attendance only. Selecting F4 without `cf_hr` never includes ASAM migrations (`102`, `104`, `108`, `114`) and never activates ASAM.
+- **Zero Central Staff Pool:** All ASAM operational state (`attendance.asam_*` and `production.asam_*`) is strictly school-local and isolated per `(tenant_id, school_instance_id)` via Forced RLS.
+- **Optional Biometric/RFID Hardware:** `staff_biometric_timekeeping_routing` and Enhanced/Conditional fingerprint corroboration are disabled by default (`defaultEnabled: false`, `requiredForCoreProvisioning: false`, `requiredForLiveActivation: false`). Core ASAM/TDAA readiness never requires biometric or RFID hardware.
+
+### 7.2 Canonical Migration Closure & Standalone School Database Compatibility
+
+Historical migrations `102`, `104`, and `108` remain immutable. Responsibility boundaries across database topologies are enforced cleanly through additive Migration `114`:
+
+| Migration | Scope & Target | Standalone Safe | Contents |
+|---|---|---|---|
+| `102_asam_tdaa_staff_attendance.sql` | School-local (`both_control_plane_and_school_db`) | `true` | 17 `attendance.asam_*` tables, immutability triggers, Forced RLS |
+| `104_remediation_asam_outbox_trcn_and_teacher_school_association.sql` | Control-plane governance (`control_plane_central_db`) | `false` | Control-plane `control_plane.teacher_school_employment_associations` (FK to `control_plane.csuid_identities` in `100`) and `control_plane.trcn_verification_evidence`, plus shared-DB `production.asam_*` tables |
+| `108_asam_tdaa_device_onboarding_qr_commissioning_and_reconciliation.sql` | School-local (`both_control_plane_and_school_db`) | `true` | School-local onboarding, OTP refs, location consents, QR commissioning, device reassignment (`dependsOnVersions: [5, 79, 92, 102]`, zero dependency on `104`) |
+| `114_asam_standalone_school_durable_persistence.sql` | School-local (`both_control_plane_and_school_db`) | `true` | Idempotent (`IF NOT EXISTS`) creation of the 3 school-local durable tables (`production.asam_durable_state_snapshots`, `production.asam_device_nonces`, `production.asam_attendance_outbox_events`) with Forced RLS and `REVOKE ALL FROM PUBLIC`, zero `control_plane.*` references |
+
+- **Shared Supabase DB (`shared_database`):** Selecting `cf_hr` resolves `102`, `104`, `108`, and `114` (with `114` executing safely as an idempotent no-op after `104`).
+- **Standalone Cloud SQL School DB (`dedicated_database` / `dedicated_infrastructure`):** Selecting `cf_hr` resolves `102`, `108`, and `114`, cleanly excludes control-plane-only `104` (and `100`), and verifies `brokenStandaloneDependencies.length === 0`.
+
+### 7.3 Production Backend Runtime & Durable Persistence Hardening
+
+- **Single Production Mount:** `server.ts` mounts `createAsamRouter(asamRuntime)` once at `/api/v1` backed by the production PostgreSQL pool (`PostgresAsamDurableRepository`).
+- **Fail-Closed Durability:** In production (`NODE_ENV === 'production'`), if PostgreSQL is unavailable, `createAsamRuntime` binds `UnavailableAsamPersistenceStore` instead of silently falling back to `TransactionalTestAsamStore`, failing closed with HTTP `503 ASAM_DURABLE_PERSISTENCE_UNAVAILABLE`.
+- **Zero Demo Seeding in Production:** `seedDemoAsamSchool` is strictly disabled whenever `productionMode === true` or a real PostgreSQL pool is attached.
+- **Verified Tenant Auth Enforcement:** Production mode enforces `createVerifiedBearerAsamActorResolver(ServerTenantTokenService.verifyTenantToken)` on all `/api/v1/asam/*` endpoints, binding `tenantId`, `schoolInstanceId`, `actorId`, and `actorRole` from the cryptographically verified Bearer token and rejecting spoofed `x-tenant-id` / `x-school-instance-id` headers (`403 ASAM_TENANT_SPOOFING_REJECTED`).
+- **Transactional Outbox & Graceful Shutdown:** `PostgresAttendanceOutboxRepository` (`FOR UPDATE SKIP LOCKED`) and `ManagedAttendanceOutboxWorker` integrate with topic `curriculum-attendance-events`, and `server.ts` drains `asamRuntime.shutdown()` during `SIGTERM`/`SIGINT` before closing the PostgreSQL pool.
+- **Secret-Free Diagnostics:** `GET /api/v1/asam/persistence-status` and `GET /api/v1/asam/readiness` expose persistence, auth enforcement, outbox status, and commissioning stage without leaking secrets or credentials.
+
+### 7.4 Deterministic 9-Dimension ASAM/TDAA Readiness Contract
+
+`server/asam/asamProvisioningReadiness.ts` evaluates every school instance across 9 explicit dimensions:
+1. `feature_selection`
+2. `feature_entitlement`
+3. `migration_closure`
+4. `database_installation`
+5. `production_runtime_registration`
+6. `durable_persistence`
+7. `school_isolation`
+8. `commissioning`
+9. `production_activation`
+
+Lifecycle states strictly distinguish **`provisioned`** (schema + runtime + PostgreSQL + isolation verified) from **`commissioning_incomplete`**, **`commissioned`** (geofences + policy + checklist + zero demo data), and **`operational`** (all 9 dimensions passing after explicit production activation). Manifest presence alone never marks ASAM operational.
+

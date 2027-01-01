@@ -14,7 +14,7 @@ import type { PaymentProviderCredentialBundle } from '../security/googleRuntimeA
  * Strictly allowlisted HTTPS provider hosts. Prevents SSRF or redirecting
  * tenant payment credentials to arbitrary URLs.
  */
-const ALLOWED_PROVIDER_HOSTS: Readonly<Record<SchoolPaymentProvider, readonly string[]>> = {
+export const ALLOWED_PROVIDER_HOSTS: Readonly<Record<SchoolPaymentProvider, readonly string[]>> = {
   paystack: ['api.paystack.co'],
   flutterwave: ['api.flutterwave.com'],
   opay: ['cashierapi.opayweb.com', 'liveapi.opaycheckout.com'],

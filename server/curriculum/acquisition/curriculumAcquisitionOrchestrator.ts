@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Pool } from 'pg';
 import {
   normalizeClassGrade,
+  type AcquiredDocumentFormat,
   type AcquiredSourceDocumentRecord,
   type AcquisitionPartialFailure,
   type ClassCoverageMatrixReport,
@@ -20,7 +21,11 @@ import {
   assertOfficialNerdcUrl,
   type OfficialUrlValidationOptions,
 } from './nerdcSourceRegistry';
-import { NerdcHttpClient, NerdcHttpRetrievalError } from './nerdcHttpClient';
+import {
+  NerdcHttpClient,
+  NerdcHttpRetrievalError,
+  type NerdcHttpDownloadResult,
+} from './nerdcHttpClient';
 import { extractCurriculumFromDocument } from './nerdcPortalDiscoveryAndExtractor';
 import { type CurriculumDocumentStorageAdapter } from './curriculumDocumentStore';
 import {
@@ -1331,6 +1336,573 @@ export class CurriculumAcquisitionOrchestrator {
     return { document: updatedDoc, artifact, changes };
   }
 
+  /**
+   * Creates or resumes a durable acquisition job in `central_curriculum.curriculum_acquisition_jobs`
+   * for bounded Cloud Tasks dispatch. Never starts an unbounded in-request crawl.
+   */
+  async createOrResumeDispatchedJob(params: {
+    jobType?: CurriculumAcquisitionJobType;
+    triggerMode?: CurriculumAcquisitionTriggerMode;
+    actor: string;
+    idempotencyKey: string;
+    sourceIds: string[];
+    maxRetries?: number;
+    nowIso?: string;
+  }): Promise<{ job: CurriculumAcquisitionJobRecord; resumed: boolean }> {
+    const nowIso = params.nowIso ?? new Date().toISOString();
+    const existing = await this.store.findJobByIdempotencyKey(params.idempotencyKey);
+    if (existing && existing.status !== 'CANCELLED') {
+      const processedSet = new Set(existing.checkpointState.processedSourceIds);
+      const pendingSet = new Set(existing.checkpointState.pendingSourceIds);
+      let added = 0;
+      for (const sourceId of params.sourceIds) {
+        if (!processedSet.has(sourceId) && !pendingSet.has(sourceId)) {
+          pendingSet.add(sourceId);
+          added += 1;
+        }
+      }
+      if (added > 0) {
+        existing.checkpointState.pendingSourceIds = Array.from(pendingSet);
+        existing.discoveredCount = Math.max(
+          existing.discoveredCount,
+          existing.checkpointState.processedSourceIds.length + existing.checkpointState.pendingSourceIds.length,
+        );
+        existing.updatedAt = nowIso;
+        const updated = await this.store.upsertJob(existing);
+        return { job: updated, resumed: true };
+      }
+      return { job: existing, resumed: true };
+    }
+
+    const uniqueSourceIds = Array.from(new Set(params.sourceIds));
+    const job: CurriculumAcquisitionJobRecord = {
+      jobId: `acq-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+      jobType: params.jobType ?? 'ANNUAL_FULL_ACQUISITION',
+      idempotencyKey: params.idempotencyKey,
+      status: 'QUEUED',
+      triggerMode: params.triggerMode ?? 'ANNUAL_SCHEDULE',
+      sourceId: uniqueSourceIds.length === 1 ? uniqueSourceIds[0] : null,
+      educationLevelCode: null,
+      classGradeName: null,
+      subjectName: null,
+      lockOwner: null,
+      lockExpiresAt: null,
+      checkpointState: {
+        processedSourceIds: [],
+        pendingSourceIds: uniqueSourceIds,
+        acquiredDocumentIds: [],
+        extractedArtifactIds: [],
+        changeRecordIds: [],
+        lastCompletedStage: 'QUEUED_FOR_CLOUD_TASKS',
+        lastCheckpointAt: nowIso,
+      },
+      attemptCount: 0,
+      maxRetries: params.maxRetries ?? 5,
+      nextRetryAt: null,
+      deadLetteredAt: null,
+      coverageSummary: {},
+      partialFailures: [],
+      discoveredCount: uniqueSourceIds.length,
+      downloadedCount: 0,
+      extractedCount: 0,
+      changesDetectedCount: 0,
+      errorMessage: null,
+      actor: params.actor,
+      startedAt: null,
+      completedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const persisted = await this.store.upsertJob(job);
+    return { job: persisted, resumed: false };
+  }
+
+  /**
+   * Executes the authoritative single-source acquisition pipeline (HTTP retrieve ->
+   * SHA-256 deduplication -> immutable bytes storage -> document metadata ->
+   * extraction & validation -> baseline diff -> editorial review hold -> job checkpoint
+   * & honest 12-class coverage update) for a single Cloud Tasks worker invocation.
+   *
+   * NEVER writes document metadata without first storing original bytes in `documentStore`.
+   * NEVER auto-publishes acquired material to schools.
+   */
+  async processSingleSourceForJob(params: {
+    jobId: string;
+    sourceId: string;
+    proposedVersionId?: string | null;
+    isFullBaselineComparison?: boolean;
+    autoPublishToSchools?: boolean;
+    retrievedDocumentOverride?: {
+      rawBytes: Buffer;
+      contentType: string;
+      httpStatus: number;
+      originalUrl?: string;
+      finalResolvedUrl?: string;
+      originalFilename?: string;
+      etag?: string | null;
+      lastModified?: string | null;
+      retrievedAt?: string;
+    };
+  }): Promise<{
+    job: CurriculumAcquisitionJobRecord;
+    source: CurriculumSourceRegistryRecord;
+    document: AcquiredSourceDocumentRecord;
+    artifact: ExtractedCurriculumArtifact;
+    changes: CurriculumChangeRecord[];
+    deduplicatedDocument: boolean;
+    validationFailed: boolean;
+  }> {
+    if (params.autoPublishToSchools) {
+      throw new Error(
+        'NERDC_AUTO_PUBLISH_FORBIDDEN: Automatic publishing of acquired NERDC curriculum into school instances is strictly forbidden; editorial review is mandatory.',
+      );
+    }
+
+    const job = await this.store.getJobById(params.jobId);
+    if (!job) {
+      throw new Error(`ACQUISITION_JOB_NOT_FOUND: Job "${params.jobId}" does not exist.`);
+    }
+    const source = await this.store.getSourceById(params.sourceId);
+    if (!source) {
+      throw new Error(`SOURCE_NOT_FOUND: Source "${params.sourceId}" does not exist in registry.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    if (!job.startedAt) {
+      job.startedAt = nowIso;
+    }
+    if (job.status === 'QUEUED' || job.status === 'RETRY_SCHEDULED' || job.status === 'CHECKPOINTED') {
+      job.status = 'RUNNING';
+    }
+    job.updatedAt = nowIso;
+    await this.store.upsertJob(job);
+
+    const baseline = await this.getBaselineSnapshot();
+    const step = await this.executeSingleSourceStep({
+      job,
+      source,
+      baseline,
+      proposedVersionId: params.proposedVersionId ?? null,
+      isFullBaselineComparison: params.isFullBaselineComparison ?? false,
+      newlyExtractedForPeerConflict: [],
+      retrievedDocumentOverride: params.retrievedDocumentOverride,
+    });
+
+    if (!job.checkpointState.processedSourceIds.includes(source.sourceId)) {
+      job.checkpointState.processedSourceIds.push(source.sourceId);
+    }
+    job.checkpointState.pendingSourceIds = job.checkpointState.pendingSourceIds.filter(
+      (id) => id !== source.sourceId,
+    );
+    // Remove any prior transient failure entries for this source once it succeeds
+    if (!step.validationFailed) {
+      job.partialFailures = job.partialFailures.filter((f) => f.sourceId !== source.sourceId);
+    }
+    job.checkpointState.lastCompletedStage = `PROCESSED:${source.sourceId}`;
+    job.checkpointState.lastCheckpointAt = new Date().toISOString();
+    job.coverageSummary = await this.getClassCoverageMatrix();
+
+    if (job.checkpointState.pendingSourceIds.length === 0) {
+      const hadAnyFailure = job.partialFailures.length > 0;
+      const allFailed =
+        job.checkpointState.processedSourceIds.length > 0 &&
+        job.partialFailures.length >= job.checkpointState.processedSourceIds.length;
+      if (allFailed) {
+        job.status = 'FAILED';
+        job.errorMessage = `All ${job.partialFailures.length} target NERDC source(s) failed retrieval/validation.`;
+      } else if (hadAnyFailure) {
+        job.status = 'PARTIAL_SUCCESS';
+        job.errorMessage = `${job.partialFailures.length} source(s) failed; partial results preserved without reporting complete refresh.`;
+      } else {
+        job.status = 'COMPLETED';
+        job.errorMessage = null;
+      }
+      job.completedAt = new Date().toISOString();
+    } else {
+      job.status = 'RUNNING';
+    }
+
+    job.updatedAt = new Date().toISOString();
+    const persistedJob = await this.store.upsertJob(job);
+
+    return {
+      job: persistedJob,
+      source: step.source,
+      document: step.document,
+      artifact: step.artifact,
+      changes: step.changes,
+      deduplicatedDocument: step.deduplicatedDocument,
+      validationFailed: step.validationFailed,
+    };
+  }
+
+  /**
+   * Records a per-source worker failure against the authoritative acquisition job.
+   * When `deadLettered` is true, marks the source as finalized-failed so the job
+   * honestly transitions to `PARTIAL_SUCCESS` or `DEAD_LETTERED` once all tasks settle.
+   */
+  async recordDispatchedSourceFailure(params: {
+    jobId: string;
+    sourceId: string;
+    sourceUrl: string;
+    errorCode: string;
+    message: string;
+    deadLettered: boolean;
+  }): Promise<CurriculumAcquisitionJobRecord | null> {
+    const job = await this.store.getJobById(params.jobId);
+    if (!job) return null;
+
+    const nowIso = new Date().toISOString();
+    const source = await this.store.getSourceById(params.sourceId);
+    if (source) {
+      source.lastAttemptAt = nowIso;
+      source.sourceAvailability =
+        params.errorCode === 'NERDC_AUTH_REQUIRED'
+          ? 'AUTH_REQUIRED'
+          : params.errorCode === 'NERDC_RATE_LIMITED'
+            ? 'RATE_LIMITED'
+            : 'UNREACHABLE';
+      source.retrievalStatus = 'FAILED';
+      source.updatedAt = nowIso;
+      await this.store.upsertSource(source);
+    }
+
+    job.partialFailures = [
+      ...job.partialFailures.filter((f) => f.sourceId !== params.sourceId),
+      {
+        sourceId: params.sourceId,
+        sourceUrl: params.sourceUrl,
+        stage: 'DOWNLOAD',
+        errorCode: params.errorCode,
+        message: params.message,
+        occurredAt: nowIso,
+      },
+    ];
+
+    if (params.deadLettered) {
+      if (!job.checkpointState.processedSourceIds.includes(params.sourceId)) {
+        job.checkpointState.processedSourceIds.push(params.sourceId);
+      }
+      job.checkpointState.pendingSourceIds = job.checkpointState.pendingSourceIds.filter(
+        (id) => id !== params.sourceId,
+      );
+      job.coverageSummary = await this.getClassCoverageMatrix();
+      if (job.checkpointState.pendingSourceIds.length === 0) {
+        const allFailed =
+          job.checkpointState.processedSourceIds.length > 0 &&
+          job.partialFailures.length >= job.checkpointState.processedSourceIds.length;
+        if (allFailed) {
+          job.status = 'DEAD_LETTERED';
+          job.deadLetteredAt = nowIso;
+          job.errorMessage = `All ${job.partialFailures.length} target NERDC source(s) dead-lettered after retry exhaustion.`;
+        } else {
+          job.status = 'PARTIAL_SUCCESS';
+          job.errorMessage = `${job.partialFailures.length} source(s) dead-lettered; partial results preserved without reporting complete refresh.`;
+        }
+        job.completedAt = nowIso;
+      }
+    } else if (job.status === 'QUEUED') {
+      job.status = 'RETRY_SCHEDULED';
+    }
+
+    job.checkpointState.lastCheckpointAt = nowIso;
+    job.updatedAt = nowIso;
+    return this.store.upsertJob(job);
+  }
+
+  private inferDocumentFormat(contentType: string, filename: string): AcquiredDocumentFormat {
+    const mime = contentType.toLowerCase();
+    const lowerName = filename.toLowerCase();
+    if (mime.includes('pdf') || lowerName.endsWith('.pdf')) return 'pdf';
+    if (mime.includes('html') || mime.includes('xhtml') || lowerName.endsWith('.html') || lowerName.endsWith('.aspx')) return 'html';
+    if (mime.includes('json') || lowerName.endsWith('.json')) return 'json';
+    if (mime.includes('xml') || lowerName.endsWith('.xml')) return 'xml';
+    if (mime.includes('wordprocessingml') || mime.includes('msword') || lowerName.endsWith('.docx')) return 'docx';
+    if (mime.includes('text/plain') || lowerName.endsWith('.txt')) return 'txt';
+    return 'other';
+  }
+
+  private async executeSingleSourceStep(params: {
+    job: CurriculumAcquisitionJobRecord;
+    source: CurriculumSourceRegistryRecord;
+    baseline: CurriculumBaselineSnapshot;
+    proposedVersionId: string | null;
+    isFullBaselineComparison: boolean;
+    newlyExtractedForPeerConflict: Array<{
+      sourceDocumentId: string;
+      subject: ExtractedCurriculumArtifact['normalizedStructure']['subjects'][number];
+    }>;
+    retrievedDocumentOverride?: {
+      rawBytes: Buffer;
+      contentType: string;
+      httpStatus: number;
+      originalUrl?: string;
+      finalResolvedUrl?: string;
+      originalFilename?: string;
+      etag?: string | null;
+      lastModified?: string | null;
+      retrievedAt?: string;
+    };
+  }): Promise<{
+    source: CurriculumSourceRegistryRecord;
+    document: AcquiredSourceDocumentRecord;
+    artifact: ExtractedCurriculumArtifact;
+    changes: CurriculumChangeRecord[];
+    deduplicatedDocument: boolean;
+    validationFailed: boolean;
+  }> {
+    const { job, source, baseline, newlyExtractedForPeerConflict } = params;
+    const targetUrl = source.discoveredDocumentUrl || source.sourcePageUrl;
+    const attemptIso = new Date().toISOString();
+    source.lastAttemptAt = attemptIso;
+
+    // 1. Retrieve over HTTP with allowlist, SSRF guard, redirect & size checks
+    assertOfficialNerdcUrl(targetUrl, this.urlValidationOptions);
+    let downloaded: NerdcHttpDownloadResult;
+    if (params.retrievedDocumentOverride) {
+      const ov = params.retrievedDocumentOverride;
+      if (ov.httpStatus < 200 || ov.httpStatus >= 300) {
+        throw new NerdcHttpRetrievalError(
+          'NERDC_HTTP_STATUS_ERROR',
+          `Official source returned HTTP ${ov.httpStatus}.`,
+          { httpStatus: ov.httpStatus },
+        );
+      }
+      const origUrl = ov.originalUrl ?? targetUrl;
+      const resolvedUrl = ov.finalResolvedUrl ?? origUrl;
+      assertOfficialNerdcUrl(origUrl, this.urlValidationOptions);
+      assertOfficialNerdcUrl(resolvedUrl, this.urlValidationOptions);
+      const rawBytes = Buffer.isBuffer(ov.rawBytes) ? ov.rawBytes : Buffer.from(ov.rawBytes);
+      const sha256Checksum = crypto.createHash('sha256').update(rawBytes).digest('hex');
+      const contentType = ov.contentType || 'application/octet-stream';
+      const defaultExt = this.inferDocumentFormat(contentType, origUrl);
+      const originalFilename = ov.originalFilename ?? `${source.sourceId}.${defaultExt === 'other' ? 'bin' : defaultExt}`;
+      const documentFormat = this.inferDocumentFormat(contentType, originalFilename);
+      downloaded = {
+        originalUrl: origUrl,
+        finalResolvedUrl: resolvedUrl,
+        httpStatus: ov.httpStatus,
+        contentType,
+        contentLength: rawBytes.length,
+        sha256Checksum,
+        documentFormat,
+        originalFilename,
+        rawBytes,
+        etag: ov.etag ?? null,
+        lastModified: ov.lastModified ?? null,
+        retrievedAt: ov.retrievedAt ?? attemptIso,
+        redirectChain: [origUrl],
+        authRequired: false,
+        rateLimited: false,
+      };
+    } else {
+      downloaded = await this.httpClient.retrieve(targetUrl);
+    }
+
+    // 2. Duplicate detection by exact SHA-256 + sourceId
+    const duplicate = await this.store.findDocumentByChecksumAndSource(
+      downloaded.sha256Checksum,
+      source.sourceId,
+    );
+
+    let docRecord: AcquiredSourceDocumentRecord;
+    let deduplicatedDocument = false;
+    if (duplicate) {
+      docRecord = duplicate;
+      deduplicatedDocument = true;
+    } else {
+      // 3. Immutable original document preservation BEFORE metadata record creation
+      const stored = await this.documentStore.putImmutableDocument({
+        sha256Checksum: downloaded.sha256Checksum,
+        originalFilename: downloaded.originalFilename,
+        contentType: downloaded.contentType,
+        rawBytes: downloaded.rawBytes,
+        metadata: {
+          sourceId: source.sourceId,
+          jobId: job.jobId,
+        },
+      });
+
+      docRecord = await this.store.insertAcquiredDocument({
+        id: `doc-${downloaded.sha256Checksum.slice(0, 16)}-${crypto.randomBytes(3).toString('hex')}`,
+        sourceId: source.sourceId,
+        acquisitionJobId: job.jobId,
+        authorityId: source.authorityId,
+        frameworkId: null,
+        curriculumVersionId: null,
+        originalFilename: downloaded.originalFilename,
+        originalUrl: downloaded.originalUrl,
+        finalResolvedUrl: downloaded.finalResolvedUrl,
+        sourcePageUrl: source.sourcePageUrl,
+        retrievedAt: downloaded.retrievedAt,
+        publicationDate: downloaded.lastModified,
+        httpStatus: downloaded.httpStatus,
+        contentType: downloaded.contentType,
+        contentLength: downloaded.contentLength,
+        sha256Checksum: downloaded.sha256Checksum,
+        documentFormat: downloaded.documentFormat,
+        educationLevelCode: source.educationLevelCode,
+        classGradeName: source.classGradeName,
+        subjectName: source.subjectName,
+        storageProvider: stored.storageProvider,
+        storageBucket: stored.storageBucket,
+        storageObjectKey: stored.storageObjectKey,
+        processingStatus: 'STORED',
+        extractedTextStorageKey: null,
+        extractionMethod: null,
+        extractionConfidence: null,
+        validationErrors: [],
+        metadata: {
+          etag: downloaded.etag,
+          redirectChain: downloaded.redirectChain,
+          alreadyExistedInObjectStore: stored.alreadyExisted,
+          editorialReviewMandatory: true,
+          autoPublishToSchoolInstances: false,
+        },
+        createdAt: downloaded.retrievedAt,
+        updatedAt: downloaded.retrievedAt,
+      });
+      job.downloadedCount += 1;
+    }
+
+    if (!job.checkpointState.acquiredDocumentIds.includes(docRecord.id)) {
+      job.checkpointState.acquiredDocumentIds.push(docRecord.id);
+    }
+
+    // 4. Extract & validate genuine curriculum content
+    const { artifact, rawExtractedText } = extractCurriculumFromDocument(
+      docRecord,
+      downloaded.rawBytes,
+      { urlValidationOptions: this.urlValidationOptions },
+    );
+    const storedText = await this.documentStore.putExtractedText({
+      documentId: docRecord.id,
+      rawTextSha256: artifact.rawTextSha256,
+      extractedText: rawExtractedText,
+    });
+
+    await this.store.upsertExtractedArtifact(artifact);
+    if (!job.checkpointState.extractedArtifactIds.includes(artifact.id)) {
+      job.checkpointState.extractedArtifactIds.push(artifact.id);
+    }
+    job.extractedCount += 1;
+
+    docRecord = await this.store.updateDocumentProcessingState(docRecord.id, {
+      processingStatus: artifact.validationStatus,
+      extractedTextStorageKey: storedText.storageObjectKey,
+      extractionMethod: artifact.extractionMethod,
+      extractionConfidence: artifact.extractionConfidence,
+      validationErrors: artifact.validationAnomalies,
+    });
+
+    // Register any newly discovered official downloadable PDFs/pages during discovery/full runs
+    const knownSources = await this.store.listSources();
+    const knownUrls = new Set<string>();
+    for (const s of knownSources) {
+      knownUrls.add(s.sourcePageUrl);
+      if (s.discoveredDocumentUrl) knownUrls.add(s.discoveredDocumentUrl);
+    }
+    for (const link of artifact.normalizedStructure.discoveredDocumentLinks) {
+      if (link.documentType === 'pdf_document' || link.documentType === 'docx_document') {
+        if (knownUrls.has(link.url)) continue;
+        const derivedId = `discovered-${crypto.createHash('sha256').update(link.url).digest('hex').slice(0, 14)}`;
+        const exists = await this.store.getSourceById(derivedId);
+        if (!exists) {
+          const linkValidated = assertOfficialNerdcUrl(link.url, this.urlValidationOptions);
+          knownUrls.add(link.url);
+          await this.store.upsertSource({
+            sourceId: derivedId,
+            authorityId: source.authorityId,
+            officialDomain: linkValidated.hostname,
+            sourcePageUrl: docRecord.finalResolvedUrl,
+            discoveredDocumentUrl: link.url,
+            educationLevelCode: link.educationLevelCode,
+            classGradeName: link.classGradeName,
+            subjectName: null,
+            subjectGroup: null,
+            documentType: link.documentType,
+            publicationInfo: { discoveredFrom: source.sourceId, label: link.label },
+            retrievalMethod: 'http_document_download',
+            lastDiscoveryAt: attemptIso,
+            lastSuccessfulRetrievalAt: null,
+            lastAttemptAt: null,
+            sourceAvailability: 'UNKNOWN',
+            retrievalStatus: 'DISCOVERED',
+            verificationStatus: 'DOMAIN_VERIFIED',
+            sourceNotes: `Auto-discovered official NERDC document link: ${link.label}`,
+            isActive: true,
+            createdAt: attemptIso,
+            updatedAt: attemptIso,
+          });
+          job.discoveredCount += 1;
+        }
+      }
+    }
+
+    // 5. Genuine diff against approved baseline (only if artifact passed structural validation)
+    const persistedChanges: CurriculumChangeRecord[] = [];
+    if (
+      artifact.validationStatus !== 'FAILED' &&
+      artifact.normalizedStructure.subjects.length > 0
+    ) {
+      const changes = compareCurriculumSnapshots({
+        acquisitionJobId: job.jobId,
+        baseline,
+        proposedVersionId: params.proposedVersionId,
+        extractedSubjects: artifact.normalizedStructure.subjects,
+        sourceDocument: docRecord,
+        isFullBaselineComparison: params.isFullBaselineComparison,
+        peerExtractedSubjects: newlyExtractedForPeerConflict,
+      });
+      for (const chg of changes) {
+        const saved = await this.store.upsertChangeRecord(chg);
+        persistedChanges.push(saved);
+        if (!job.checkpointState.changeRecordIds.includes(chg.id)) {
+          job.checkpointState.changeRecordIds.push(chg.id);
+          job.changesDetectedCount += 1;
+        }
+      }
+      for (const subj of artifact.normalizedStructure.subjects) {
+        newlyExtractedForPeerConflict.push({
+          sourceDocumentId: docRecord.id,
+          subject: subj,
+        });
+      }
+    }
+
+    // Update source registry metadata (never auto-assigning OFFICIAL_VERIFIED)
+    source.lastDiscoveryAt = attemptIso;
+    source.lastSuccessfulRetrievalAt = attemptIso;
+    source.sourceAvailability = 'AVAILABLE';
+    source.retrievalStatus = artifact.validationStatus;
+    source.verificationStatus =
+      artifact.validationStatus === 'FAILED' ? 'REJECTED' : 'AWAITING_EDITORIAL_REVIEW';
+    source.updatedAt = new Date().toISOString();
+    const updatedSource = await this.store.upsertSource(source);
+
+    const validationFailed = artifact.validationStatus === 'FAILED';
+    if (validationFailed) {
+      job.partialFailures.push({
+        sourceId: source.sourceId,
+        sourceUrl: targetUrl,
+        stage: 'VALIDATION',
+        errorCode: 'VALIDATION_FAILED',
+        message: artifact.validationAnomalies.join('; ') || 'Validation failed.',
+        occurredAt: new Date().toISOString(),
+      });
+    }
+
+    return {
+      source: updatedSource,
+      document: docRecord,
+      artifact,
+      changes: persistedChanges,
+      deduplicatedDocument,
+      validationFailed,
+    };
+  }
+
   private async executeJobWithCheckpoints(
     jobId: string,
     options: {
@@ -1411,198 +1983,16 @@ export class CurriculumAcquisitionOrchestrator {
       }
 
       const targetUrl = source.discoveredDocumentUrl || source.sourcePageUrl;
-      const attemptIso = new Date().toISOString();
-      source.lastAttemptAt = attemptIso;
 
       try {
-        // 1. Retrieve over HTTP with allowlist, SSRF guard, redirect & size checks
-        const downloaded = await this.httpClient.retrieve(targetUrl);
-
-        // 2. Duplicate detection by exact SHA-256 + sourceId
-        const duplicate = await this.store.findDocumentByChecksumAndSource(
-          downloaded.sha256Checksum,
-          source.sourceId,
-        );
-
-        let docRecord: AcquiredSourceDocumentRecord;
-        if (duplicate) {
-          docRecord = duplicate;
-        } else {
-          // 3. Immutable original document preservation BEFORE metadata record creation
-          const stored = await this.documentStore.putImmutableDocument({
-            sha256Checksum: downloaded.sha256Checksum,
-            originalFilename: downloaded.originalFilename,
-            contentType: downloaded.contentType,
-            rawBytes: downloaded.rawBytes,
-            metadata: {
-              sourceId: source.sourceId,
-              jobId: job.jobId,
-            },
-          });
-
-          docRecord = await this.store.insertAcquiredDocument({
-            id: `doc-${downloaded.sha256Checksum.slice(0, 16)}-${crypto.randomBytes(3).toString('hex')}`,
-            sourceId: source.sourceId,
-            acquisitionJobId: job.jobId,
-            authorityId: source.authorityId,
-            frameworkId: null,
-            curriculumVersionId: null,
-            originalFilename: downloaded.originalFilename,
-            originalUrl: downloaded.originalUrl,
-            finalResolvedUrl: downloaded.finalResolvedUrl,
-            sourcePageUrl: source.sourcePageUrl,
-            retrievedAt: downloaded.retrievedAt,
-            publicationDate: downloaded.lastModified,
-            httpStatus: downloaded.httpStatus,
-            contentType: downloaded.contentType,
-            contentLength: downloaded.contentLength,
-            sha256Checksum: downloaded.sha256Checksum,
-            documentFormat: downloaded.documentFormat,
-            educationLevelCode: source.educationLevelCode,
-            classGradeName: source.classGradeName,
-            subjectName: source.subjectName,
-            storageProvider: stored.storageProvider,
-            storageBucket: stored.storageBucket,
-            storageObjectKey: stored.storageObjectKey,
-            processingStatus: 'STORED',
-            extractedTextStorageKey: null,
-            extractionMethod: null,
-            extractionConfidence: null,
-            validationErrors: [],
-            metadata: {
-              etag: downloaded.etag,
-              redirectChain: downloaded.redirectChain,
-              alreadyExistedInObjectStore: stored.alreadyExisted,
-            },
-            createdAt: downloaded.retrievedAt,
-            updatedAt: downloaded.retrievedAt,
-          });
-          job.downloadedCount += 1;
-        }
-
-        if (!job.checkpointState.acquiredDocumentIds.includes(docRecord.id)) {
-          job.checkpointState.acquiredDocumentIds.push(docRecord.id);
-        }
-
-        // 4. Extract & validate genuine curriculum content
-        const { artifact, rawExtractedText } = extractCurriculumFromDocument(
-          docRecord,
-          downloaded.rawBytes,
-          { urlValidationOptions: this.urlValidationOptions },
-        );
-        const storedText = await this.documentStore.putExtractedText({
-          documentId: docRecord.id,
-          rawTextSha256: artifact.rawTextSha256,
-          extractedText: rawExtractedText,
+        await this.executeSingleSourceStep({
+          job,
+          source,
+          baseline,
+          proposedVersionId: options.proposedVersionId ?? null,
+          isFullBaselineComparison: options.isFullBaselineComparison ?? false,
+          newlyExtractedForPeerConflict,
         });
-
-        await this.store.upsertExtractedArtifact(artifact);
-        if (!job.checkpointState.extractedArtifactIds.includes(artifact.id)) {
-          job.checkpointState.extractedArtifactIds.push(artifact.id);
-        }
-        job.extractedCount += 1;
-
-        docRecord = await this.store.updateDocumentProcessingState(docRecord.id, {
-          processingStatus: artifact.validationStatus,
-          extractedTextStorageKey: storedText.storageObjectKey,
-          extractionMethod: artifact.extractionMethod,
-          extractionConfidence: artifact.extractionConfidence,
-          validationErrors: artifact.validationAnomalies,
-        });
-
-        // Register any newly discovered official downloadable PDFs/pages during discovery/full runs
-        const knownSources = await this.store.listSources();
-        const knownUrls = new Set<string>();
-        for (const s of knownSources) {
-          knownUrls.add(s.sourcePageUrl);
-          if (s.discoveredDocumentUrl) knownUrls.add(s.discoveredDocumentUrl);
-        }
-        for (const link of artifact.normalizedStructure.discoveredDocumentLinks) {
-          if (link.documentType === 'pdf_document' || link.documentType === 'docx_document') {
-            if (knownUrls.has(link.url)) continue;
-            const derivedId = `discovered-${crypto.createHash('sha256').update(link.url).digest('hex').slice(0, 14)}`;
-            const exists = await this.store.getSourceById(derivedId);
-            if (!exists) {
-              const linkValidated = assertOfficialNerdcUrl(link.url, this.urlValidationOptions);
-              knownUrls.add(link.url);
-              await this.store.upsertSource({
-                sourceId: derivedId,
-                authorityId: source.authorityId,
-                officialDomain: linkValidated.hostname,
-                sourcePageUrl: docRecord.finalResolvedUrl,
-                discoveredDocumentUrl: link.url,
-                educationLevelCode: link.educationLevelCode,
-                classGradeName: link.classGradeName,
-                subjectName: null,
-                subjectGroup: null,
-                documentType: link.documentType,
-                publicationInfo: { discoveredFrom: source.sourceId, label: link.label },
-                retrievalMethod: 'http_document_download',
-                lastDiscoveryAt: attemptIso,
-                lastSuccessfulRetrievalAt: null,
-                lastAttemptAt: null,
-                sourceAvailability: 'UNKNOWN',
-                retrievalStatus: 'DISCOVERED',
-                verificationStatus: 'DOMAIN_VERIFIED',
-                sourceNotes: `Auto-discovered official NERDC document link: ${link.label}`,
-                isActive: true,
-                createdAt: attemptIso,
-                updatedAt: attemptIso,
-              });
-              job.discoveredCount += 1;
-            }
-          }
-        }
-
-        // 5. Genuine diff against approved baseline (only if artifact passed structural validation)
-        if (
-          artifact.validationStatus !== 'FAILED' &&
-          artifact.normalizedStructure.subjects.length > 0
-        ) {
-          const changes = compareCurriculumSnapshots({
-            acquisitionJobId: job.jobId,
-            baseline,
-            proposedVersionId: options.proposedVersionId ?? null,
-            extractedSubjects: artifact.normalizedStructure.subjects,
-            sourceDocument: docRecord,
-            isFullBaselineComparison: options.isFullBaselineComparison ?? false,
-            peerExtractedSubjects: newlyExtractedForPeerConflict,
-          });
-          for (const chg of changes) {
-            await this.store.upsertChangeRecord(chg);
-            if (!job.checkpointState.changeRecordIds.includes(chg.id)) {
-              job.checkpointState.changeRecordIds.push(chg.id);
-              job.changesDetectedCount += 1;
-            }
-          }
-          for (const subj of artifact.normalizedStructure.subjects) {
-            newlyExtractedForPeerConflict.push({
-              sourceDocumentId: docRecord.id,
-              subject: subj,
-            });
-          }
-        }
-
-        // Update source registry metadata (never auto-assigning OFFICIAL_VERIFIED)
-        source.lastDiscoveryAt = attemptIso;
-        source.lastSuccessfulRetrievalAt = attemptIso;
-        source.sourceAvailability = 'AVAILABLE';
-        source.retrievalStatus = artifact.validationStatus;
-        source.verificationStatus =
-          artifact.validationStatus === 'FAILED' ? 'REJECTED' : 'AWAITING_EDITORIAL_REVIEW';
-        source.updatedAt = new Date().toISOString();
-        await this.store.upsertSource(source);
-
-        if (artifact.validationStatus === 'FAILED') {
-          job.partialFailures.push({
-            sourceId: source.sourceId,
-            sourceUrl: targetUrl,
-            stage: 'VALIDATION',
-            errorCode: 'VALIDATION_FAILED',
-            message: artifact.validationAnomalies.join('; ') || 'Validation failed.',
-            occurredAt: new Date().toISOString(),
-          });
-        }
       } catch (err) {
         const isHttpErr = err instanceof NerdcHttpRetrievalError;
         const errorCode = isHttpErr ? err.code : 'ACQUISITION_SOURCE_ERROR';

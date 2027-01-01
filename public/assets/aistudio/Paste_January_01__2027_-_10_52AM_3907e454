@@ -1,0 +1,1402 @@
+MASTER AI STUDIO IMPLEMENTATION PROMPT
+
+Curriculum Server: School-Instance F0, CS-IAM, SIRAT, Independent Teacher’s Suite and School-Instance Integration — Google Cloud Build Implementation
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Authoritative source: GitHub repository
+
+Branch: "main"
+
+Last inspected commit: "84f6af0075bef2fca50f78199e17805a90229cd1"
+
+CI/CD and governed execution authority: Google Cloud Build
+
+Application runtime: Designated application runtimes, including Cloud Run.
+
+Implementation approach: Evidence-based remediation and completion of the existing codebase.
+
+Primary objective: Complete the outstanding school-instance foundation, identity, authentication, authorization, independent Teacher’s Suite, cross-application integration, database, payment and deployment requirements without rebuilding working functionality or violating established architectural boundaries.
+
+---
+
+1. MISSION AND EXPECTED OUTCOME
+
+Investigate, implement and validate the outstanding requirements across five connected but distinct workstreams:
+
+1. School-instance F0: The mandatory, standard "school_instance_iam" foundation provisioned for every Curriculum Server school application instance.
+2. CS-IAM: The universal human identity and governance architecture shared across Curriculum Server products.
+3. SIRAT: The school-instance authentication, membership, session and authorization implementation.
+4. Independent Teacher’s Suite: The educator's independent application, personal identity, workspace, subscription, teaching resources and individual application access.
+5. Teacher’s Suite ↔ provisioned school-instance integration: The controlled relationship that connects an educator's independent application to one or more provisioned school instances, including affiliation, authorization, feature entitlement, F18 content publication, student access, revocation and audit.
+
+These are separate architectural responsibilities. Their integration must be implemented through explicit contracts and controlled interfaces, not by collapsing them into one application or identity system.
+
+The work must also complete the repository's Cloud Build automation architecture for:
+
+- Source validation.
+- Tests.
+- Security checks.
+- Database and migration validation.
+- Application builds.
+- Container builds.
+- Immutable artifact publication.
+- Provenance and acceptance evidence.
+- Automatic application deployments from accepted "main" changes.
+- Governed privileged infrastructure operations.
+- Explicit approval for standalone school-instance provisioning.
+
+Do not treat this as a greenfield rebuild. Inspect the latest source, preserve implemented functionality, close actual gaps and prove the results.
+
+---
+
+2. MANDATORY ARCHITECTURAL BOUNDARIES
+
+2.1 Canonical school-instance F0
+
+The canonical school-instance F0 feature is:
+
+"school_instance_iam"
+
+It is the mandatory security and identity foundation of every provisioned school application instance.
+
+It is:
+
+- Standard.
+- Automatically provisioned.
+- Non-billable.
+- Mandatory for every school instance.
+- Independent of optional commercial feature selection.
+- Required for school-local identity, authentication, membership and authorization.
+- A prerequisite for activating the school's other provisionable features.
+
+Canonical architecture sources include:
+
+- "src/data/canonicalSchoolFeatureCatalog.ts"
+- "packages/shared-types/src/canonicalSchoolFeatureArchitecture.ts"
+
+Preserve the existing invariant that F0 is automatically included.
+
+Do not make it dependent on a Teacher’s Suite subscription.
+
+Do not add it to the optional F1–F15 commercial feature-selection process.
+
+Do not make Teacher’s Suite the owner of F0.
+
+2.2 CS-IAM
+
+CS-IAM is the shared universal human identity and governance layer.
+
+It is responsible for:
+
+- Canonical CSUID.
+- Human identity records.
+- Verified cross-product identity relationships.
+- Identity assurance.
+- Identity-linking governance.
+- Institutional identity relationships.
+- Central identity revocation governance.
+- Durable identity audit.
+
+CS-IAM must not replace school-local membership and session authorization.
+
+2.3 SIRAT
+
+SIRAT implements the school-instance authentication and authorization boundary associated with F0.
+
+It is responsible for:
+
+- School-local authentication.
+- Active school membership.
+- Application-instance scope.
+- School roles and applicable permissions.
+- Google OIDC and supported OTP authentication.
+- MFA.
+- School sessions and refresh.
+- Invitations.
+- Password recovery.
+- First-administrator onboarding.
+- Membership revocation.
+- School-local authorization.
+
+The school instance remains authoritative for its own membership and institutional access decisions.
+
+2.4 Independent Teacher’s Suite
+
+Teacher’s Suite is an independent application, not a school-instance feature.
+
+It provides:
+
+- Independent educator registration.
+- Individual authentication.
+- Portable canonical CSUID identity.
+- Individually owned personal workspace.
+- Individual subscription and entitlement.
+- Personal teaching resources.
+- F16 Lecture Notes.
+- F17 Teaching Guide.
+- F18 controlled school publication and student-access integration.
+
+An educator must be able to use Teacher’s Suite without belonging to a school.
+
+Teacher’s Suite must retain its independent application and data boundaries even when an educator connects to one or more provisioned school instances.
+
+2.5 PIAM
+
+PIAM remains authoritative for applicable privileged authorization decisions.
+
+Do not duplicate PIAM's authority inside SIRAT or Teacher’s Suite.
+
+2.6 Database boundaries
+
+Preserve the established database architecture:
+
+- Curriculum Server central database: Supabase PostgreSQL.
+- Teacher’s Suite: approved dedicated PostgreSQL 17 Cloud SQL architecture.
+- Standalone school instances: dedicated Cloud SQL databases.
+- SCME: separate isolated control-plane database.
+
+The approved Teacher’s Suite database architecture has previously been identified as approval-gated and not provisioned. Recheck actual repository and infrastructure evidence. Do not assume that a configuration file proves a live database exists.
+
+Do not replace central Supabase PostgreSQL with Cloud SQL.
+
+Do not merge SCME, Teacher’s Suite and school-instance databases.
+
+---
+
+3. CRITICAL DISTINCTION: TEACHER’S SUITE AND SCHOOL-INSTANCE F0
+
+The repository contains a class named:
+
+"F0TeacherIdentityService"
+
+This name must not be interpreted as ownership of the canonical school-instance F0 feature.
+
+There are two different concepts:
+
+Canonical school-instance F0: "school_instance_iam", automatically provisioned for every school instance.
+
+Teacher’s Suite individual access: The independent application's own identity, authentication, personal workspace ownership and entitlement enforcement.
+
+Investigate whether the existing naming and implementation create any incorrect dependency or duplicated responsibility.
+
+Preserve working Teacher’s Suite individual-owner protections, but do not allow them to replace or own school-instance F0.
+
+If terminology must be corrected, implement a backward-compatible transition. Do not casually rename public interfaces, database objects or APIs that may already be consumed by other components.
+
+---
+
+4. REPOSITORY BASELINE AND INVESTIGATION
+
+Begin by checking the actual latest "main" HEAD.
+
+The previous inspection used:
+
+"84f6af0075bef2fca50f78199e17805a90229cd1"
+
+If "main" has advanced, use the latest actual HEAD and inspect the intervening changes.
+
+Do not reset, overwrite or discard newer work.
+
+Before modifying code:
+
+1. Inspect the repository structure.
+2. Inspect relevant implementation and test files.
+3. Inspect existing feature catalog and provisioning contracts.
+4. Inspect existing CS-IAM and SIRAT services.
+5. Inspect the independent Teacher’s Suite application and its integration contracts.
+6. Inspect the database schemas, repositories and migrations.
+7. Inspect Cloud Build configurations, scripts, triggers and execution governance.
+8. Produce a concise gap matrix identifying existing functionality, incomplete functionality and missing functionality.
+
+Do not repeat investigations already settled by the repository or established architecture unless a real implementation blocker requires it.
+
+4.1 School-instance F0 and provisioning files
+
+Inspect, as applicable:
+
+- "src/data/canonicalSchoolFeatureCatalog.ts"
+- "packages/shared-types/src/canonicalSchoolFeatureArchitecture.ts"
+- "src/data/applicationInstanceConfiguration.ts"
+- "src/data/provisioningCompositionEngine.ts"
+- "server/provisioning/unifiedLifecycleCoordinator.ts"
+- "server/features/provisioningOrchestrator.ts"
+- "server/db/schoolProvisioningRepository.ts"
+- "src/components/SchoolRegistrationWizard.tsx"
+- "server/authorization/siratAuthService.ts"
+- "server/authorization/f0ScmeSecurityBoundary.ts"
+
+4.2 CS-IAM and SIRAT
+
+Inspect:
+
+- "server/scme/csIamIdentityService.ts"
+- "server/scme/csIamEndToEndIntegration.test.ts"
+- "server/scme/universalIdentityArchitecture.test.ts"
+- "packages/shared-types/src/universalIdentity.ts"
+- "server/authorization/siratAuthService.ts"
+- "server/authorization/siratRoutes.ts"
+- "server/authorization/authorizationRepository.ts"
+- "server/authorization/middleware.ts"
+- "packages/shared-types/src/schoolInstanceAuthTemplate.ts"
+- "docs/architecture/SIRAT_SCHOOL_INSTANCE_AUTH_TEMPLATE.md"
+
+4.3 Independent Teacher’s Suite
+
+Inspect:
+
+- "apps/teachers-suite/"
+- "vite.teachers-suite.config.ts"
+- "deploy/cloud-run/teachers-suite-service.yaml"
+- "deploy/cloud-build/deploy-teachers-suite.cloudbuild.yaml"
+- "server/teachersSuite/f0TeacherIdentityService.ts"
+- "server/teachersSuite/teachersSuiteRoutes.ts"
+- "server/teachersSuite/teachersSuiteContentService.ts"
+- "server/teachersSuite/teacherSchoolAssociationService.ts"
+- "server/teachersSuite/teachersSuite.test.ts"
+- "src/components/IndependentTeachersSuiteAuthPage.tsx"
+- "src/components/IndependentTeachersSuiteAuthOnFlow.test.tsx"
+- "src/services/teachersSuiteClient.ts"
+- "src/db/teachers-suite-migrations/"
+- Relevant central database migrations.
+
+4.4 Teacher’s Suite ↔ school-instance integration
+
+Locate and inspect all existing implementations for:
+
+- School affiliation.
+- School discovery or school selection.
+- School invitation and acceptance.
+- School-instance identity resolution.
+- CSUID-to-school-membership relationships.
+- F18 content publication.
+- Student access.
+- Class and academic-session targeting.
+- Content transfer and provenance.
+- School authorization.
+- Publication withdrawal.
+- Membership and affiliation revocation.
+- Cross-application API communication.
+- School-instance feature entitlements.
+
+Do not assume these are all implemented merely because F18 is mentioned in documentation.
+
+Trace actual end-to-end execution.
+
+4.5 Cloud Build and governance
+
+Inspect:
+
+- "cloudbuild.yaml"
+- "deploy/cloud-build/"
+- "server/csiime/cloudBuildExecutionAdapter.ts"
+- "server/csiime/shellScriptGovernanceService.ts"
+- "server/csiime/executionEngine.ts"
+- "server/piamVerificationAdapter.ts"
+- "scripts/governance/"
+- "scripts/verify-csiime-governed-readiness.sh"
+- "server/releasePipelineGovernance.test.ts"
+- "scripts/governance/verify-cicd-authority.ts"
+
+Google Cloud Build is the sole CI/CD authority.
+
+Do not introduce a parallel CI/CD system.
+
+4.6 Migration baseline
+
+The previous inspection found canonical migration registry version 113.
+
+Recheck the actual registry and migration directories before implementing any migration.
+
+Never modify historical migrations.
+
+Create forward-only migrations and register them through the existing migration mechanism.
+
+---
+
+5. FIRST-CLASS WORKSTREAM: SCHOOL-INSTANCE F0 COMPLETION
+
+5.1 Automatic F0 provisioning
+
+Verify that every new school application instance receives:
+
+- Tenant identity.
+- Application-instance identity.
+- Mandatory "school_instance_iam" foundation.
+- SIRAT configuration.
+- School-local identity and membership structures.
+- Role and authorization foundation.
+- Required database structures and policies.
+- Required security-boundary bindings.
+- Post-provisioning verification.
+
+F0 must be provisioned automatically, idempotently and independently of optional commercial feature selection.
+
+5.2 Provisioning lifecycle integration
+
+Trace the authoritative school provisioning lifecycle.
+
+Ensure that the existing provisioning orchestrator and repository correctly provision the F0 foundation.
+
+Do not create another provisioning engine.
+
+Ensure that no school instance can be activated with an absent, incomplete or unverified F0 foundation.
+
+5.3 F0 verification
+
+Implement or complete verification of:
+
+- Correct tenant binding.
+- Correct application-instance binding.
+- SIRAT initialization.
+- Authentication provider configuration.
+- Membership and role schema.
+- First-administrator onboarding.
+- Ownership mirror.
+- Required RLS policies.
+- Session and revocation support.
+- SCME security-boundary integration.
+- Required migrations.
+- Runtime readiness.
+
+Produce evidence tied to the actual provisioning run and target application instance.
+
+5.4 F0 lifecycle protection
+
+F0 must not be removable or disabled during:
+
+- Feature upgrades.
+- Feature downgrades.
+- Subscription changes.
+- Commercial feature suspension.
+- Feature deprovisioning.
+
+Preserve the existing school data lifecycle, archival and deprovisioning rules.
+
+---
+
+6. FIRST-CLASS WORKSTREAM: CS-IAM UNIVERSAL IDENTITY
+
+Complete and verify the shared identity architecture.
+
+6.1 Canonical identity
+
+One human must have one canonical CSUID across supported Curriculum Server products.
+
+An educator who uses Teacher’s Suite and later joins a school must retain the same canonical identity.
+
+A school membership is a relationship to that identity, not a new independent human identity.
+
+6.2 Verified identity linking
+
+Implement and verify:
+
+- Verified email ownership.
+- Verified external identity-provider claims.
+- Explicit account-linking intent.
+- Authenticated linking where required.
+- Identity-link uniqueness.
+- Conflict handling.
+- Identity assurance.
+- Revocation.
+- Durable audit.
+
+Do not link accounts merely because their email strings match.
+
+Do not accept client-submitted identity verification assertions.
+
+6.3 Cross-product identity
+
+Ensure that Teacher’s Suite, SIRAT and other supported applications resolve the same authoritative human identity through CS-IAM.
+
+Do not create separate CSUID generators.
+
+Do not let SIRAT create competing universal identities.
+
+Do not let Teacher’s Suite become a second identity authority.
+
+6.4 Revocation
+
+Ensure that central identity revocation and verified identity-link revocation propagate to the relevant product contexts according to established policy.
+
+Preserve independent application identity and personal workspace records when only school affiliation is revoked.
+
+All security-critical identity changes must be auditable and durable.
+
+---
+
+7. FIRST-CLASS WORKSTREAM: SIRAT COMPLETION
+
+Revalidate the three previously identified defects against the current source before changing them.
+
+7.1 Provider readiness
+
+The previous implementation treated a nonempty "enabled_methods" array as evidence of provider configuration.
+
+This is insufficient.
+
+Readiness must distinguish:
+
+1. Supported authentication method.
+2. Structurally valid configuration.
+3. Required credentials or secret references available.
+4. Provider operational health or verifiable availability.
+5. Authentication flow successfully testable.
+6. Production operation actually verified.
+
+Do not expose raw credentials.
+
+Do not treat configuration alone as proof of successful authentication.
+
+Preserve existing Google OIDC and CMAG OTP integrations.
+
+7.2 First-administrator application-instance scope
+
+The previous membership query checked tenant and active membership but did not explicitly establish the correct application-instance scope.
+
+Trace the actual schema and relationships.
+
+Enforce eligibility against the exact school application instance.
+
+Validate:
+
+- Tenant.
+- Application instance.
+- Active membership.
+- Non-revocation.
+- Correct administrative role.
+- Institutional ownership and authorization.
+- Correct invitation and onboarding lifecycle.
+
+Do not invent a direct membership column if the schema uses an indirect relationship.
+
+Prevent administrators from one school instance from onboarding another school instance.
+
+7.3 Ownership mirror fail-closed
+
+The previous implementation allowed a missing required ownership mirror to be treated as valid.
+
+Correct this.
+
+Missing required ownership data must fail closed.
+
+Accept "not_applicable" only where an authoritative rule explicitly permits it.
+
+Validate record existence, tenant, application instance, verification status, authorization status, revocation and consistency with the authoritative ownership source.
+
+Add negative tests for missing, pending, rejected, revoked, suspended and cross-instance records.
+
+7.4 School sessions and security
+
+Preserve and verify:
+
+- School MFA.
+- OIDC state, nonce and PKCE.
+- OTP expiry and replay protection.
+- Session expiry.
+- Refresh-token rotation.
+- Reuse detection.
+- Logout.
+- Revocation.
+- Recovery.
+- School membership isolation.
+
+---
+
+8. FIRST-CLASS WORKSTREAM: INDEPENDENT TEACHER’S SUITE
+
+8.1 Independent application identity
+
+Teacher’s Suite must remain independently accessible.
+
+An educator must be able to register and use the application without a school code or school membership.
+
+The personal workspace must remain owned by the individual.
+
+The school must not acquire ownership merely because the educator becomes affiliated with it.
+
+8.2 Durable persistence
+
+The previous inspection found that "server/teachersSuite/f0TeacherIdentityService.ts" maintains security-critical state in in-memory Maps and arrays.
+
+The affected state includes:
+
+- Identity records.
+- Password credentials.
+- Workspaces.
+- Sessions.
+- Subscriptions.
+- TRCN records.
+- School affiliations.
+- Ownership transfers.
+- Recovery tokens.
+- Failed-login tracking.
+- Audit events.
+
+The existing runtime composition does not establish durable production persistence.
+
+Replace production reliance on in-memory security-critical state with durable repositories using the approved Teacher’s Suite PostgreSQL 17 architecture.
+
+Requirements:
+
+1. Durable identity persistence.
+2. Durable credential persistence.
+3. Durable workspace and ownership persistence.
+4. Durable sessions and revocation state.
+5. Durable subscriptions and entitlements.
+6. Durable school affiliations.
+7. Durable recovery tokens.
+8. Durable failed-login and abuse controls.
+9. Durable audit records.
+10. Transactional updates for related operations.
+11. Consistent behaviour across multiple application instances.
+12. No silent production fallback to in-memory repositories.
+
+In-memory adapters may remain for isolated unit tests.
+
+Do not provision the live database without the required approval.
+
+Do not silently move Teacher’s Suite into the central Supabase database.
+
+If the approved database is unavailable, implement the repository contracts and deterministic test adapters, then report the infrastructure dependency.
+
+8.3 Verified email
+
+The previous implementation could mark an email verified during identity registration without demonstrating successful verification.
+
+Remove this path.
+
+Require:
+
+- Completed valid OTP verification; or
+- A cryptographically validated identity-provider claim establishing verified email ownership.
+
+Enforce expiry, single use, replay protection, ownership, rate limits and durable verification state.
+
+Do not send real OTP messages during automated tests.
+
+8.4 Subscription and payment verification
+
+The previous subscription activation endpoint accepted client-controlled payment verification fields.
+
+Remove this trust model.
+
+The server must verify transactions through the configured provider using server-side verification.
+
+Validate:
+
+- Reference.
+- Provider.
+- Transaction status.
+- Payer association.
+- Product.
+- Subscription plan.
+- Amount.
+- Currency.
+- Expected NGN amount where applicable.
+- Idempotency.
+- Replay.
+- Refunds.
+- Reversals.
+- Chargebacks.
+
+Only authoritative successful verification may activate the individual subscription.
+
+Use mocked provider responses in tests.
+
+Keep these payment responsibilities separate:
+
+- Curriculum Billing Payments: school platform payments.
+- Curriculum Payment Provider Provisioner: school-local payment-provider provisioning.
+- Teacher’s Suite: individual subscription payments.
+
+Do not merge their services, identities, databases or entitlement rules.
+
+8.5 Personal workspace and owner protection
+
+Preserve exclusive personal workspace ownership.
+
+Reject:
+
+- CSUID tampering.
+- Workspace identifier tampering.
+- Subscription identifier tampering.
+- Cross-owner access.
+- Unauthorized transfers.
+- Invalid sessions.
+- Revoked sessions.
+- School-administrator access without explicit authorization.
+
+TRCN verification remains professional credential verification, not authentication or workspace entitlement.
+
+8.6 Sessions, MFA and recovery
+
+Preserve and test:
+
+- HttpOnly cookies.
+- Secure production cookie attributes.
+- SameSite and Partitioned behaviour where required.
+- CSRF protection.
+- Cache-Control no-store/private.
+- Session expiry and refresh.
+- Logout.
+- Revocation.
+- Recovery-triggered revocation.
+- MFA/TOTP.
+- Recovery-token expiry and single-use behaviour.
+- Failed-login protection.
+
+Do not remove working security controls.
+
+---
+
+9. FIRST-CLASS WORKSTREAM: TEACHER’S SUITE ↔ PROVISIONED SCHOOL-INSTANCE INTEGRATION
+
+This is a major architectural workstream, not a minor extension of individual registration.
+
+Investigate and complete the end-to-end relationship between the independent Teacher’s Suite application and actual provisioned Curriculum Server school instances.
+
+The integration must connect the applications without collapsing their separate ownership, database, identity or authorization boundaries.
+
+9.1 School-instance discovery and identification
+
+Teacher’s Suite must be able to identify a genuine provisioned school application instance.
+
+The integration must use authoritative identifiers and validated instance configuration.
+
+Do not trust:
+
+- A school name supplied by a browser.
+- A tenant identifier supplied by an untrusted client.
+- A manually supplied application-instance identifier without server-side validation.
+- An unverified school URL.
+- A client assertion that a school is provisioned.
+
+Resolve the school through the authoritative Curriculum Server instance registry or approved provisioning service.
+
+Validate:
+
+- School tenant identity.
+- Application-instance identity.
+- Provisioning state.
+- Active/suspended/deprovisioned state.
+- Applicable school feature entitlements.
+- Valid integration endpoint and security configuration.
+
+A school must not appear as an available publication destination merely because an educator typed its name.
+
+9.2 Verified educator affiliation
+
+Implement or complete the full affiliation lifecycle:
+
+1. Educator independently authenticates to Teacher’s Suite.
+2. Educator selects or is invited to a provisioned school instance.
+3. The target school instance is resolved authoritatively.
+4. The educator's canonical CSUID is resolved through CS-IAM.
+5. The school verifies the identity and invitation.
+6. The school authorizes the appropriate membership.
+7. SIRAT establishes the school-local membership and applicable role.
+8. Teacher’s Suite records the affiliation relationship.
+9. Both applications retain their separate ownership and authorization boundaries.
+
+The exact approval workflow must follow existing school onboarding and institutional authorization rules.
+
+Do not let Teacher’s Suite unilaterally create an authorized school membership.
+
+Do not let an email match automatically establish school affiliation.
+
+Do not let school membership transfer personal workspace ownership.
+
+9.3 Multiple school affiliations
+
+An educator may have relationships with more than one school instance where permitted.
+
+Each affiliation must be independently represented and authorized.
+
+The integration must prevent:
+
+- Publishing to the wrong school.
+- Reusing one school's authorization for another.
+- Confusing two school-instance identifiers.
+- Leaking content across school boundaries.
+- Reusing stale membership or role claims.
+
+Every operation must be bound to the intended target school instance.
+
+9.4 School-instance feature entitlement and F18
+
+F18 is the controlled bridge for Teacher’s Suite content publication and school/student access.
+
+Investigate the canonical school feature catalog and existing F18 provisioning implementation.
+
+The integration must check the authoritative feature entitlement of the destination school instance.
+
+Requirements:
+
+- F18 must be provisioned and active for the destination school where required by the canonical feature architecture.
+- An individual Teacher’s Suite subscription must not activate F18 for a school.
+- A school F18 entitlement must not grant the educator a Teacher’s Suite individual subscription.
+- An educator's school affiliation alone must not bypass F18 entitlement.
+- A suspended or deprovisioned school must not continue receiving new publications.
+- The correct school instance must be checked for every publication operation.
+
+Do not invent a new F18 entitlement model if one already exists.
+
+Use the canonical feature registry and provisioning state.
+
+9.5 Controlled content publication
+
+Implement or complete the complete F18 publication flow.
+
+The intended flow is:
+
+1. The educator owns and creates content in the independent Teacher’s Suite workspace.
+2. The educator selects content for publication.
+3. The educator selects an authorized destination school.
+4. The system resolves and validates the destination school instance.
+5. The system verifies the educator's current affiliation and applicable school role.
+6. The system verifies that F18 is provisioned and active.
+7. The school authorizes the publication.
+8. The publication is transferred or exposed through the approved integration contract.
+9. The school controls the published content's class, academic-session and student scope.
+10. Students access only content explicitly published and authorized for them.
+
+Publication must be explicit, attributable and revocable.
+
+Do not expose the entire personal workspace.
+
+Do not automatically synchronize all personal content to the school.
+
+Do not create an implicit copy that loses ownership or provenance.
+
+9.6 Content ownership and provenance
+
+Preserve explicit content provenance.
+
+At minimum distinguish:
+
+- "independent_personal"
+- "school_instance"
+
+For every publication, retain sufficient metadata to identify:
+
+- Original content owner.
+- Original Teacher’s Suite workspace.
+- Canonical CSUID.
+- Destination school tenant.
+- Destination application instance.
+- Destination class.
+- Academic session.
+- Authorized publication reference.
+- Publication version.
+- Publication status.
+- Publication timestamp.
+- Withdrawal or revocation history.
+
+A school publication must not silently convert the educator's original personal content into school-owned content.
+
+If the approved model creates a controlled school copy, preserve the original ownership and trace the derivative content to its source.
+
+9.7 Student access
+
+Student access must be governed by the destination school instance.
+
+Validate:
+
+- Correct school.
+- Correct class.
+- Correct academic session.
+- Correct student membership.
+- Current publication status.
+- Current school authorization.
+- Current entitlement and access state.
+
+Students must not be granted direct access to an educator's personal Teacher’s Suite workspace.
+
+Student-facing access must be mediated by the school instance's approved learning and authorization mechanisms.
+
+9.8 Withdrawal and revocation
+
+Implement or verify withdrawal and revocation behaviour.
+
+Examples:
+
+- Educator withdraws a publication.
+- School withdraws publication authorization.
+- Educator leaves the school.
+- School revokes membership.
+- F18 entitlement is suspended.
+- School instance is suspended or deprovisioned.
+- Individual Teacher’s Suite subscription expires.
+- Personal content is deleted or ownership changes according to approved rules.
+
+Apply the correct consequences.
+
+Revoking a school affiliation must remove school access and applicable publication permissions without deleting the educator's personal identity or workspace.
+
+Revoking one school's affiliation must not revoke another school's independent affiliation.
+
+A Teacher’s Suite subscription change must not automatically delete already authorized school records unless the established product rules explicitly require that action.
+
+All changes must be auditable.
+
+9.9 Integration security
+
+Use approved authenticated server-to-server interfaces.
+
+Do not rely on browser-supplied authorization.
+
+Where school-instance services are called:
+
+- Authenticate the calling service.
+- Verify audience and issuer.
+- Validate the intended school-instance identity.
+- Apply least-privilege scopes.
+- Enforce request and token expiry.
+- Prevent replay.
+- Audit security-sensitive operations.
+
+Use Google OIDC where established service-to-service architecture requires it.
+
+Do not expose SCME master keys or control-plane secrets to Teacher’s Suite frontend configuration.
+
+Do not give Teacher’s Suite direct unrestricted access to school databases.
+
+Do not bypass SIRAT or the school-instance authorization boundary.
+
+9.10 Integration failure handling
+
+Design for independent application availability.
+
+If a school instance is unavailable, suspended or unreachable:
+
+- Do not grant access based on stale unverified assumptions.
+- Do not treat an incomplete authorization response as approval.
+- Do not mark a publication successful without authoritative acceptance.
+- Preserve the educator's personal workspace.
+- Record the failed operation.
+- Support safe retry and idempotency where appropriate.
+
+Do not allow temporary integration failure to destroy independently owned content.
+
+---
+
+10. DATABASE, RLS AND MIGRATION SECURITY
+
+Verify that database security is actually enforced by runtime operations.
+
+The Teacher’s Suite database architecture requires:
+
+- RLS enabled.
+- Forced RLS where required.
+- CSUID-bound policies.
+- Immutable ownership.
+- Correct tenant and application-instance isolation.
+- Secure transaction-scoped identity context.
+
+Verify:
+
+1. Actual schemas.
+2. Repository queries.
+3. Runtime database roles.
+4. RLS policy definitions.
+5. Table ownership and bypass privileges.
+6. Transaction boundaries.
+7. CSUID context establishment.
+8. Connection-pool context isolation.
+9. Cross-user access rejection.
+10. Cross-instance access rejection.
+11. Publication and affiliation isolation.
+12. Revocation effectiveness.
+
+Do not assume migration presence proves runtime enforcement.
+
+Preserve central Supabase PostgreSQL.
+
+Do not modify historical migrations.
+
+Create forward-only migrations only when necessary, after inspecting the actual latest registry.
+
+---
+
+11. GOOGLE CLOUD BUILD — SOLE CI/CD AND GOVERNED EXECUTION AUTHORITY
+
+All CI/CD and governed execution responsibilities must use Google Cloud Build.
+
+Do not create or rely on a competing CI/CD authority.
+
+Cloud Build must perform the responsibilities of the repository's complete automated build, validation, artifact, deployment and governed execution architecture.
+
+11.1 Automatic source validation
+
+Configure the existing Cloud Build validation architecture to validate:
+
+- Pull requests.
+- Accepted changes to "main".
+- Type checking.
+- Unit tests.
+- Integration tests.
+- Security tests.
+- Migration consistency.
+- Shell-script governance.
+- Application builds.
+- PWA builds.
+- Container builds.
+- Deployment configuration.
+- Commit-bound provenance and acceptance evidence.
+
+Use existing validation and governance scripts.
+
+11.2 Automatic main-branch application deployment
+
+Routine application deployments must execute automatically following accepted pushes to "main", subject to repository shell-script governance and Cloud Build controls.
+
+The pipeline must:
+
+1. Resolve the exact GitHub source revision.
+2. Record the full immutable commit SHA.
+3. Install dependencies from the lockfile.
+4. Run required validation.
+5. Build the relevant application.
+6. Build the corresponding container image.
+7. Publish immutable artifacts.
+8. Produce commit-bound provenance and acceptance evidence.
+9. Execute the approved deployment shell scripts.
+10. Deploy to the correct application runtime.
+11. Verify deployment and readiness.
+12. Record correlated execution evidence.
+
+Do not introduce a blanket manual approval gate for routine application deployments.
+
+Use the canonical runtime service accounts and least-privilege IAM architecture.
+
+Use full immutable commit SHA tags.
+
+Do not use "latest" as the authoritative production image reference.
+
+11.3 Governed privileged infrastructure operations
+
+Privileged infrastructure provisioning and operations must also execute through the established governed Cloud Build architecture, including privileged provisioning.
+
+Integrate with:
+
+- "cloudBuildExecutionAdapter.ts"
+- Shell-script governance.
+- PIAM authorization.
+- CS-IIME execution governance.
+- Operation-specific allowlists.
+- Correct execution identities.
+- Audit and provenance evidence.
+
+Do not impose blanket human approval on privileged shared-platform infrastructure operations.
+
+The explicit human-approval exception is standalone school-instance provisioning.
+
+Do not confuse this exception with shared-platform infrastructure provisioning.
+
+Do not weaken the customer and institutional approval requirements associated with standalone school-instance provisioning.
+
+11.4 Cloud Build execution integrity
+
+Ensure that each governed execution is bound to:
+
+- Exact source revision.
+- Intended operation.
+- Target environment.
+- Correct service identity.
+- Authorized shell script.
+- Applicable approval or authorization evidence.
+- Execution result.
+- Audit record.
+
+Cloud Build must not accept stale, unrelated or fabricated acceptance evidence.
+
+CFIPRE readiness must use genuine commit-bound evidence.
+
+A successful build must not automatically be interpreted as a successful deployment.
+
+A successful deployment must not automatically be interpreted as operational readiness.
+
+11.5 School and Teacher’s Suite build coverage
+
+Extend the appropriate existing Cloud Build configurations, including:
+
+"deploy/cloud-build/deploy-teachers-suite.cloudbuild.yaml"
+
+The previous inspection found that:
+
+tsx --test server/teachersSuite/*.test.ts
+
+does not include:
+
+"src/components/IndependentTeachersSuiteAuthOnFlow.test.tsx"
+
+Ensure that this PWA/API integration test executes explicitly in the appropriate pipeline.
+
+Also include relevant tests from:
+
+- "server/remediationAcceptance.test.ts"
+- "server/scme/csIamEndToEndIntegration.test.ts"
+- "server/scme/universalIdentityArchitecture.test.ts"
+- SIRAT tests.
+- School-instance F0 provisioning and verification tests.
+- Teacher’s Suite ↔ school-instance integration tests.
+- F18 publication and student-access tests.
+- Database isolation tests.
+
+Avoid unnecessary duplicate execution.
+
+Do not omit security-critical tests.
+
+11.6 Deployment and infrastructure boundaries
+
+Implement the required repository configurations, triggers, build steps and governed scripts.
+
+Use the existing Cloud Build execution and deployment architecture.
+
+Do not bypass it through manual deployment commands or alternative automation.
+
+Do not make unapproved direct live changes to:
+
+- IAM.
+- Service accounts.
+- Secret Manager.
+- OAuth configuration.
+- Production databases.
+- Cloud SQL infrastructure.
+- Cloud Run service configuration.
+- Domains or networking.
+
+Where a live resource change is required, implement the governed pipeline and report the exact external prerequisite. Do not invent a successful live execution.
+
+---
+
+12. REQUIRED TEST AND ACCEPTANCE MATRIX
+
+12.1 School-instance F0
+
+- Automatically provisioned for every school instance.
+- Not optional or billable.
+- Not dependent on Teacher’s Suite.
+- Idempotent.
+- Cannot be removed through feature changes.
+- Missing foundation blocks activation.
+- Correct SIRAT initialization.
+- Correct tenant and application-instance binding.
+- Required security policies verified.
+- Post-provisioning acceptance verified.
+
+12.2 CS-IAM
+
+- One canonical CSUID.
+- Verified identity links.
+- No email-only automatic linking.
+- Identity assurance.
+- Cross-product identity continuity.
+- Durable audit.
+- Revocation propagation.
+
+12.3 SIRAT
+
+- Valid provider readiness.
+- Correct first-administrator scope.
+- Ownership mirror fail-closed.
+- Cross-instance isolation.
+- OIDC and OTP security.
+- MFA.
+- Session expiry and revocation.
+- Recovery.
+- School-local authorization.
+
+12.4 Independent Teacher’s Suite
+
+- Independent registration.
+- Independent application access.
+- Durable persistence.
+- Verified email.
+- Exclusive workspace ownership.
+- Authoritative payment verification.
+- Individual subscription entitlement.
+- Session and recovery protections.
+- TRCN separation.
+- School affiliation without ownership transfer.
+
+12.5 Teacher’s Suite ↔ school-instance integration
+
+- Genuine provisioned school discovery.
+- Authoritative instance resolution.
+- CSUID continuity.
+- Verified school affiliation.
+- SIRAT membership authorization.
+- Multiple school affiliation isolation.
+- Correct F18 feature entitlement.
+- Explicit publication authorization.
+- Correct class and academic-session scope.
+- Student membership verification.
+- Content provenance.
+- No personal workspace exposure.
+- Publication withdrawal.
+- Affiliation revocation.
+- F18 suspension handling.
+- School-instance suspension handling.
+- Cross-school isolation.
+- Integration failure and retry handling.
+- Complete audit trail.
+
+12.6 Database
+
+- Durable repositories in production composition.
+- No production in-memory fallback.
+- Transaction correctness.
+- RLS enforcement.
+- Transaction-scoped CSUID context.
+- Connection-pool isolation.
+- Cross-user isolation.
+- Cross-instance isolation.
+- Migration registry consistency.
+
+12.7 Cloud Build
+
+- Source validation.
+- Main-branch automatic deployment.
+- Required tests execute.
+- PWA/API integration tests execute.
+- Migration validation.
+- Security and governance validation.
+- Immutable artifacts.
+- Commit-bound provenance.
+- Correct runtime identities.
+- Governed privileged execution.
+- Standalone school-instance approval exception preserved.
+
+---
+
+13. IMPLEMENTATION ORDER
+
+Follow this dependency-aware sequence.
+
+Phase 1 — Current repository baseline
+
+Confirm the current HEAD and produce an evidence-based gap matrix.
+
+Phase 2 — Architecture reconciliation
+
+Establish the boundaries and contracts between school-instance F0, CS-IAM, SIRAT and independent Teacher’s Suite.
+
+Phase 3 — School-instance F0
+
+Complete mandatory feature composition, provisioning, SIRAT initialization and post-provisioning verification.
+
+Phase 4 — CS-IAM
+
+Complete canonical identity, verified identity links, governance, revocation and audit.
+
+Phase 5 — SIRAT
+
+Complete provider readiness, first-administrator scope, ownership mirror validation and school-instance isolation.
+
+Phase 6 — Independent Teacher’s Suite
+
+Complete durable persistence, verified email, payment verification, individual ownership, subscriptions and session protections.
+
+Phase 7 — Cross-application integration
+
+Complete school discovery, affiliation, CSUID continuity, F18 entitlement, publication, student access, provenance, withdrawal and revocation.
+
+Phase 8 — Database security
+
+Complete RLS, transaction context, migration validation and cross-instance security tests.
+
+Phase 9 — Cloud Build
+
+Complete validation, test coverage, builds, immutable artifact publication, provenance, automatic main-branch deployments and governed infrastructure execution.
+
+Phase 10 — Acceptance
+
+Execute the full relevant test matrix and report actual results.
+
+Do not declare a workstream complete merely because a later phase compiles.
+
+---
+
+14. STRICT PROHIBITIONS
+
+Do not:
+
+1. Make Teacher’s Suite the owner of school-instance F0.
+2. Treat F0 as an optional or billable feature.
+3. Make school F0 dependent on Teacher’s Suite.
+4. Merge Teacher’s Suite into a school instance.
+5. Remove independent Teacher’s Suite registration.
+6. Create competing universal identity authorities.
+7. Duplicate SIRAT or CS-IAM responsibilities.
+8. Automatically link accounts by email equality.
+9. Trust client-supplied email verification.
+10. Trust client-supplied payment verification.
+11. Treat missing required ownership data as approval.
+12. Treat provider configuration as operational readiness.
+13. Let school membership grant personal workspace ownership.
+14. Let personal workspace ownership grant school privileges.
+15. Treat TRCN as authentication or workspace authorization.
+16. Expose the personal workspace to a school.
+17. Bypass F18 entitlement or school authorization.
+18. Allow content publication to an unverified or incorrect school instance.
+19. Allow school affiliation revocation to destroy personal identity.
+20. Use in-memory Maps as production security-critical persistence.
+21. Replace central Supabase PostgreSQL with Cloud SQL.
+22. Modify historical migrations.
+23. Merge the distinct payment systems.
+24. Create duplicate provisioning orchestrators.
+25. Bypass SIRAT or school-instance authorization for cross-application access.
+26. Expose SCME master keys to frontend applications.
+27. Create unnecessary service identities or broad IAM grants.
+28. Bypass Cloud Build governance.
+29. Introduce a competing CI/CD authority.
+30. Add blanket manual approval to routine application deployments or governed shared-platform infrastructure operations.
+31. Remove the explicit approval requirement for standalone school-instance provisioning.
+32. Claim a successful live build, deployment or production readiness without actual evidence.
+
+---
+
+15. REQUIRED FINAL IMPLEMENTATION REPORT
+
+Produce an evidence-based report.
+
+A. Repository baseline
+
+- Starting commit.
+- Final commit, if committed.
+- Branch.
+- Files changed.
+- Files added.
+- Migration baseline.
+
+B. Architecture reconciliation
+
+Explain the actual responsibilities and relationships of:
+
+- School-instance F0.
+- CS-IAM.
+- SIRAT.
+- Independent Teacher’s Suite.
+- Teacher’s Suite ↔ school-instance integration.
+
+Identify and correct duplicated or misassigned responsibilities.
+
+C. School-instance F0
+
+Report mandatory provisioning, SIRAT initialization, security-boundary integration, post-provisioning verification and test evidence.
+
+D. CS-IAM and SIRAT
+
+Report identity continuity, verified linking, revocation, provider readiness, first-administrator scope, ownership mirror behaviour and security tests.
+
+E. Independent Teacher’s Suite
+
+Report independent application access, durable persistence, verified email, payment verification, workspace ownership, subscription entitlement, MFA, sessions and recovery.
+
+F. Teacher’s Suite ↔ school-instance integration
+
+Report:
+
+- School discovery and resolution.
+- CSUID integration.
+- Affiliation workflow.
+- Multi-school support.
+- SIRAT authorization.
+- F18 entitlement.
+- Content publication.
+- Student access.
+- Content provenance.
+- Withdrawal.
+- Revocation.
+- Cross-school isolation.
+- Audit evidence.
+
+Identify every incomplete integration contract.
+
+G. Database and migrations
+
+Report repositories, database boundaries, RLS, transaction-scoped identity context, connection-pool isolation and migration changes.
+
+H. Google Cloud Build
+
+Report:
+
+- Configurations changed.
+- Validation triggers.
+- Main-branch deployment automation.
+- Build steps.
+- Test suites executed.
+- Artifact publication.
+- Immutable image references.
+- Provenance evidence.
+- Runtime deployment verification.
+- Governed privileged operations.
+- Standalone school-instance approval exception.
+
+Distinguish configuration implemented from live Cloud Build execution actually observed.
+
+I. Test results
+
+Report actual results for:
+
+- Type checking.
+- Unit tests.
+- Integration tests.
+- F0 provisioning.
+- CS-IAM.
+- SIRAT.
+- Teacher’s Suite.
+- Teacher’s Suite ↔ school-instance integration.
+- F18 publication and student access.
+- Database security.
+- Migration validation.
+- Cloud Build configuration validation.
+- Application builds.
+
+List all failures, skips and unexecuted tests.
+
+J. Production and approval status
+
+Distinguish:
+
+- Implemented.
+- Tested.
+- Cloud Build validated.
+- Artifact published.
+- Deployed.
+- Runtime verified.
+- Production operational.
+- Pending credentials.
+- Pending infrastructure approval.
+
+Do not represent a repository configuration as proof of a live resource.
+
+K. Outstanding blockers
+
+List only genuine technical, provider, infrastructure or approval blockers.
+
+---
+
+FINAL ACCEPTANCE DIRECTIVE
+
+Complete the outstanding Curriculum Server implementation while preserving the established product architecture.
+
+The mandatory school-instance F0 foundation must be provisioned for every school instance.
+
+CS-IAM must remain the universal identity and governance authority.
+
+SIRAT must remain the school-instance authentication and authorization authority.
+
+Teacher’s Suite must remain an independent application with its own individual identity, workspace, subscription and application-access requirements.
+
+The relationship between Teacher’s Suite and provisioned school instances must be fully implemented through verified identity, authorized school affiliation, instance-specific authorization, F18 entitlement, controlled content publication, student access, provenance, withdrawal and revocation.
+
+Google Cloud Build must own all CI/CD and governed execution responsibilities, including automated validation, tests, builds, artifact publication, provenance, routine main-branch application deployments and governed privileged infrastructure operations.
+
+Preserve the explicit human-approval exception for standalone school-instance provisioning.
+
+Preserve existing working functionality. Close the actual outstanding gaps. Use the latest source as the implementation truth. Demonstrate completion through executable tests and genuine Cloud Build evidence.
+
+The desired outcome is an integrated Curriculum Server ecosystem in which independent educators can use Teacher’s Suite and securely collaborate with their provisioned school instances without compromising personal ownership, school sovereignty, identity integrity or tenant isolation.

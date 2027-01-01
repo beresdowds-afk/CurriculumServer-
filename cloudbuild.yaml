@@ -169,10 +169,14 @@ steps:
             server/csiime/shellScriptGovernance.test.ts \
             server/wp5PersistenceAndHttpErrors.test.ts \
             server/wp6DurablePersistence.test.ts \
+            server/authorization/siratAuthTemplate.test.ts \
+            server/teachersSuite/*.test.ts \
+            server/remediationAcceptance.test.ts \
             server/schoolFinance/*.test.ts \
             server/bursary/*.test.ts \
             server/schoolPaymentProvisioning/*.test.ts \
-            server/schoolPaymentRuntime/*.test.ts
+            server/schoolPaymentRuntime/*.test.ts \
+            src/components/IndependentTeachersSuiteAuthOnFlow.test.tsx
         elif [ "${_DEPLOY_TARGET}" = "curriculum-scme" ]; then
           npm run test:migrations:static
           SCME_COMMISSIONING_APPROVED="${_SCME_COMMISSIONING_APPROVED}" \
@@ -185,7 +189,7 @@ steps:
             server/verification/cloudBuildDeploymentPipeline.test.ts
         else
           npm run test:separation
-          npx tsx --test src/components/LandingPageFooterAndGenerator.test.tsx
+          npx tsx --test src/components/LandingPageFooterAndGenerator.test.tsx src/components/IndependentTeachersSuiteAuthOnFlow.test.tsx
         fi
 
   # --------------------------------------------------

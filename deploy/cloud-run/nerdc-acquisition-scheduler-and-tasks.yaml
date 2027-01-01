@@ -1,6 +1,29 @@
 # Declarative Production Configuration — NERDC Annual Curriculum Acquisition
-# STATUS: PENDING HUMAN APPROVAL (Do NOT apply live without explicit approval)
-# Preserves authoritative PostgreSQL acquisition store (Migration 091) and mandatory editorial review.
+# STATUS: PENDING EXPLICIT HUMAN APPROVAL (Do NOT apply live without explicit approval)
+#
+# Execution chain:
+#   Cloud Scheduler (0 2 15 8 * Africa/Lagos, OIDC)
+#     -> POST /api/v1/internal/nerdc/acquisition/annual-trigger
+#     -> Durable acquisition job (Migration 091: central_curriculum.curriculum_acquisition_jobs)
+#     -> Durable bounded tasks (Migration 115: central_curriculum.curriculum_acquisition_tasks)
+#     -> Cloud Tasks queue (nerdc-curriculum-acquisition-queue, <=2/s, max 25/batch, OIDC)
+#     -> POST /api/v1/internal/nerdc/acquisition/worker
+#     -> Authoritative CurriculumAcquisitionOrchestrator
+#     -> Immutable Supabase original bytes + extraction + validation + baseline diff
+#     -> Mandatory Editorial Review (ZERO automatic school publication)
+#
+# Prerequisites before live activation (all require explicit operator approval):
+#   1. Apply central Supabase PostgreSQL Migrations 091 and 115.
+#   2. Provision GCP service accounts, Cloud Tasks queue, DLQ topic, and Cloud Scheduler job below.
+#   3. Deploy unified-backend Cloud Run revision with NERDC_OIDC_AUDIENCE configured and
+#      NERDC_CLOUD_TASKS_DISPATCH_ENABLED=true.
+
+prerequisites:
+  centralSupabaseMigrationsRequired:
+    - 091_foundational_nerdc_curriculum_acquisition.sql
+    - 115_nerdc_production_execution_durable_tasks.sql
+  centralDatabaseArchitecture: supabase_postgresql_only
+  forbidCentralGcsOrCloudSql: true
 
 cloudScheduler:
   project: curious-subject-477114-e4
@@ -11,6 +34,9 @@ cloudScheduler:
   httpTarget:
     uri: "https://unified-backend-797788066041.europe-west1.run.app/api/v1/internal/nerdc/acquisition/annual-trigger"
     httpMethod: POST
+    headers:
+      Content-Type: "application/json"
+    body: '{"maxBatchSize":25}'
     oidcToken:
       serviceAccountEmail: nerdc-scheduler-invoker@curious-subject-477114-e4.iam.gserviceaccount.com
       audience: "https://unified-backend-797788066041.europe-west1.run.app"
@@ -19,6 +45,7 @@ cloudTasks:
   project: curious-subject-477114-e4
   location: europe-west1
   queueName: nerdc-curriculum-acquisition-queue
+  maxTasksPerDispatch: 25
   rateLimits:
     maxDispatchesPerSecond: 2
     maxConcurrentDispatches: 4
@@ -27,6 +54,12 @@ cloudTasks:
     minBackoff: "30s"
     maxBackoff: "1800s"
     maxDoublings: 6
+  workerTarget:
+    uri: "https://unified-backend-797788066041.europe-west1.run.app/api/v1/internal/nerdc/acquisition/worker"
+    httpMethod: POST
+    oidcToken:
+      serviceAccountEmail: nerdc-acquisition-worker@curious-subject-477114-e4.iam.gserviceaccount.com
+      audience: "https://unified-backend-797788066041.europe-west1.run.app"
   deadLetterTopic: projects/curious-subject-477114-e4/topics/nerdc-curriculum-acquisition-dlq
   workerServiceAccount: nerdc-acquisition-worker@curious-subject-477114-e4.iam.gserviceaccount.com
   editorialPolicy:

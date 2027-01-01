@@ -722,6 +722,84 @@ async function main() {
     }
   }
 
+  // Explicitly audit dedicated Teacher's Suite PostgreSQL 17 migrations (strictly isolated from central Supabase DB)
+  const teachersSuiteMigrationsDir = path.join(process.cwd(), 'src', 'db', 'teachers-suite-migrations');
+  const tsLocal = await inspectLocalMigrationFiles(teachersSuiteMigrationsDir);
+  const tsMigrations = tsLocal.available ? await discoverMigrations(teachersSuiteMigrationsDir) : [];
+  const ts002Tables = [
+    'teachers_suite.identities',
+    'teachers_suite.email_verification_challenges',
+    'teachers_suite.payment_verifications',
+    'teachers_suite.trcn_verifications',
+    'teachers_suite.school_affiliations',
+    'teachers_suite.ownership_transfers',
+    'teachers_suite.recovery_tokens',
+    'teachers_suite.failed_login_attempts',
+    'teachers_suite.f18_publications',
+    'teachers_suite.f18_publication_events'
+  ];
+
+  if (!tsLocal.available || tsMigrations.length < 2) {
+    errors.push(
+      `Dedicated Teacher's Suite migrations (src/db/teachers-suite-migrations) missing required 001..002 chain (found ${tsMigrations.length}).`
+    );
+  } else {
+    for (let i = 0; i < tsMigrations.length; i += 1) {
+      const m = tsMigrations[i];
+      const execSql = stripSqlComments(m.sql);
+      if (m.version !== i + 1) {
+        errors.push(`Teacher's Suite migration non-sequential version ${m.version} at position ${i + 1}`);
+      }
+      if (!m.sql.trim() || !/^[0-9a-f]{64}$/.test(m.checksum)) {
+        errors.push(`Teacher's Suite migration invalid SQL or checksum on ${m.name}`);
+      }
+      // Strict database isolation: Teacher's Suite PG17 schema must NEVER reference central Supabase schemas
+      if (/\b(?:production|control_plane|billing|attendance|central_curriculum|central_textbooks)\./i.test(execSql)) {
+        errors.push(
+          `Teacher's Suite migration ${m.name} references central Supabase schema; Teacher's Suite must remain isolated on its dedicated Cloud SQL PG17 database.`
+        );
+      }
+    }
+
+    const ts002 = tsMigrations.find(m => m.version === 2);
+    if (!ts002) {
+      errors.push("Teacher's Suite migration 002_teachers_suite_durable_identity_and_integration.sql is missing.");
+    } else {
+      const sqlTs002 = stripSqlComments(ts002.sql);
+      for (const tbl of ts002Tables) {
+        if (!new RegExp(`CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+${tbl.replace('.', '\\.')}\\b`, 'i').test(sqlTs002)) {
+          errors.push(`Teacher's Suite migration 002 missing table ${tbl}`);
+        }
+        const bareName = tbl.replace(/^teachers_suite\./, '');
+        const hasLoopEntry = sqlTs002.includes(`'${bareName}'`);
+        const hasDirectRls =
+          new RegExp(`ALTER\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sqlTs002) &&
+          new RegExp(`ALTER\\s+TABLE\\s+${tbl.replace('.', '\\.')}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sqlTs002);
+        if (!hasLoopEntry && !hasDirectRls) {
+          errors.push(`Teacher's Suite migration 002 missing RLS entry for ${tbl}`);
+        }
+      }
+      if (
+        !/ALTER\s+TABLE\s+teachers_suite\.%I\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/i.test(sqlTs002) ||
+        !/ALTER\s+TABLE\s+teachers_suite\.%I\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sqlTs002)
+      ) {
+        errors.push("Teacher's Suite migration 002 missing ENABLE/FORCE ROW LEVEL SECURITY");
+      }
+      if (!/REVOKE\s+ALL\s+ON\s+TABLE\s+teachers_suite\.%I\s+FROM\s+PUBLIC/i.test(sqlTs002)) {
+        errors.push("Teacher's Suite migration 002 missing REVOKE ALL FROM PUBLIC");
+      }
+      if (!/teachers_suite\.current_owner_csuid\s*\(\s*\)/i.test(sqlTs002)) {
+        errors.push("Teacher's Suite migration 002 missing teachers_suite.current_owner_csuid() transaction-scoped helper");
+      }
+      if (!/teachers_suite\.prevent_owner_csuid_change\s*\(\s*\)/i.test(sqlTs002)) {
+        errors.push("Teacher's Suite migration 002 missing immutable owner_csuid trigger");
+      }
+      if (!/teachers_suite\.prevent_append_only_mutation\s*\(\s*\)/i.test(sqlTs002)) {
+        errors.push("Teacher's Suite migration 002 missing append-only immutability trigger on f18_publication_events");
+      }
+    }
+  }
+
   if (errors.length > 0) {
     for (const error of errors) {
       console.error(`Static migration validation failed: ${error}`);
@@ -829,6 +907,17 @@ async function main() {
           '106': { name: m106!.name, checksum: m106!.checksum, forcedRls: true, revokeAllFromPublic: true, controlPlaneOnlyPolicy: true, appendOnlyTriggerPresent: m106HasAppendOnlyTrigger },
           '107': { name: m107!.name, checksum: m107!.checksum, forcedRls: true, revokeAllFromPublic: true, immutableAuditTrigger: true, immutableTenantTrigger: true },
           '108': { name: m108!.name, checksum: m108!.checksum, forcedRls: true, revokeAllFromPublic: true }
+        },
+        teachersSuiteIsolatedPg17MigrationsVerified: {
+          migrationsDir: 'src/db/teachers-suite-migrations',
+          count: tsMigrations.length,
+          highestVersion: tsLocal.highestVersion,
+          zeroCentralSupabaseSchemaCoupling: true,
+          migration002TablesCount: ts002Tables.length,
+          forcedRls: true,
+          revokeAllFromPublic: true,
+          immutableOwnerTrigger: true,
+          appendOnlyPublicationEventsTrigger: true
         },
         workspaceSyncAndFrozenWarnings,
         requiredVersionsVerified: requiredVersions,

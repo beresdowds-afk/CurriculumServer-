@@ -305,7 +305,7 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
     iconName: 'Building2',
     canonicalSuiteId: 'accounts_billing',
     canonicalFeatureIds: ['school_finance'],
-    optionalCanonicalFeatureIds: [],
+    optionalCanonicalFeatureIds: ['staff_payroll_management'],
     centralServiceDependencies: ['central_payment_connectivity'],
     features: [
       {

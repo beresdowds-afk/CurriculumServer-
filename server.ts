@@ -12,6 +12,9 @@ import { TenantLifecycleManager } from './src/services/tenantLifecycleManager';
 import { textbookGenerationEngine } from './src/services/textbookGenerationEngine';
 import { CentralCurriculumError } from './server/curriculum/centralCurriculumRepository';
 import { CentralCurriculumService } from './server/curriculum/centralCurriculumService';
+import { createNerdcInternalExecutionRouter } from './server/curriculum/acquisition/nerdcInternalRoutes';
+import { resolveConfiguredNerdcOidcAudience } from './server/curriculum/acquisition/nerdcOidcAndCloudTasks';
+import { NerdcProductionExecutionError } from './server/curriculum/acquisition/nerdcProductionExecution';
 import { CentralTextbookService } from './server/textbooks/centralTextbookService';
 import { GeminiTextbookOperationalAdapter } from './server/textbooks/geminiTextbookAdapter';
 import { CentralTextbookError } from './server/textbooks/centralTextbookRepository';
@@ -80,8 +83,13 @@ import {
   ScmeService
 } from './server/scme';
 import { createTeachersSuiteRouter, createTeachersSuiteRuntime } from './server/teachersSuite/teachersSuiteRoutes';
+import { PostgresTrcnDurableRepository } from './server/teachersSuite/trcnDurableRepository';
 import { createF19Router, createF19Runtime } from './server/f19Assignments/f19Routes';
-import { createAsamRouter, createAsamRuntime } from './server/asam/asamRoutes';
+import {
+  createAsamRouter,
+  createAsamRuntime,
+  createVerifiedBearerAsamActorResolver
+} from './server/asam/asamRoutes';
 import { proxyBillingPaymentsRequest } from './server/billingPaymentsProxy';
 import {
   expressGlobalErrorHandler,
@@ -215,6 +223,8 @@ import {
 } from './server/cstame/capacityHandoffService';
 import { createSchoolFinanceAccountingRouter } from './server/schoolFinance/routes';
 import { createF20SuitePortalRouter } from './server/schoolFinance/suitePortalRoutes';
+import { createStaffPayrollRouter } from './server/payroll/routes';
+import { createProductionStaffPayrollService } from './server/payroll/payrollProductionRuntime';
 import { createIndependentLogisticsRouter } from './server/logistics/independentRoutes';
 import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
@@ -6768,6 +6778,65 @@ app.get('/api/v1/platform/shared/curriculum/acquisition/coverage', requireProvis
   }
 });
 
+// Durable NERDC production execution task status & auditable dead-letter recovery (Platform Admin Only)
+app.get('/api/v1/platform/shared/curriculum/acquisition/jobs/:jobId/tasks', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const coordinator = getCentralCurriculumService().getProductionExecutionCoordinator();
+    const tasks = await coordinator.listTasksByJob(req.params.jobId);
+    res.json({ success: true, data: { jobId: req.params.jobId, total: tasks.length, tasks }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Acquisition task state unavailable', code: 'ACQUISITION_TASKS_UNAVAILABLE' });
+  }
+});
+
+app.get('/api/v1/platform/shared/curriculum/acquisition/tasks/dead-letter', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const coordinator = getCentralCurriculumService().getProductionExecutionCoordinator();
+    const limit = parsePositiveInt(req.query.limit) ?? 100;
+    const tasks = await coordinator.getDeadLetterTasks(limit);
+    res.json({ success: true, data: { total: tasks.length, tasks }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Dead-letter task list unavailable', code: 'ACQUISITION_TASKS_UNAVAILABLE' });
+  }
+});
+
+app.post('/api/v1/platform/shared/curriculum/acquisition/tasks/:taskId/recover', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const principal = requireTrustedTenantContext(req);
+    const audience = resolveConfiguredNerdcOidcAudience(process.env);
+    if (!audience) {
+      res.status(503).json({ success: false, error: 'NERDC_OIDC_AUDIENCE is not configured; cannot dispatch recovery task.', code: 'NERDC_OIDC_AUDIENCE_NOT_CONFIGURED' });
+      return;
+    }
+    const coordinator = getCentralCurriculumService().getProductionExecutionCoordinator();
+    const recovered = await coordinator.recoverDeadLetterTask({
+      taskId: req.params.taskId,
+      actor: principal.email || principal.userId || 'platform_admin',
+      oidcAudience: audience
+    });
+    res.json({ success: true, data: recovered, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    if (err instanceof NerdcProductionExecutionError) {
+      res.status(err.httpStatus).json({ success: false, error: err.message, code: err.code });
+      return;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes('NERDC_CLOUD_TASKS_DISPATCH_DISABLED') ? 503 : 400).json({
+      success: false,
+      error: msg,
+      code: msg.includes('NERDC_CLOUD_TASKS_DISPATCH_DISABLED') ? 'NERDC_CLOUD_TASKS_DISPATCH_DISABLED' : 'DEAD_LETTER_RECOVERY_FAILED'
+    });
+  }
+});
+
+// Authenticated Internal Production Execution Endpoints (Cloud Scheduler & Cloud Tasks OIDC Only)
+app.use(
+  '/api/v1/internal/nerdc/acquisition',
+  createNerdcInternalExecutionRouter({
+    getCoordinator: () => getCentralCurriculumService().getProductionExecutionCoordinator()
+  })
+);
+
 app.get('/api/v1/platform/shared/textbooks', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const data = await getCentralTextbookService().listTextbooks(requireTrustedTenantContext(req), {
@@ -7535,6 +7604,22 @@ app.use('/api/v1', createSchoolFinanceRouter({
   authorizationMiddleware,
   cmagHooks: safeCmagWorkflowHooks
 }));
+
+let cachedProductionPayrollService: ReturnType<typeof createProductionStaffPayrollService> = null;
+app.use(
+  '/api/v1',
+  createStaffPayrollRouter({
+    getService: () => {
+      if (!cachedProductionPayrollService) {
+        cachedProductionPayrollService = createProductionStaffPayrollService({
+          getPool: () => (postgresRuntime.getPool() as unknown as import('pg').Pool | null) ?? null
+        });
+      }
+      return cachedProductionPayrollService;
+    },
+    authorizationMiddleware
+  })
+);
 
 app.use(
   '/api/v1',
@@ -10243,9 +10328,17 @@ app.use(
 );
 
 const teachersSuiteRuntime = createTeachersSuiteRuntime({
-  csIamService: sharedCsIamService
+  csIamService: sharedCsIamService,
+  trcnRepository: postgresRuntime.configured
+    ? new PostgresTrcnDurableRepository(postgresRuntime.getPool())
+    : undefined
 });
-app.use('/api/v1', createTeachersSuiteRouter(teachersSuiteRuntime));
+app.use(
+  '/api/v1',
+  createTeachersSuiteRouter(teachersSuiteRuntime, {
+    authorizationMiddleware
+  })
+);
 
 let cachedCmagEcdService: CmagEducationalDistributionService | null = null;
 function getCmagEcdService(): CmagEducationalDistributionService | null {
@@ -10312,9 +10405,15 @@ app.use('/api/v1', cmagEcdRouters.secureLinkRouter);
 const f19Runtime = createF19Runtime({ seedDemoSchool: true });
 app.use('/api/v1', createF19Router(f19Runtime));
 
+const asamProductionMode = process.env.NODE_ENV === 'production' || postgresRuntime.configured;
 const asamRuntime = createAsamRuntime({
   pool: postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
-  seedDemoSchool: !postgresRuntime.configured || process.env.SEED_DEMO_ASAM !== 'false',
+  productionMode: asamProductionMode,
+  requireDurablePostgres: process.env.NODE_ENV === 'production',
+  seedDemoSchool: !asamProductionMode && process.env.SEED_DEMO_ASAM === 'true',
+  resolveAuthenticatedActor: asamProductionMode
+    ? createVerifiedBearerAsamActorResolver(token => ServerTenantTokenService.verifyTenantToken(token))
+    : undefined,
 });
 app.use('/api/v1', createAsamRouter(asamRuntime));
 
@@ -10810,6 +10909,9 @@ async function startServer() {
     server.close(() => {
       void Promise.allSettled([
         stopTextbookWorker,
+        asamRuntime.shutdown().catch(err => {
+          console.error('ASAM outbox worker shutdown failed:', err instanceof Error ? err.message : String(err));
+        }),
         closeVite,
         serverAuditLedger.flushPendingDurableWrites().catch(() => {
           console.error('Pending durable audit write flush failed during shutdown.');

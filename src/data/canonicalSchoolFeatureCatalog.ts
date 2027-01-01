@@ -927,6 +927,9 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       'departmental_placement_and_staff_assignments',
       'employee_lifecycle_management',
       'staff_attendance_and_punctuality',
+      'asam_tdaa_staff_attendance',
+      'asam_twin_device_assurance',
+      'asam_qr_workstation_commissioning',
       'leave_and_absence_management',
       'hr_reporting_and_audit_logs'
     ],
@@ -942,12 +945,12 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       },
       {
         capabilityId: 'staff_biometric_timekeeping_routing',
-        name: 'Staff Biometric/RFID Timekeeping Ingestion',
-        description: 'Routes employee clock-in/out records into school-local CF-HR attendance tables.',
+        name: 'Optional Staff Biometric/RFID Hardware & Fingerprint Corroboration',
+        description: 'Optional hardware biometric/RFID clock-in routing and Enhanced/Conditional biometric corroboration digests into school-local CF-HR ASAM tables.',
         defaultEnabled: false,
         requiresExternalCredentials: true,
         requiredCentralServices: [],
-        honestReadinessNote: 'Requires provisioned school hardware device registration; never shares employee records with student attendance (F4).'
+        honestReadinessNote: 'Strictly optional; core ASAM/TDAA twin-device attendance works without any biometric or RFID hardware. Never shares employee records with student attendance (F4).'
       }
     ],
     version: '1.0.0',
@@ -994,14 +997,38 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.hr_communication_channels',
         'production.hr_communication_templates',
         'production.hr_communication_logs',
-        'production.hr_audit_logs'
+        'production.hr_audit_logs',
+        'attendance.asam_policy_configs',
+        'attendance.asam_campus_geofences',
+        'attendance.asam_staff_profiles',
+        'attendance.asam_devices',
+        'attendance.asam_device_pairings',
+        'attendance.asam_device_events',
+        'attendance.asam_workstation_sessions',
+        'attendance.asam_daily_records',
+        'attendance.asam_exeat_records',
+        'attendance.asam_leave_records',
+        'attendance.asam_exceptions',
+        'attendance.asam_disputes',
+        'attendance.asam_corrections',
+        'attendance.asam_fraud_signals',
+        'attendance.asam_biometric_corroborations',
+        'attendance.asam_commissioning_status',
+        'attendance.asam_audit_logs',
+        'attendance.asam_teacher_onboarding_otp_refs',
+        'attendance.asam_location_consents',
+        'attendance.asam_qr_commissioning_transactions',
+        'attendance.asam_device_reassignments',
+        'production.asam_durable_state_snapshots',
+        'production.asam_device_nonces',
+        'production.asam_attendance_outbox_events'
       ],
       requiredMigrations: getCanonicalMigrationsForFeature('cf_hr'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/hr-documents/*',
       storageQuotaEnforced: true,
       documentIsolationRules: [
-        'CF-HR personnel documents, CVs, contracts, and disciplinary records are strictly school-local and isolated per tenantId.',
+        'CF-HR personnel documents, CVs, contracts, disciplinary records, and ASAM/TDAA attendance records are strictly school-local and isolated per tenantId.',
         'Prohibits any central staff pool, cross-school employee linking, or cross-school record transfer.',
         'A staff member departing School A and joining School B must be registered independently in School B.'
       ]
@@ -1036,15 +1063,15 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       accessControlBoundaries: [
         'Strictly consumes School Instance IAM; zero Central IAM or shared staff identity dependency.',
         'Employment designations (e.g. Head of Mathematics) NEVER auto-grant application security permissions.',
-        'Cross-school HR access is strictly forbidden by tenant_id + application_instance_id RLS.'
+        'Cross-school HR and ASAM/TDAA access is strictly forbidden by tenant_id + school_instance_id Forced RLS.'
       ],
-      administrativeOperations: ['approve_appointment', 'onboard_employee', 'record_separation', 'manage_confidential_records', 'approve_staff_assignment'],
+      administrativeOperations: ['approve_appointment', 'onboard_employee', 'record_separation', 'manage_confidential_records', 'approve_staff_assignment', 'commission_asam_attendance'],
       readWritePermissions: {
         read: ['hr.config.read', 'hr.recruitment.read', 'hr.applicants.read', 'hr.employees.read', 'hr.directory.read', 'hr.documents.read', 'hr.reports.read', 'hr.audit.read'],
         write: ['hr.config.manage', 'hr.recruitment.manage', 'hr.applicants.manage', 'hr.interviews.manage', 'hr.appointments.approve', 'hr.employees.manage', 'hr.documents.manage', 'hr.lifecycle.manage', 'hr.confidential.manage', 'hr.assignments.approve', 'hr.communications.manage']
       },
-      sensitiveDataAccess: ['hr_employee_documents', 'hr_employment_contracts', 'hr_disciplinary_records', 'hr_separation_records'],
-      auditRequirements: ['Immutable school-local production.hr_audit_logs capturing all recruitment, document access, assignment, and lifecycle transitions.']
+      sensitiveDataAccess: ['hr_employee_documents', 'hr_employment_contracts', 'hr_disciplinary_records', 'hr_separation_records', 'asam_device_events', 'asam_daily_records'],
+      auditRequirements: ['Immutable school-local production.hr_audit_logs and attendance.asam_audit_logs capturing all recruitment, document access, assignment, lifecycle, device, and attendance transitions.']
     },
     provisioningRequirements: {
       templateId: 'curriculum-flow-hr-management',
@@ -1068,22 +1095,44 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         '/api/v1/hr/communications/channels',
         '/api/v1/hr/communications/send',
         '/api/v1/hr/reports',
-        '/api/v1/hr/audit'
+        '/api/v1/hr/audit',
+        '/api/v1/asam/persistence-status',
+        '/api/v1/asam/readiness',
+        '/api/v1/asam/policy',
+        '/api/v1/asam/campuses',
+        '/api/v1/asam/staff',
+        '/api/v1/asam/devices',
+        '/api/v1/asam/pairings',
+        '/api/v1/asam/onboarding/otp/request',
+        '/api/v1/asam/onboarding/otp/verify',
+        '/api/v1/asam/onboarding/mobile-device',
+        '/api/v1/asam/onboarding/location-consent',
+        '/api/v1/asam/onboarding/qr-commissioning',
+        '/api/v1/asam/events/mobile',
+        '/api/v1/asam/events/workstation',
+        '/api/v1/asam/records',
+        '/api/v1/asam/commissioning'
       ]
     },
-    acceptanceTests: ['server/hr/hrManagement.test.ts', 'server/features/provisioningReadiness.test.ts'],
+    acceptanceTests: [
+      'server/hr/hrManagement.test.ts',
+      'server/features/provisioningReadiness.test.ts',
+      'server/asam/asamAttendance.test.ts',
+      'server/asam/asamOnboardingAndDurability.test.ts',
+      'server/asam/asamProvisioningRemediation.test.ts'
+    ],
     readinessEvidence: {
-      functionalImplementation: evidence(true, ['server/hr/hrManagementService.ts', 'server/hr/routes.ts', 'server/hr/hrCommunicationService.ts'], 'Complete school-local CF-HR implementation.'),
-      configurationSchema: evidence(true, ['src/data/hrManagementFeatureTemplate.ts'], 'Strict validator blocking secrets and automated rejections.'),
-      databaseMigration: evidence(true, ['src/db/migrations/053_curriculum_flow_hr_management_template.sql'], '25 school-local HR tables with RLS.'),
-      tenantIsolationTests: evidence(true, ['server/hr/hrManagement.test.ts'], 'Zero cross-school leakage and independent school registration verified.'),
-      iamIntegration: evidence(true, ['server/hr/routes.ts', 'server/hr/hrManagement.test.ts'], 'Consumes School Instance IAM; designations decoupled from RBAC.'),
-      centralServiceIntegration: evidence(true, ['server/hr/hrCommunicationService.ts', 'server/storage/centralStorage.test.ts'], 'Uses school-isolated central storage and provisioned school messaging channels.'),
-      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts'], 'Template and readiness tests passing.'),
-      failureHandlingTests: evidence(true, ['server/hr/hrManagement.test.ts'], 'Malware scan & credential failure handling tested.'),
-      securityTests: evidence(true, ['server/hr/hrManagement.test.ts', 'server/hr/documentScanner.ts'], 'Document scanning and confidential access controls tested.'),
-      acceptanceTests: evidence(true, ['server/hr/hrManagement.test.ts'], 'Full CF-HR acceptance suite passing.'),
-      operationalReadiness: evidence(true, ['src/data/hrManagementFeatureTemplate.ts'], 'Production ready.')
+      functionalImplementation: evidence(true, ['server/hr/hrManagementService.ts', 'server/hr/routes.ts', 'server/hr/hrCommunicationService.ts', 'server/asam/asamAttendanceService.ts', 'server/asam/asamOnboardingService.ts', 'server/asam/asamRoutes.ts'], 'Complete school-local CF-HR and ASAM/TDAA implementation.'),
+      configurationSchema: evidence(true, ['src/data/hrManagementFeatureTemplate.ts', 'server/asam/asamProvisioningReadiness.ts'], 'Strict validator blocking secrets and automated rejections, plus 9-dimension ASAM readiness evaluator.'),
+      databaseMigration: evidence(true, ['src/db/migrations/053_curriculum_flow_hr_management_template.sql', 'src/db/migrations/102_asam_tdaa_staff_attendance.sql', 'src/db/migrations/108_asam_tdaa_device_onboarding_qr_commissioning_and_reconciliation.sql', 'src/db/migrations/114_asam_standalone_school_durable_persistence.sql'], 'School-local HR and ASAM/TDAA tables with Forced RLS (standalone Cloud SQL + shared Supabase compatible).'),
+      tenantIsolationTests: evidence(true, ['server/hr/hrManagement.test.ts', 'server/asam/asamAttendance.test.ts', 'server/asam/asamProvisioningRemediation.test.ts'], 'Zero cross-school leakage, verified tenant auth binding, and independent school registration verified.'),
+      iamIntegration: evidence(true, ['server/hr/routes.ts', 'server/hr/hrManagement.test.ts', 'server/asam/asamRoutes.ts'], 'Consumes School Instance IAM; designations decoupled from RBAC; spoofed tenant headers rejected in production.'),
+      centralServiceIntegration: evidence(true, ['server/hr/hrCommunicationService.ts', 'server/storage/centralStorage.test.ts', 'server/asam/attendanceOutboxAndPubSub.ts'], 'Uses school-isolated central storage, provisioned school messaging channels, and durable ASAM outbox Pub/Sub publishing.'),
+      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts', 'server/asam/asamProvisioningRemediation.test.ts'], 'Template, shared/standalone migration closure, and 9-dimension readiness tests passing.'),
+      failureHandlingTests: evidence(true, ['server/hr/hrManagement.test.ts', 'server/asam/asamOnboardingAndDurability.test.ts', 'server/asam/asamProvisioningRemediation.test.ts'], 'Malware scan, credential failure, DB transaction rollback, and fail-closed production persistence tested.'),
+      securityTests: evidence(true, ['server/hr/hrManagement.test.ts', 'server/hr/documentScanner.ts', 'server/asam/asamAttendance.test.ts', 'server/asam/asamProvisioningRemediation.test.ts'], 'Document scanning, confidential access controls, cryptographic device signing, replay nonces, and verified auth enforcement tested.'),
+      acceptanceTests: evidence(true, ['server/hr/hrManagement.test.ts', 'server/asam/asamAttendance.test.ts', 'server/asam/asamOnboardingAndDurability.test.ts', 'server/asam/asamProvisioningRemediation.test.ts'], 'Full CF-HR and ASAM/TDAA acceptance suites passing.'),
+      operationalReadiness: evidence(true, ['src/data/hrManagementFeatureTemplate.ts', 'server/asam/asamProvisioningReadiness.ts'], 'Provisionable with explicit separation between provisioned, commissioned, and operational states.')
     },
     defaultConfiguration: { ...DEFAULT_HR_MANAGEMENT_SETTINGS },
     validateConfiguration: (input: unknown) => {
@@ -1096,7 +1145,9 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     },
     honestLimitations: [
       'Applicant email/SMS dispatch requires school-provisioned messaging channel credentials (consumes school messaging, never creates a second central gateway).',
-      'Not automatically included in Administration Suite unless explicitly selected.'
+      'Not automatically included in Administration Suite unless explicitly selected.',
+      'Provisioning CF-HR installs ASAM/TDAA schema, production runtime routes, and durable PostgreSQL persistence, but live attendance operation requires per-school commissioning (campus geofences, policy, teacher onboarding/pairing, and explicit production activation).',
+      'Biometric/RFID hardware and fingerprint corroboration are strictly optional and disabled by default.'
     ]
   },
 
@@ -2920,6 +2971,194 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       'Selecting F15 (campus_logistics) alone does NOT automatically enable digital_library, boarding_hostel, school_transport, or central_vehicle_tracking_integration.',
       'central_vehicle_tracking_integration is disabled by default and blocks until central_vehicle_tracking exits planned_deferred.'
     ]
+  },
+
+  // F21 — Staff Salaries, Allowances & Payments Management
+  {
+    code: 'F21',
+    canonicalId: 'staff_payroll_management',
+    kind: 'school_feature',
+    name: 'F21 — Staff Salaries, Allowances & Payments Management',
+    owner: 'School Payroll & Staff Compensation Domain',
+    owningApplicationId: 'app_curriculum_flow',
+    supportedApplications: ['app_curriculum_flow'],
+    responsibility:
+      'Independently provisionable school-instance staff payroll, salary grades, allowances, configurable PAYE/pension deductions, multi-mode authorization governance (Modes A/B/C), real school-provisioned PSP disbursements, idempotent F20 general-ledger integration, and self-only employee payslips. Consumes F3 HR employee master, existing school PSP infrastructure (SCME/runtime), and F20 Finance without duplicating any of them.',
+    capabilities: [
+      'staff_payroll_registry',
+      'salary_grades_and_history',
+      'allowances_and_additional_earnings',
+      'statutory_and_voluntary_deductions',
+      'payroll_calculation_and_workflow',
+      'multi_mode_payroll_governance',
+      'school_psp_salary_disbursement',
+      'f20_payroll_accounting_integration',
+      'employee_self_service_payslips'
+    ],
+    optionalCapabilities: [],
+    version: '1.0.0',
+    declaredLifecycleStage: 'provisionable',
+    publishedFlag: true,
+    provisionableFlag: true,
+    dependencies: ['school_instance_iam', 'school_administration'],
+    optionalDependencies: ['cf_hr', 'school_finance', 'school_communications'],
+    incompatibleWith: [],
+    centralServiceDependencies: [
+      {
+        serviceId: 'central_payment_connectivity',
+        mode: 'conditional',
+        condition:
+          'Required only when executing live electronic salary disbursements through school-provisioned PSPs via existing SCME/runtime infrastructure.',
+        degradedBehaviorWhenUnavailable:
+          'Payroll preparation, calculation, approval, finalization, payslips, and F20 accrual accounting remain operational; live electronic PSP disbursement fails closed until an eligible school PSP is active.'
+      }
+    ],
+    dataBoundary: {
+      dataOwnership: 'school_local',
+      crossTenantIsolation: 'forced_rls_tenant_scoped',
+      sharedCrossSchoolPoolProhibited: true,
+      databaseTables: [
+        'school_payroll.governance_configs',
+        'school_payroll.salary_grades',
+        'school_payroll.employee_profiles',
+        'school_payroll.salary_history',
+        'school_payroll.allowance_categories',
+        'school_payroll.employee_allowances',
+        'school_payroll.deduction_categories',
+        'school_payroll.employee_deductions',
+        'school_payroll.payroll_periods',
+        'school_payroll.payroll_batches',
+        'school_payroll.payroll_line_items',
+        'school_payroll.payroll_approvals',
+        'school_payroll.payment_instructions',
+        'school_payroll.payment_reconciliations',
+        'school_payroll.payslips',
+        'school_payroll.f20_accounting_events',
+        'school_payroll.audit_events'
+      ],
+      requiredMigrations: getCanonicalMigrationsForFeature('staff_payroll_management'),
+      storageInfrastructure: 'none',
+      storageQuotaEnforced: false,
+      documentIsolationRules: [
+        'Zero raw PSP API keys or secrets stored in school_payroll.* tables; all PSP credentials are leased server-side through SCME.',
+        'Finalized payroll batches and line items are immutable at both application and PostgreSQL trigger layers.',
+        'Employee payslips are strictly scoped to the authenticated employee CSUID and active school employment affiliation.'
+      ]
+    },
+    iamRequirements: {
+      consumesSchoolInstanceIam: true,
+      independentAuthProhibited: true,
+      jobTitlesNeverGrantPermissions: true,
+      requiredRoles: ['proprietor', 'principal', 'school_admin', 'school_bursar', 'bursar', 'teacher', 'non_teaching_staff'],
+      requiredPermissions: [
+        'payroll.view',
+        'payroll.staff.manage',
+        'payroll.compensation.manage',
+        'payroll.allowances.manage',
+        'payroll.deductions.manage',
+        'payroll.prepare',
+        'payroll.submit',
+        'payroll.review',
+        'payroll.finalize',
+        'payroll.payment.authorize',
+        'payroll.payment.initiate',
+        'payroll.payment.view',
+        'payroll.reconcile',
+        'payroll.reports.view',
+        'payroll.configuration.manage',
+        'payroll.self.read'
+      ],
+      accessControlBoundaries: [
+        'School Bursar NEVER automatically receives payroll.finalize or payroll.payment.authorize rights.',
+        'Governance Modes A (Bursar -> Proprietor), B (Bursar -> Principal), and C (Principal-only) are strictly enforced server-side.',
+        'Teachers and non-teaching staff receive payroll.self.read ONLY and cannot view any other employee payroll records.'
+      ],
+      administrativeOperations: [
+        'configure_payroll_governance_mode',
+        'select_default_school_psp',
+        'finalize_payroll_batch',
+        'authorize_payroll_disbursement'
+      ],
+      readWritePermissions: {
+        read: ['payroll.view', 'payroll.payment.view', 'payroll.reports.view', 'payroll.self.read'],
+        write: [
+          'payroll.staff.manage',
+          'payroll.compensation.manage',
+          'payroll.allowances.manage',
+          'payroll.deductions.manage',
+          'payroll.prepare',
+          'payroll.submit',
+          'payroll.review',
+          'payroll.finalize',
+          'payroll.payment.authorize',
+          'payroll.payment.initiate',
+          'payroll.reconcile',
+          'payroll.configuration.manage'
+        ]
+      },
+      sensitiveDataAccess: ['employee_salaries', 'bank_payout_accounts', 'tax_and_pension_deductions', 'payslips'],
+      auditRequirements: [
+        'Immutable append-only audit log for governance changes, salary changes, approvals, finalization, payment authorization, initiation, reconciliation, and F20 posting.'
+      ]
+    },
+    provisioningRequirements: {
+      templateId: 'staff-payroll-v1',
+      templateVersion: '1.0.0',
+      legacyCompatibilityIds: [],
+      requiresHumanApproval: false,
+      apiEndpoints: [
+        '/api/v1/school-payroll/readiness',
+        '/api/v1/school-payroll/governance',
+        '/api/v1/school-payroll/psps/eligible',
+        '/api/v1/school-payroll/employees',
+        '/api/v1/school-payroll/salary-grades',
+        '/api/v1/school-payroll/batches',
+        '/api/v1/school-payroll/payments',
+        '/api/v1/school-payroll/f20-events',
+        '/api/v1/school-payroll/me/payslips',
+        '/api/v1/teachers-suite/payroll/me/payslips'
+      ]
+    },
+    acceptanceTests: ['server/payroll/staffPayroll.test.ts'],
+    readinessEvidence: {
+      functionalImplementation: evidence(true, ['server/payroll/staffPayroll.test.ts'], 'Complete F21 payroll calculation, Modes A/B/C governance, PSP disbursement, F20 integration, and employee self-service payslips implemented.'),
+      configurationSchema: evidence(true, ['packages/shared-types/src/staffPayroll.ts'], 'Strict governance mode, tax/pension config, and currency validation implemented.'),
+      databaseMigration: evidence(true, ['src/db/migrations/117_f21_staff_payroll_management.sql'], 'Migration 117 with Forced RLS, immutability triggers, idempotency indexes, and RBAC seeds.'),
+      tenantIsolationTests: evidence(true, ['server/payroll/staffPayroll.test.ts'], 'Cross-tenant and cross-employee isolation verified.'),
+      iamIntegration: evidence(true, ['server/authorization/permissions.ts', 'server/payroll/staffPayroll.test.ts'], 'Extends School Instance IAM with SCHOOL_BURSAR and 16 granular payroll.* permissions.'),
+      centralServiceIntegration: evidence(true, ['server/payroll/payrollPspDisbursementService.ts', 'server/payroll/staffPayroll.test.ts'], 'Consumes existing SCME/school PSP infrastructure and F20 accounting service without duplicating them.'),
+      provisioningTests: evidence(true, ['server/payroll/staffPayroll.test.ts'], 'Independent provisioning, readiness evaluation, deactivation, and retention-safe deprovisioning verified.'),
+      failureHandlingTests: evidence(true, ['server/payroll/staffPayroll.test.ts'], 'No-PSP fail-closed, provider failure retry, ambiguous timeout verify-before-retry, and F20 outage outbox recovery verified.'),
+      securityTests: evidence(true, ['server/payroll/staffPayroll.test.ts'], 'Bursar self-finalization denial, role forgery rejection, IDOR prevention, and zero secret exposure verified.'),
+      acceptanceTests: evidence(true, ['server/payroll/staffPayroll.test.ts'], 'All 12 mandatory F21 acceptance scenarios verified.'),
+      operationalReadiness: evidence(true, ['server/payroll/payrollPspDisbursementService.ts'], 'Provisionable in controlled environments; live salary bank transfers require active school SCME PSP credentials and provider transfer-payout authorization.')
+    },
+    defaultConfiguration: {
+      governanceMode: 'bursar_proprietor',
+      currencyCode: 'NGN',
+      defaultPayFrequency: 'monthly',
+      taxJurisdiction: 'NG_PITA',
+      payeEnabled: true,
+      pensionEnabled: true,
+      pensionEmployeeRateBps: 800,
+      pensionEmployerRateBps: 1000
+    },
+    validateConfiguration: makeStandardValidator('F21 — Staff Salaries, Allowances & Payments Management', (obj, errors) => {
+      if (
+        obj.governanceMode !== undefined &&
+        !['bursar_proprietor', 'bursar_principal', 'principal_only'].includes(String(obj.governanceMode))
+      ) {
+        errors.push('governanceMode must be bursar_proprietor, bursar_principal, or principal_only.');
+      }
+      if (obj.currencyCode !== undefined && (typeof obj.currencyCode !== 'string' || !/^[A-Z]{3}$/.test(obj.currencyCode))) {
+        errors.push('currencyCode must be a 3-letter ISO currency code (e.g. NGN).');
+      }
+    }),
+    honestLimitations: [
+      'Live electronic salary disbursement requires at least one school-provisioned active PSP in SCME with transfer/payout approval enabled on the school PSP merchant account (e.g. Paystack Transfers or Flutterwave Transfers).',
+      'OPay and Interswitch payout disbursements remain explicitly marked ineligible unless a school-authorized payout endpoint and credentials are onboarded.',
+      'Installing F21 independently does NOT automatically provision F3 (cf_hr) or F20 (school_finance); when F20 is unavailable, F21 preserves idempotent accounting outbox events for later posting.'
+    ]
   }
 ];
 
@@ -3015,7 +3254,7 @@ export const CANONICAL_FEATURE_SUITES: readonly CanonicalFeatureSuiteDefinition[
       'Consolidated school finance, fee schedules, student billing, bursary ledger, expenses, payroll financial integration, and optional PSP multi-split (F11).',
     owningApplicationId: 'app_curriculum_flow',
     requiredFeatureIds: ['school_finance'],
-    optionalFeatureIds: [],
+    optionalFeatureIds: ['staff_payroll_management'],
     mandatoryFoundationId: CANONICAL_FOUNDATION_ID,
     dependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     compatibilityRules: [

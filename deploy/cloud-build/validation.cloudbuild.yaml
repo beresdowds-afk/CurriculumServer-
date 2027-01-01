@@ -229,6 +229,14 @@ steps:
         server/features/provisioningReadiness.test.ts \
         src/components/AccountManagementTab.test.tsx | tee "${OUT}/f20-school-finance-tests.log"
 
+      echo "==> 4.3c School-Instance F0, CS-IAM, SIRAT, Independent Teacher's Suite & F18 school integration tests"
+      npx tsx --test \
+        src/components/IndependentTeachersSuiteAuthOnFlow.test.tsx \
+        server/teachersSuite/*.test.ts \
+        server/authorization/siratAuthTemplate.test.ts \
+        server/scme/*.test.ts \
+        server/remediationAcceptance.test.ts | tee "${OUT}/f0-csiam-sirat-teachers-suite-tests.log"
+
       echo "==> 4.4 Full repository unit, security, workflow & API test suite"
       npm test | tee "${OUT}/unit-security-tests.log"
 

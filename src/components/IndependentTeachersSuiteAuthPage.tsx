@@ -382,9 +382,7 @@ export const IndependentTeachersSuiteAuthPage: React.FC<IndependentTeachersSuite
     try {
       await teachersSuiteClient.activateSubscription({
         billingCycle: selectedPlan.billingCycle,
-        paymentReference: cleanRef,
-        amountPaidNgn: selectedPlan.amountNgn,
-        paymentVerified: true
+        paymentReference: cleanRef
       });
       const verified = await teachersSuiteClient.getWorkspaceMe();
       onAuthenticatedWorkspace(verified);

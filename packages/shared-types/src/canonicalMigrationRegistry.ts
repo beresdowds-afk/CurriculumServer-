@@ -1657,7 +1657,7 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     baselineRequired: false,
     standaloneSchoolSafe: true,
     ownerDomain: 'asam_tdaa_staff_attendance',
-    features: ['attendance_punctuality', 'cf_hr'],
+    features: ['cf_hr'],
     childCapabilities: [],
     centralServices: [],
     dependsOnVersions: [5, 31, 39, 79, 92],
@@ -1681,13 +1681,13 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
   {
     version: 104,
     filename: '104_remediation_asam_outbox_trcn_and_teacher_school_association.sql',
-    purpose: 'ASAM durable state snapshots, device nonces, attendance outbox events with Forced RLS, plus control-plane teacher-school employment associations and TRCN verification evidence',
-    scope: 'feature_specific',
-    databaseTarget: 'both_control_plane_and_school_db',
+    purpose: 'Control-plane teacher-school employment associations (FK to control_plane.csuid_identities) and TRCN verification evidence, plus shared-DB ASAM durable snapshots/nonces/outbox (superseded for standalone school DBs by Migration 114)',
+    scope: 'control_plane_governance',
+    databaseTarget: 'control_plane_central_db',
     baselineRequired: false,
     standaloneSchoolSafe: false,
     ownerDomain: 'asam_tdaa_staff_attendance',
-    features: ['attendance_punctuality', 'cf_hr'],
+    features: ['cf_hr'],
     childCapabilities: [],
     centralServices: ['central_iam'],
     dependsOnVersions: [5, 79, 92, 100, 102],
@@ -1741,16 +1741,16 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
   {
     version: 108,
     filename: '108_asam_tdaa_device_onboarding_qr_commissioning_and_reconciliation.sql',
-    purpose: 'ASAM/TDAA automatic device onboarding, OTP references, explicit location consents, QR workstation commissioning transactions, and device reassignment ledger with Forced RLS and REVOKE ALL FROM PUBLIC',
+    purpose: 'ASAM/TDAA school-local automatic device onboarding, OTP references, explicit location consents, QR workstation commissioning transactions, and device reassignment ledger with Forced RLS and REVOKE ALL FROM PUBLIC',
     scope: 'feature_specific',
     databaseTarget: 'both_control_plane_and_school_db',
     baselineRequired: false,
     standaloneSchoolSafe: true,
     ownerDomain: 'asam_tdaa_staff_attendance',
-    features: ['attendance_punctuality', 'cf_hr'],
+    features: ['cf_hr'],
     childCapabilities: [],
-    centralServices: ['central_iam'],
-    dependsOnVersions: [5, 79, 92, 102, 104],
+    centralServices: [],
+    dependsOnVersions: [5, 79, 92, 102],
     postgresql17Compatible: true
   },
   {
@@ -1812,6 +1812,66 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     centralServices: ['central_payment_connectivity'],
     dependsOnVersions: [8, 20, 29, 45, 49, 109],
     postgresql17Compatible: true
+  },
+  {
+    version: 114,
+    filename: '114_asam_standalone_school_durable_persistence.sql',
+    purpose: 'ASAM/TDAA standalone school-local durable persistence: idempotent creation of production.asam_durable_state_snapshots, production.asam_device_nonces, and production.asam_attendance_outbox_events with Forced RLS and REVOKE ALL FROM PUBLIC (zero control_plane dependencies)',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'asam_tdaa_staff_attendance',
+    features: ['cf_hr'],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [5, 79, 92, 102],
+    postgresql17Compatible: true
+  },
+  {
+    version: 115,
+    filename: '115_nerdc_production_execution_durable_tasks.sql',
+    purpose: 'Durable PostgreSQL persistence for NERDC production execution tasks (Cloud Scheduler -> Cloud Tasks -> Worker leases, retries, dead-letter recovery) linked to Migration 091 central_curriculum tables with Forced RLS',
+    scope: 'central_shared_service',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'central_curriculum',
+    features: [],
+    childCapabilities: [],
+    centralServices: ['central_curriculum'],
+    dependsOnVersions: [79, 91, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 116,
+    filename: '116_trcn_dual_route_durable_completion.sql',
+    purpose: 'Minimal additive completion of control_plane.teacher_trcn_verifications and control_plane.trcn_verification_evidence (public/partner/interim routes, idempotency, optimistic concurrency, reviewer metadata) plus Forced-RLS control_plane.trcn_webhook_events replay protection',
+    scope: 'control_plane_governance',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'teachers_suite_trcn_verification',
+    features: [],
+    childCapabilities: [],
+    centralServices: ['central_iam'],
+    dependsOnVersions: [79, 92, 100, 104],
+    postgresql17Compatible: true
+  },
+  {
+    version: 117,
+    filename: '117_f21_staff_payroll_management.sql',
+    purpose: 'F21 Staff Salaries, Allowances & Payments Management: school_payroll schema with governance modes A/B/C, salary grades/history, allowances, statutory PAYE/pension deductions, immutable finalized payroll batches/lines, idempotent PSP payment instructions/reconciliations, employee payslips, F20 accounting outbox, Forced RLS, and SCHOOL_BURSAR/payroll.* RBAC seeds',
+    scope: 'feature_specific',
+    databaseTarget: 'school_tenant_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'staff_payroll_management',
+    features: ['staff_payroll_management'],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [5, 8, 9, 52],
+    postgresql17Compatible: true
   }
 ];
 
@@ -1832,8 +1892,8 @@ export const CANONICAL_BASELINE_MIGRATION_VERSIONS: readonly number[] = CANONICA
   .sort((a, b) => a - b);
 
 /**
- * Authoritative feature-specific migration lists (F0–F15) derived solely from the
- * single Canonical Migration Registry (001–090).
+ * Authoritative feature-specific migration lists derived solely from the
+ * single Canonical Migration Registry.
  */
 export function getCanonicalMigrationsForFeature(
   featureId: CanonicalFeatureOrFoundationId
@@ -1846,7 +1906,7 @@ export function getCanonicalMigrationsForFeature(
 
 /**
  * Authoritative F15 Campus Logistics child-capability migration lists derived solely from
- * the single Canonical Migration Registry (001–090).
+ * the single Canonical Migration Registry.
  */
 export function getCanonicalMigrationsForChildCapability(
   capabilityId: CampusLogisticsCapabilityId
@@ -1866,20 +1926,27 @@ export function getCanonicalMigrationsForCentralService(
     .sort((a, b) => a - b);
 }
 
+export interface BrokenStandaloneDependencyViolation {
+  readonly migrationVersion: number;
+  readonly excludedDependencyVersion: number;
+}
+
 export interface CanonicalMigrationClosure {
   readonly baselineMigrations: readonly number[];
   readonly featureSpecificMigrations: readonly number[];
   readonly transitiveDependencyMigrations: readonly number[];
   readonly orderedMigrations: readonly number[];
   readonly excludedControlPlaneOnlyMigrations: readonly number[];
+  readonly brokenStandaloneDependencies: readonly BrokenStandaloneDependencyViolation[];
   readonly ownersByVersion: Readonly<Record<number, readonly string[]>>;
 }
 
 /**
  * Resolves the exact deduplicated, topologically/numerically ordered migration closure
  * for a requested set of canonical features + F15 child capabilities + deployment scope.
- * Never duplicates versions and excludes control-plane-only SCME tables when targeting
- * an isolated standalone school database.
+ * Never duplicates versions and excludes control-plane-only tables when targeting
+ * an isolated standalone school database. Also verifies that no retained migration
+ * depends on an excluded migration.
  */
 export function resolveCanonicalMigrationClosure(input: {
   features: readonly CanonicalFeatureOrFoundationId[];
@@ -1951,6 +2018,23 @@ export function resolveCanonicalMigrationClosure(input: {
     filtered.push(version);
   }
 
+  const excludedSet = new Set<number>(excludedControlPlaneOnly);
+  const brokenStandaloneDependencies: BrokenStandaloneDependencyViolation[] = [];
+  if (input.standaloneSchoolDatabaseOnly) {
+    for (const version of filtered) {
+      const entry = ENTRY_BY_VERSION.get(version);
+      if (!entry) continue;
+      for (const dep of entry.dependsOnVersions) {
+        if (excludedSet.has(dep)) {
+          brokenStandaloneDependencies.push({
+            migrationVersion: version,
+            excludedDependencyVersion: dep
+          });
+        }
+      }
+    }
+  }
+
   const ownersRecord: Record<number, readonly string[]> = {};
   for (const version of filtered) {
     ownersRecord[version] = [...(owners.get(version) ?? [])].sort();
@@ -1966,6 +2050,7 @@ export function resolveCanonicalMigrationClosure(input: {
       .sort((a, b) => a - b),
     orderedMigrations: filtered,
     excludedControlPlaneOnlyMigrations: excludedControlPlaneOnly.sort((a, b) => a - b),
+    brokenStandaloneDependencies,
     ownersByVersion: ownersRecord
   };
 }

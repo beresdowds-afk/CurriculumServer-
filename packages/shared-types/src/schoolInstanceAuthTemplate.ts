@@ -151,11 +151,31 @@ export interface SiratFirstAdminOnboardingResult {
   onboardedAt: string;
 }
 
+export type SiratProviderReadinessStage =
+  | 'supported_method'
+  | 'config_structurally_valid'
+  | 'credentials_available'
+  | 'provider_operational_health'
+  | 'flow_testable'
+  | 'production_verified';
+
+export interface SiratMethodProviderReadiness {
+  method: SiratAuthMethod;
+  supportedMethod: boolean;
+  configStructurallyValid: boolean;
+  credentialsAvailable: boolean;
+  providerOperationalHealth: boolean;
+  flowTestable: boolean;
+  productionVerified: boolean;
+  blockingIssues: string[];
+}
+
 export interface SiratActivationReadinessCheck {
   code:
     | 'sirat_configuration_present'
     | 'sirat_provisioning_verified'
     | 'auth_methods_configured'
+    | 'provider_readiness_verified'
     | 'first_administrator_active'
     | 'central_iam_ownership_valid';
   passed: boolean;
@@ -169,10 +189,14 @@ export interface SiratActivationReadinessReport {
   applicationInstanceId: string;
   templateId: typeof SIRAT_TEMPLATE_ID;
   templateVersion: typeof SIRAT_TEMPLATE_VERSION;
+  f0FoundationId?: 'school_instance_iam';
   provisioningVerified: boolean;
   firstAdminActive: boolean;
+  firstAdminInstanceBound?: boolean;
   firstAdminUserId?: string | null;
   centralOwnershipStatus?: string | null;
+  ownershipMirrorPolicy?: 'verified_mirror_required' | 'explicit_not_applicable';
+  providerReadiness?: SiratMethodProviderReadiness[];
   checks: SiratActivationReadinessCheck[];
   blockingReasons: string[];
   evaluatedAt: string;

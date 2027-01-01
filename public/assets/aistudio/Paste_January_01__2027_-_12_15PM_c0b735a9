@@ -1,0 +1,960 @@
+IMPLEMENTATION DIRECTIVE: F21 – STAFF SALARIES, ALLOWANCES & PAYMENTS MANAGEMENT
+
+Curriculum Server – Independent School-Instance Feature
+
+1. IMPLEMENTATION OBJECTIVE
+
+Implement a complete, production-ready, independently provisionable feature designated:
+
+F21 – Staff Salaries, Allowances & Payments Management
+
+F21 is a school-instance feature within Curriculum Server. It provides comprehensive staff and teacher compensation management, payroll administration, payroll authorization, actual salary and allowance payment initiation through the school's existing authorized Payment Service Providers (PSPs), payment reconciliation, payslips and payroll reporting.
+
+F21 must support schools of different sizes and organizational structures.
+
+It must support:
+
+1. Schools with a proprietor and a dedicated school bursar.
+2. Schools without a separate proprietor but with a dedicated school bursar.
+3. Small schools without a separate bursar, where the principal manages and finalizes payroll.
+
+This is an implementation assignment, not a conceptual proposal.
+
+Inspect the existing repository, identify its established architecture and implement F21 consistently with existing conventions. Do not create a disconnected demonstration, mock application, isolated prototype or parallel feature architecture.
+
+Implement the complete feature across the applicable frontend, backend, database, IAM, provisioning, integration and testing layers.
+
+---
+
+2. MANDATORY REPOSITORY INVESTIGATION BEFORE IMPLEMENTATION
+
+Inspect the repository to establish the existing implementation patterns for:
+
+- Feature registry and feature identification.
+- Independent feature provisioning and deprovisioning.
+- School-instance feature activation and subscription.
+- School-instance tenant isolation.
+- Feature dependency declarations.
+- Database schema and migration management.
+- Existing school administration applications.
+- School Management and Operations applications.
+- School HR and employee management.
+- Existing Principal and Proprietor roles.
+- IAM, PIAM and school-level permissions.
+- Teacher Suite identity and personal workspace.
+- F20 – School Finance.
+- Existing school payment-provider provisioning.
+- Curriculum Payment Provider Provisioner.
+- Existing PSP registry, credentials, provider adapters and payment execution interfaces.
+- Existing payment transaction and reconciliation infrastructure.
+- Audit logging, approval workflows and notification infrastructure.
+
+Identify the canonical existing implementations and extend them.
+
+Do not create duplicate implementations of functionality that already exists.
+
+Do not assume that a particular file, API, database table, role identifier or service exists merely because it is described in this prompt. Locate its actual implementation first.
+
+If an existing integration is incomplete, identify the precise gap and implement the missing integration using the established architectural conventions.
+
+Do not stop after repository inspection. Continue into implementation.
+
+---
+
+3. F21 FEATURE IDENTITY AND PROVISIONING
+
+Register F21 as an independent, separately identifiable and provisionable school-instance feature.
+
+Its canonical identity must be:
+
+- Feature ID: F21
+- Feature name: Staff Salaries, Allowances & Payments Management
+- Domain: School Payroll and Staff Compensation
+- Provisioning scope: Individual school instance
+- Operational ownership: F21
+- Financial accounting integration: F20
+- Employee data integration: F3 HR
+- Payment execution integration: Existing authorized school PSP infrastructure.
+
+Implement all applicable feature lifecycle operations:
+
+1. Feature registration.
+2. Feature dependency declaration.
+3. Feature availability and subscription.
+4. School-instance provisioning.
+5. Database/schema provisioning using existing conventions.
+6. IAM role and permission registration.
+7. Application navigation registration.
+8. Backend service/API registration.
+9. Feature readiness and health checks.
+10. Feature upgrade and migration support.
+11. Controlled deactivation and reactivation.
+12. Safe deprovisioning, subject to financial-record retention requirements.
+
+F21 must be independently provisionable without requiring the school to provision unrelated features unnecessarily.
+
+However, it must declare and enforce genuine dependencies where required.
+
+F21 must not silently provision F20, F3 or a PSP merely because F21 is activated.
+
+Where an integration dependency is unavailable, expose the appropriate readiness or dependency state instead of pretending the integration is functional.
+
+Preserve the existing school-instance provisioning authority and governance architecture.
+
+---
+
+4. ROLE AND IAM ARCHITECTURE
+
+Implement a dedicated school-level role:
+
+SCHOOL_BURSAR
+
+Use the repository's established role naming and identifier conventions.
+
+The School Bursar is responsible for operational management of staff and teachers' compensation.
+
+Responsibilities include:
+
+- Maintaining payroll-related employee information within authorized boundaries.
+- Managing salary structures.
+- Managing allowances.
+- Preparing payroll.
+- Calculating gross and net compensation.
+- Managing applicable deductions.
+- Preparing payroll batches.
+- Reviewing payroll calculations.
+- Submitting payroll for final authorization.
+- Initiating payment workflows after authorization, where permitted.
+- Monitoring payment outcomes.
+- Managing payroll reconciliation.
+- Producing payroll reports.
+- Maintaining payroll records.
+
+The bursar must not automatically acquire final payroll authorization rights.
+
+4.1 Principal
+
+The SCHOOL_PRINCIPAL role must have the ability to manage F21 when authorized by the school's governance configuration.
+
+Where a school does not employ a separate bursar, the principal must be able to:
+
+- Prepare payroll.
+- Manage salaries and allowances.
+- Calculate deductions and net pay.
+- Prepare payroll batches.
+- Review payroll.
+- Finalize payroll.
+- Authorize payment initiation.
+- Monitor payments and reconciliation.
+
+The principal must not be required to create or assign a fictitious bursar account.
+
+4.2 Proprietor
+
+Where the school has a proprietor and the proprietor is designated as the finalizing authority, the proprietor must be able to:
+
+- Review submitted payroll.
+- Examine payroll totals and individual compensation records within authorized permissions.
+- Approve or reject payroll.
+- Finalize payroll.
+- Authorize payment execution.
+- Review payment history and payroll reports.
+
+4.3 Finalizing authority resolution
+
+Implement an explicit school-level payroll governance configuration.
+
+Supported configurations:
+
+MODE A – BURSAR + PROPRIETOR
+
+- Bursar: payroll preparation, management and submission.
+- Proprietor: final review, authorization and finalization.
+
+MODE B – BURSAR + PRINCIPAL
+
+- Bursar: payroll preparation, management and submission.
+- Principal: final review, authorization and finalization.
+
+MODE C – PRINCIPAL ONLY
+
+- Principal: payroll preparation, management, review, finalization and payment authorization.
+
+The system must determine the authorized finalizing authority from the school's configured governance structure.
+
+Do not assume that the proprietor is always available.
+
+Do not assume that every school employs a bursar.
+
+Do not automatically assign finalizing authority to the bursar.
+
+Do not allow the absence of a proprietor or bursar to block payroll operations.
+
+If a school has neither a separately assigned proprietor nor a bursar, the principal-only configuration must remain operational.
+
+4.4 Permission enforcement
+
+Implement granular permissions rather than relying exclusively on role-name checks.
+
+Examples of permission categories:
+
+- payroll.view
+- payroll.staff.manage
+- payroll.compensation.manage
+- payroll.allowances.manage
+- payroll.deductions.manage
+- payroll.prepare
+- payroll.submit
+- payroll.review
+- payroll.finalize
+- payroll.payment.authorize
+- payroll.payment.initiate
+- payroll.payment.view
+- payroll.reconcile
+- payroll.reports.view
+- payroll.configuration.manage
+
+Adapt identifiers to the existing IAM naming convention.
+
+All authorization decisions must be enforced server-side.
+
+Frontend visibility is not an authorization mechanism.
+
+The existing PIAM and school-instance authorization architecture remains authoritative.
+
+Do not create a parallel IAM system.
+
+---
+
+5. PAYROLL MANAGEMENT FUNCTIONALITY
+
+Implement the following functional modules.
+
+F21.1 – Staff Payroll Registry
+
+Integrate with F3 HR as the authoritative source of employee and employment records.
+
+Support:
+
+- Teachers.
+- Academic staff.
+- Administrative staff.
+- Management personnel.
+- Non-teaching employees.
+- Support staff.
+- Other eligible school employees.
+
+Provide payroll-specific profiles containing:
+
+- Employee reference.
+- Employment status.
+- Payroll eligibility.
+- Compensation classification.
+- Salary grade or applicable salary structure.
+- Salary payment frequency.
+- Effective compensation dates.
+- Authorized payment destination.
+- Applicable allowances.
+- Applicable deductions.
+- Payroll history.
+
+Do not duplicate the authoritative employee master record owned by HR.
+
+Implement appropriate handling for terminated, suspended, inactive and newly appointed employees.
+
+F21.2 – Salaries and Compensation
+
+Implement:
+
+- Basic salaries.
+- Salary grades and bands.
+- Individual salary agreements.
+- Contractual compensation.
+- Salary increments.
+- Salary adjustments.
+- Effective dates.
+- Retroactive adjustments where authorized.
+- Salary history.
+- Compensation approval and change audit trails.
+
+Support monthly and other configured payroll frequencies.
+
+F21.3 – Allowances and Additional Earnings
+
+Support configurable allowance categories, including:
+
+- Housing allowance.
+- Transport allowance.
+- Responsibility allowance.
+- Teaching allowance.
+- Special duty allowance.
+- Overtime.
+- Bonuses.
+- Performance-related payments.
+- Other school-defined allowances.
+
+Allow schools to create additional allowance categories according to their policies.
+
+Support recurring, one-time, fixed and variable allowances.
+
+Allowances must have effective dates, eligibility rules and appropriate authorization.
+
+F21.4 – Deductions and Adjustments
+
+Support configurable deductions, including applicable:
+
+- PAYE.
+- Pension contributions.
+- Other statutory deductions.
+- Authorized employee deductions.
+- Loans and advances.
+- Approved adjustments.
+
+Implement statutory calculation rules through configurable, maintainable rules rather than hardcoded assumptions.
+
+Apply relevant Nigerian regulatory requirements where applicable, with provision for future jurisdictional configuration.
+
+Clearly distinguish employee deductions from employer contributions.
+
+F21.5 – Payroll Calculation and Processing
+
+Implement the complete payroll calculation engine.
+
+At minimum:
+
+Gross earnings = Basic salary + Allowances + Additional earnings.
+
+Net pay = Gross earnings - Applicable employee deductions.
+
+Support:
+
+- Payroll periods.
+- Payroll batches.
+- Individual payroll calculations.
+- Bulk payroll calculations.
+- Payroll previews.
+- Payroll exceptions.
+- Missing information warnings.
+- Duplicate employee detection.
+- Payroll validation.
+- Payroll recalculation before finalization.
+- Historical payroll records.
+
+A payroll batch must have a unique identifier and an identifiable school-instance ownership.
+
+Once finalized, its financial contents must be immutable.
+
+Corrections must use controlled adjustment, reversal or supplementary payroll procedures.
+
+---
+
+6. PAYROLL APPROVAL AND FINALIZATION WORKFLOW
+
+Implement the following workflow:
+
+DRAFT
+→ CALCULATED
+→ REVIEWED
+→ SUBMITTED
+→ AWAITING_FINAL_AUTHORIZATION
+→ APPROVED
+→ FINALIZED
+→ PAYMENT_AUTHORIZED
+→ PAYMENT_INITIATED
+→ PROCESSING
+→ PAID / PARTIALLY_PAID / FAILED / RECONCILIATION_REQUIRED.
+
+Adapt status names to existing conventions while preserving the distinct meanings.
+
+The workflow must support the following:
+
+Bursar operating mode
+
+1. Bursar prepares payroll.
+2. System calculates compensation and deductions.
+3. Bursar reviews payroll.
+4. Bursar submits payroll.
+5. Principal or proprietor receives an authorization task.
+6. Finalizing authority reviews the payroll.
+7. Finalizing authority approves or rejects it.
+8. Approved payroll is finalized.
+9. Payment initiation becomes available to an authorized operator.
+10. Payment outcomes are reconciled.
+
+Principal-only operating mode
+
+1. Principal prepares payroll.
+2. System calculates compensation and deductions.
+3. Principal reviews payroll.
+4. Principal finalizes payroll.
+5. Principal authorizes payment initiation.
+6. Authorized payment workflow executes.
+7. Payment outcomes are reconciled.
+
+For principal-only mode, record that the same person performed preparation and finalization.
+
+Do not artificially require two different accounts.
+
+Every transition must be validated server-side.
+
+Record the initiating user, reviewing user, finalizing authority, timestamps, decisions and relevant transaction identifiers.
+
+Rejected payroll must return to a controlled editable state.
+
+A finalized payroll must not be silently edited or resubmitted as though it were a new batch.
+
+---
+
+7. EXISTING SCHOOL PSP INTEGRATION – CRITICAL REQUIREMENT
+
+F21 must support actual salary and allowance payment initiation through the school's preferred Payment Service Provider.
+
+This is a core feature requirement.
+
+It is not sufficient to create payment records or display a simulated payment-success message.
+
+7.1 Existing PSP discovery
+
+Inspect the existing implementation of:
+
+- Curriculum Payment Provider Provisioner.
+- School-instance PSP provisioning.
+- School-instance payment-provider registry.
+- PSP credentials and configuration.
+- Provider authorization.
+- Payment-provider adapters.
+- Payment execution services.
+- Transaction status retrieval.
+- Payment reconciliation.
+
+Identify the authoritative mechanism for determining which PSPs are already provisioned and authorized for a particular school instance.
+
+F21 must retrieve eligible providers from that existing mechanism.
+
+It must not maintain an independent, manually duplicated PSP registry.
+
+7.2 PSP selection
+
+Provide a payment-provider selection interface showing only providers that:
+
+- Are provisioned for the current school instance.
+- Have the required authorization.
+- Have valid active configurations.
+- Support the relevant outgoing payment operation.
+- Are eligible for the intended transaction type.
+
+Allow the school to:
+
+- Select a preferred PSP.
+- Configure a default payroll PSP from eligible providers.
+- Select another eligible PSP for a particular payroll batch.
+- View provider availability and relevant transaction limitations.
+
+The school's authorized payment-provider selection must be respected.
+
+Do not silently substitute a different PSP when the selected provider fails.
+
+Any provider change must be explicitly authorized and audited.
+
+7.3 Payment execution
+
+After payroll finalization and payment authorization:
+
+- Construct payment instructions for eligible staff.
+- Validate beneficiary information.
+- Validate the payment amount.
+- Validate the selected provider's capabilities.
+- Submit payments through the existing PSP integration infrastructure.
+- Store provider transaction references.
+- Retrieve and process provider responses.
+- Update payment statuses.
+- Reconcile actual results against payroll records.
+
+Support bulk salary payment where the selected provider supports it.
+
+Where bulk payments are unsupported, use controlled individual payment instructions.
+
+Do not assume every PSP supports the same features.
+
+Use provider capability declarations and existing adapters.
+
+7.4 Security
+
+Never expose:
+
+- PSP secret keys.
+- API credentials.
+- Private authentication tokens.
+- Sensitive provider configuration.
+- Unrestricted bank account details.
+
+in frontend code, browser storage, application logs or client-visible API responses.
+
+All sensitive payment operations must occur through authorized backend services.
+
+Reuse existing secret-management and payment authorization mechanisms.
+
+F21 must not directly provision PSP credentials or create new PSP accounts.
+
+7.5 Payment idempotency and duplicate prevention
+
+Implement:
+
+- Unique payment instruction identifiers.
+- Idempotency keys.
+- Payroll-batch-to-payment mappings.
+- Duplicate submission prevention.
+- Retry controls.
+- Provider timeout handling.
+- Ambiguous transaction handling.
+- Transaction status verification.
+
+A network timeout must not automatically be treated as payment failure.
+
+Before retrying an ambiguous transaction, verify its status through the existing provider mechanism.
+
+Never initiate an uncontrolled second payment because the first provider response was delayed.
+
+7.6 Payment outcome management
+
+Distinguish:
+
+- Payment prepared.
+- Payment authorized.
+- Payment submitted.
+- Payment processing.
+- Payment successful.
+- Payment failed.
+- Payment reversed.
+- Payment pending verification.
+- Payment reconciliation required.
+
+A successful API submission does not mean the employee has been paid.
+
+Only appropriate verified provider evidence may establish payment success.
+
+Support individual payment outcomes within a payroll batch.
+
+A batch must be capable of being partially paid when some employee payments succeed and others fail.
+
+Failed payments must remain visible and actionable.
+
+Provide controlled retry, correction and reconciliation operations.
+
+---
+
+8. F20 – SCHOOL FINANCE INTEGRATION
+
+F21 must integrate with F20 without absorbing or duplicating F20 functionality.
+
+F21 owns:
+
+- Employee compensation.
+- Salary structures.
+- Allowance structures.
+- Payroll calculations.
+- Payroll batches.
+- Payroll authorization.
+- Salary payment instructions.
+- Payroll payment records.
+- Payroll-specific reconciliation.
+
+F20 remains the authoritative school financial management feature.
+
+Integrate payroll expenditure with F20 through the established financial integration or accounting interface.
+
+Support appropriate accounting entries for:
+
+- Gross payroll expenditure.
+- Allowances.
+- Employee deductions.
+- Employer contributions.
+- Net salary payments.
+- Payroll liabilities.
+- Payment reversals and adjustments.
+
+Do not create a second general ledger or an alternative school finance system inside F21.
+
+Ensure accounting records are not duplicated when payroll events are retried.
+
+If F20 is unavailable, preserve F21's authorized payroll records and maintain a retryable accounting integration state.
+
+Do not silently discard financial events.
+
+Legacy finance migration protection: Do not revive or recreate legacy F11 as a school finance feature. F21 is strictly the staff compensation and payroll domain. F20 remains the school finance domain.
+
+---
+
+9. TEACHER SUITE AND STAFF-FACING EXPERIENCE
+
+Integrate F21 with the existing Teacher Suite and applicable staff-facing applications.
+
+Employees should be able to access their own authorized:
+
+- Payslips.
+- Salary history.
+- Allowance details.
+- Payroll period summaries.
+- Payment status.
+- Verified payment references where appropriate.
+- Relevant payroll notifications.
+
+A teacher or employee must never be able to view another employee's payroll information through ordinary staff access.
+
+Use existing Teacher Suite identity and session architecture.
+
+Where a Teacher Suite user is not yet linked to the relevant school employment record, do not expose school payroll information.
+
+Ensure employee access is linked to the correct school-instance identity and employment relationship.
+
+The Teacher Suite must not become the payroll administration system.
+
+F21 remains the authoritative owner of payroll data.
+
+---
+
+10. APPLICATION INTERFACES
+
+Integrate F21 into the existing Curriculum Server application structure.
+
+Implement appropriate interfaces in:
+
+A. School Administration
+
+- Payroll configuration.
+- School payroll governance mode.
+- Finalizing authority configuration.
+- Bursar assignment.
+- Compensation policy configuration.
+
+B. School Management and Operations
+
+- Payroll dashboard.
+- Staff payroll registry.
+- Salary management.
+- Allowance management.
+- Payroll preparation.
+- Payroll review.
+- Payroll authorization.
+- Payment initiation.
+- Payment monitoring.
+- Reconciliation.
+- Payroll reporting.
+
+C. Proprietor/Principal Interface
+
+Provide an authorization dashboard containing:
+
+- Submitted payroll batches.
+- Total payroll value.
+- Total employees.
+- Gross earnings.
+- Allowances.
+- Deductions.
+- Net payable.
+- Selected PSP.
+- Payroll exceptions.
+- Individual employee breakdown.
+- Approval and rejection actions.
+- Payment authorization.
+
+The finalizing authority must be able to review the actual payroll details before approving.
+
+D. Bursar Interface
+
+Provide an operational dashboard containing:
+
+- Payroll preparation.
+- Employee compensation management.
+- Allowance management.
+- Deduction management.
+- Payroll calculations.
+- Payroll submission.
+- Payment monitoring.
+- Reconciliation.
+- Payroll reports.
+
+E. Teacher/Staff Interface
+
+Provide personal payslip and salary history access with strict employee-level authorization.
+
+All interfaces must follow the existing design system, responsive design conventions and application navigation architecture.
+
+Do not create an unrelated visual system.
+
+---
+
+11. DATABASE AND TENANT ISOLATION
+
+Design and implement F21 persistence using the repository's established database architecture.
+
+Inspect the actual school-instance database strategy before creating migrations.
+
+Implement the required entities using existing naming conventions, including equivalents of:
+
+- School payroll configuration.
+- Payroll governance configuration.
+- Payroll employee profiles.
+- Compensation structures.
+- Salary history.
+- Allowance categories.
+- Employee allowances.
+- Deduction categories.
+- Employee deductions.
+- Payroll periods.
+- Payroll batches.
+- Payroll line items.
+- Payroll approvals.
+- Payroll payment instructions.
+- PSP transaction references.
+- Payment outcomes.
+- Payroll reconciliation records.
+- Payslip records.
+- Payroll audit events.
+- F20 accounting integration events.
+
+These are logical requirements, not instructions to create duplicate tables if equivalent structures already exist.
+
+Enforce school-instance ownership on every relevant record.
+
+Implement:
+
+- Appropriate foreign keys.
+- Tenant-aware queries.
+- Database constraints.
+- Appropriate indexes.
+- Row-level security where applicable.
+- Role-aware access.
+- Safe migrations.
+- Financial record retention.
+- Transactional integrity.
+
+Do not rely solely on frontend filtering to achieve tenant isolation.
+
+Do not store sensitive PSP credentials in F21 tables.
+
+---
+
+12. AUDIT, COMPLIANCE AND FINANCIAL INTEGRITY
+
+Implement comprehensive audit trails for:
+
+- Salary creation and amendments.
+- Allowance creation and amendments.
+- Deduction changes.
+- Payroll calculation.
+- Payroll submission.
+- Payroll approval.
+- Payroll rejection.
+- Payroll finalization.
+- Payment authorization.
+- PSP selection.
+- Payment initiation.
+- Provider responses.
+- Payment retries.
+- Reconciliation.
+- Adjustments and reversals.
+
+Each important event must capture the responsible identity, school instance, action, timestamp, relevant record identifiers and outcome.
+
+Protect sensitive payroll information with appropriate access controls.
+
+Support audit-ready historical payroll reconstruction.
+
+Do not allow finalized financial records to be silently deleted.
+
+---
+
+13. NOTIFICATIONS
+
+Integrate with existing notification infrastructure.
+
+Support notifications for:
+
+- Payroll submission.
+- Pending payroll authorization.
+- Payroll approval.
+- Payroll rejection.
+- Payroll finalization.
+- Payment initiation.
+- Payment success.
+- Payment failure.
+- Payment reconciliation issues.
+- Payslip availability.
+
+Notify the relevant bursar, principal, proprietor or employee according to the action and authorization structure.
+
+Do not expose sensitive salary information through insecure notification channels.
+
+---
+
+14. TESTING AND ACCEPTANCE CRITERIA
+
+Implement automated tests using the existing repository testing conventions.
+
+At minimum, test the following scenarios.
+
+Scenario 1: School with proprietor and bursar
+
+- Bursar prepares payroll.
+- Bursar submits payroll.
+- Proprietor receives authorization task.
+- Proprietor reviews and finalizes payroll.
+- Authorized payment operator initiates payments through the school's selected PSP.
+- PSP outcomes are reconciled.
+
+Scenario 2: School with principal and bursar but no proprietor
+
+- Bursar prepares payroll.
+- Principal reviews and finalizes.
+- Payment is initiated through an authorized PSP.
+- Payment outcomes are reconciled.
+
+Scenario 3: Small school with principal only
+
+- Principal prepares payroll.
+- Principal manages salaries and allowances.
+- Principal calculates payroll.
+- Principal finalizes payroll.
+- Principal authorizes payment.
+- Payment is initiated through the selected PSP.
+- No separate bursar account is required.
+
+Scenario 4: PSP availability
+
+- School has multiple authorized PSPs.
+- F21 displays only eligible providers.
+- School selects its preferred PSP.
+- Payment executes through the selected provider.
+- Provider transaction references are recorded.
+
+Scenario 5: No eligible PSP
+
+- F21 does not invent or simulate a payment provider.
+- Payment initiation is disabled.
+- Authorized users receive a clear explanation.
+- Payroll records remain safely preserved.
+
+Scenario 6: Payment failure
+
+- PSP reports a failed transaction.
+- F21 records the failure.
+- Employee payment remains unpaid.
+- Authorized retry or correction is supported.
+
+Scenario 7: Ambiguous payment response
+
+- PSP request times out.
+- F21 does not automatically initiate another payment.
+- Transaction status is verified before retry.
+
+Scenario 8: Duplicate payment protection
+
+- Repeated requests cannot produce duplicate successful payments for the same payroll obligation.
+
+Scenario 9: Authorization security
+
+- Bursar cannot finalize payroll by default.
+- Unauthorized staff cannot approve payroll.
+- Principal/proprietor authority is checked server-side.
+- Principal-only configuration works correctly.
+
+Scenario 10: Tenant isolation
+
+- One school cannot access another school's payroll.
+- One employee cannot access another employee's payslips.
+- Cross-tenant API requests are rejected.
+
+Scenario 11: F20 accounting integration
+
+- Finalized payroll generates appropriate accounting integration events.
+- Retries do not create duplicate accounting entries.
+- Integration failures are visible and recoverable.
+
+Scenario 12: Independent provisioning
+
+- F21 can be independently provisioned.
+- Required permissions and application entries are registered.
+- Provisioning failures are reported.
+- Feature upgrades preserve historical payroll records.
+
+---
+
+15. IMPLEMENTATION RULES
+
+These instructions are mandatory.
+
+1. Do not build F21 as a standalone application disconnected from Curriculum Server.
+2. Do not create a duplicate HR employee-management system.
+3. Do not recreate F20's general financial-management capabilities.
+4. Do not revive F11 as a school finance feature.
+5. Do not create a new PSP registry independent of the existing school-instance PSP infrastructure.
+6. Do not recreate PSP provisioning functionality inside F21.
+7. Do not create a second IAM or authorization architecture.
+8. Do not bypass the school's configured payment authorization.
+9. Do not expose payment credentials in frontend applications.
+10. Do not treat payment initiation as proof of payment.
+11. Do not silently retry ambiguous payment transactions.
+12. Do not hardcode a single PSP.
+13. Do not hardcode the proprietor as the only finalizing authority.
+14. Do not require a bursar for small schools.
+15. Do not permit the bursar to acquire finalizing authority automatically.
+16. Do not weaken school-instance isolation.
+17. Do not silently discard payroll or accounting records.
+18. Do not introduce fake successful payment responses in production code.
+19. Do not replace existing working architectural components with parallel implementations.
+20. Do not stop after creating frontend screens or database tables.
+
+Preserve existing working functionality across Curriculum Server.
+
+Do not make unrelated architectural changes.
+
+Do not modify unrelated feature implementations unless a specific integration change is necessary for F21. Keep such changes minimal and explain them.
+
+Where an existing component is incomplete, repair or extend it rather than bypassing it.
+
+---
+
+16. IMPLEMENTATION AND DELIVERY REQUIREMENTS
+
+Implement the feature in the repository.
+
+After implementation:
+
+1. Provide the exact list of files created.
+2. Provide the exact list of files modified.
+3. Explain the F21 feature registration and provisioning implementation.
+4. Explain the database changes and migrations.
+5. Explain the new School Bursar role and permission assignments.
+6. Explain the proprietor/principal finalization logic.
+7. Explain the PSP discovery and payment execution integration.
+8. Explain the F20 accounting integration.
+9. Explain the Teacher Suite integration.
+10. Provide automated test results.
+11. Identify any incomplete implementation.
+12. Identify any external provider capability or credential requirement that prevents live payment execution.
+13. Provide the exact remaining production-readiness gaps.
+
+Distinguish clearly between:
+
+- Implemented and tested.
+- Implemented but not yet integration-tested.
+- Configured but awaiting credentials or provider authorization.
+- Not implemented.
+- Blocked by an existing platform dependency.
+
+Do not claim live PSP payment capability merely because a payment API endpoint or interface has been created.
+
+Do not claim independent provisioning is complete unless the feature has been integrated into and verified through the actual provisioning lifecycle.
+
+FINAL DIRECTIVE
+
+Implement F21 as a complete, secure, independently provisionable school payroll and staff compensation management feature of Curriculum Server.
+
+The feature must accommodate both large schools with a dedicated bursar and proprietor/principal authorization, and small schools where the principal independently manages and finalizes payroll.
+
+It must support real payment initiation through the school's existing provisioned and authorized PSP of choice.
+
+It must preserve the separation of responsibilities between F3 HR, F20 School Finance, F21 Payroll Management, Teacher Suite and the existing school-instance payment-provider infrastructure.
+
+Do not merely describe how F21 should be implemented. Inspect the repository, implement it, run the applicable tests and provide evidence of what has actually been completed.

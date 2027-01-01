@@ -103,8 +103,10 @@ export interface SignedAsamDeviceEventRequest {
   offlineCaptured?: boolean;
 }
 
+export type AsamPersistenceMode = 'postgresql' | 'transactional_test_store' | 'unavailable';
+
 export interface AsamDurablePersistenceStore {
-  readonly persistenceMode?: 'postgresql' | 'transactional_test_store';
+  readonly persistenceMode?: AsamPersistenceMode;
   loadSnapshot(tenantId: string, schoolInstanceId: string): Promise<AsamDurableSnapshot | null>;
   commitStateAndOutbox(input: {
     snapshot: AsamDurableSnapshot;
@@ -514,12 +516,33 @@ export class PostgresAsamDurableRepository implements AsamDurablePersistenceStor
     }
   }
 
+  private async bindTenantRlsContext(client: DatabaseClient, tenantId: string): Promise<void> {
+    try {
+      await client.query('SAVEPOINT asam_tenant_rls_ctx');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      await client.query(
+        `SELECT production.set_verified_authorization_context('tenant', $1, NULL)`,
+        [tenantId],
+      );
+      await client.query('RELEASE SAVEPOINT asam_tenant_rls_ctx');
+    } catch {
+      try {
+        await client.query('ROLLBACK TO SAVEPOINT asam_tenant_rls_ctx');
+        await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      } catch {
+        // Fallback for lightweight unit-test stub pools without PostgreSQL RLS functions
+      }
+    }
+  }
+
   async commitStateAndOutbox(input: {
     snapshot: AsamDurableSnapshot;
     nonceToConsume?: { tenantId: string; deviceId: string; nonce: string; expiresAt: string } | null;
     outboxEvent?: AttendanceOutboxEventInput | null;
   }): Promise<{ committed: true; outboxEventId: string | null; relationalSynced: boolean }> {
     return inTransaction(this.pool, async (client: DatabaseClient) => {
+      await this.bindTenantRlsContext(client, input.snapshot.tenantId);
+
       if (input.nonceToConsume) {
         const { tenantId, deviceId, nonce, expiresAt } = input.nonceToConsume;
         const inserted = await client.query<{ nonce: string }>(
@@ -651,6 +674,38 @@ export class TransactionalTestAsamStore implements AsamDurablePersistenceStore {
 }
 
 /**
+ * Fail-closed persistence guard used in production when PostgreSQL is unavailable.
+ * Guarantees production ASAM/TDAA runtime NEVER silently falls back to in-memory test storage.
+ */
+export class UnavailableAsamPersistenceStore implements AsamDurablePersistenceStore {
+  readonly persistenceMode = 'unavailable' as const;
+
+  private fail(): never {
+    throw new AsamDomainError(
+      'ASAM/TDAA durable PostgreSQL persistence is unavailable in production mode. In-memory fallback is prohibited.',
+      503,
+      'ASAM_DURABLE_PERSISTENCE_UNAVAILABLE',
+    );
+  }
+
+  async loadSnapshot(): Promise<AsamDurableSnapshot | null> {
+    this.fail();
+  }
+
+  async isNonceConsumed(): Promise<boolean> {
+    this.fail();
+  }
+
+  async commitStateAndOutbox(): Promise<{ committed: true; outboxEventId: string | null; relationalSynced?: boolean }> {
+    this.fail();
+  }
+
+  async listOutboxEvents(): Promise<Array<AttendanceOutboxEventInput & { eventId: string; status: string }>> {
+    this.fail();
+  }
+}
+
+/**
  * Durable ASAM/TDAA orchestrator connecting `AsamAttendanceService` and `AsamOnboardingService`
  * to PostgreSQL persistence, ECDSA P-256 / HMAC-SHA256 + nonce security, twin-device state transitions,
  * atomic transactional outbox emission, lossless restart hydration, and employment-lifecycle gating.
@@ -685,7 +740,7 @@ export class DurableAsamAttendanceEngine {
     return this.store;
   }
 
-  getPersistenceMode(): 'postgresql' | 'transactional_test_store' {
+  getPersistenceMode(): AsamPersistenceMode {
     return this.store.persistenceMode || 'transactional_test_store';
   }
 

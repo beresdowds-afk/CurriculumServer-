@@ -252,7 +252,10 @@ steps:
         server/tenantDatabaseProvisioner.test.ts \
         server/tenantTokenService.test.ts \
         server/schoolProvisioning.test.ts \
-        src/components/AccountManagementTab.test.tsx
+        server/teachersSuite/*.test.ts \
+        server/remediationAcceptance.test.ts \
+        src/components/AccountManagementTab.test.tsx \
+        src/components/IndependentTeachersSuiteAuthOnFlow.test.tsx
 
       echo "==> 2.5 Build isolated Unified Backend production bundle (zero frontend bundles)"
       rm -rf dist/server.cjs dist/server.cjs.map dist/server-app dist/flow-app

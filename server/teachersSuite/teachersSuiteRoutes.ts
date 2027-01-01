@@ -10,11 +10,12 @@
  *    shared proxies never cache sensitive personal teaching assets.
  */
 
-import { Router, type Request, type Response } from 'express';
+import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { CurriculumIntelligenceResolver } from './curriculumIntelligenceResolver';
 import {
   F0TeacherAccessError,
-  F0TeacherIdentityService
+  F0TeacherIdentityService,
+  type TeacherSuitePaymentVerificationPort
 } from './f0TeacherIdentityService';
 import {
   TeachersSuiteContentError,
@@ -22,25 +23,69 @@ import {
   type F18WhatsAppDispatchPort,
   type TeachersSuiteAiGeneratorPort
 } from './teachersSuiteContentService';
+import type { TeachersSuiteDurableStore } from './teachersSuiteDurableRepository';
+import {
+  SchoolIntegrationError,
+  TeacherSchoolInstanceIntegrationService,
+  type AuthoritativeSchoolInstanceRegistryPort,
+  type SchoolInstanceF18DeliveryPort,
+  type SchoolServiceIdentityVerifierPort,
+  type SiratSchoolAuthorizationBridgePort
+} from './schoolInstanceIntegrationService';
 import { centralLanguageRegistry } from '../curriculum/languageCapabilityRegistry';
-
 import type { CsIamIdentityService } from '../scme/csIamIdentityService';
+import type { AuthorizationMiddleware } from '../authorization/middleware';
+import { createAuthorizedPrincipal } from '../authorization/authorizedPrincipal';
+import { createVerifiedTenantPrincipal } from '../db/tenantContext';
+import {
+  buildTrcnVerificationServiceFromEnv,
+  TrcnAuthoritativeVerificationService,
+  TrcnVerificationError,
+  type TrcnPartnerApiClientPort,
+  type TrcnPartnerApiConfiguration,
+  type TrcnPartnerApiLicenceStatus,
+  type TrcnPublicApiClientPort
+} from './trcnVerificationService';
+import {
+  TrcnPersistenceConflictError,
+  type TrcnDurableRepository
+} from './trcnDurableRepository';
+
+import type { StaffPayrollService } from '../payroll/payrollService';
+import { PERMISSIONS } from '../authorization/permissions';
 
 export interface TeachersSuiteRuntime {
   f0Identity: F0TeacherIdentityService;
   curriculumResolver: CurriculumIntelligenceResolver;
   contentService: TeachersSuiteContentService;
+  schoolIntegration: TeacherSchoolInstanceIntegrationService;
+  trcnVerificationService: TrcnAuthoritativeVerificationService;
+  staffPayrollService?: StaffPayrollService | null;
 }
 
 export function createTeachersSuiteRuntime(options?: {
   signingSecret?: string;
   csIamService?: CsIamIdentityService;
+  durableStore?: TeachersSuiteDurableStore;
+  paymentVerificationPort?: TeacherSuitePaymentVerificationPort;
   aiGeneratorPort?: TeachersSuiteAiGeneratorPort;
   whatsAppDispatchPort?: F18WhatsAppDispatchPort;
+  schoolRegistry?: AuthoritativeSchoolInstanceRegistryPort;
+  siratBridge?: SiratSchoolAuthorizationBridgePort;
+  studentTokenVerifier?: SchoolServiceIdentityVerifierPort;
+  f18DeliveryPort?: SchoolInstanceF18DeliveryPort;
+  trcnVerificationService?: TrcnAuthoritativeVerificationService;
+  trcnRepository?: TrcnDurableRepository | null;
+  trcnConfig?: TrcnPartnerApiConfiguration;
+  trcnPublicClient?: TrcnPublicApiClientPort;
+  trcnPartnerClient?: TrcnPartnerApiClientPort;
+  environment?: string;
 }): TeachersSuiteRuntime {
   const f0Identity = new F0TeacherIdentityService({
     signingSecret: options?.signingSecret,
-    csIamService: options?.csIamService
+    csIamService: options?.csIamService,
+    durableStore: options?.durableStore,
+    paymentVerificationPort: options?.paymentVerificationPort
   });
   const curriculumResolver = new CurriculumIntelligenceResolver();
   const contentService = new TeachersSuiteContentService(
@@ -49,7 +94,41 @@ export function createTeachersSuiteRuntime(options?: {
     options?.aiGeneratorPort,
     options?.whatsAppDispatchPort
   );
-  return { f0Identity, curriculumResolver, contentService };
+  const schoolIntegration = new TeacherSchoolInstanceIntegrationService({
+    f0Identity,
+    contentService,
+    schoolRegistry: options?.schoolRegistry,
+    siratBridge: options?.siratBridge,
+    studentTokenVerifier: options?.studentTokenVerifier,
+    f18DeliveryPort: options?.f18DeliveryPort,
+    durableStore: options?.durableStore
+  });
+  const trcnVerificationService =
+    options?.trcnVerificationService ??
+    (options?.trcnConfig
+      ? new TrcnAuthoritativeVerificationService(
+          options.trcnConfig,
+          options.trcnPartnerClient,
+          undefined,
+          {
+            repository: options.trcnRepository,
+            publicClient: options.trcnPublicClient,
+            environment: options.environment
+          }
+        )
+      : buildTrcnVerificationServiceFromEnv({
+          repository: options?.trcnRepository,
+          publicClient: options?.trcnPublicClient,
+          partnerClient: options?.trcnPartnerClient,
+          environment: options?.environment
+        }));
+  return {
+    f0Identity,
+    curriculumResolver,
+    contentService,
+    schoolIntegration,
+    trcnVerificationService
+  };
 }
 
 const TEACHER_SESSION_COOKIE_NAME = 'cs_f0_ts_session';
@@ -168,6 +247,30 @@ function handleError(res: Response, err: unknown): void {
     });
     return;
   }
+  if (err instanceof SchoolIntegrationError) {
+    res.status(err.httpStatus).json({
+      success: false,
+      code: err.code,
+      error: err.message
+    });
+    return;
+  }
+  if (err instanceof TrcnVerificationError) {
+    res.status(err.httpStatus).json({
+      success: false,
+      code: err.code,
+      error: err.message
+    });
+    return;
+  }
+  if (err instanceof TrcnPersistenceConflictError) {
+    res.status(err.httpStatus).json({
+      success: false,
+      code: err.code,
+      error: err.message
+    });
+    return;
+  }
   const message = err instanceof Error ? err.message : 'Unexpected Teacher Suite error.';
   res.status(500).json({
     success: false,
@@ -176,9 +279,43 @@ function handleError(res: Response, err: unknown): void {
   });
 }
 
-export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router {
+export interface TeachersSuiteRouterOptions {
+  authorizationMiddleware?: Pick<AuthorizationMiddleware, 'requirePlatformPermission'>;
+  requireComplianceReviewer?: (action: 'read' | 'manage') => RequestHandler;
+}
+
+export function createTeachersSuiteRouter(
+  runtime: TeachersSuiteRuntime,
+  routerOptions?: TeachersSuiteRouterOptions
+): Router {
   const router = Router();
-  const { f0Identity, curriculumResolver, contentService } = runtime;
+  const { f0Identity, curriculumResolver, contentService, schoolIntegration, trcnVerificationService } =
+    runtime;
+
+  const buildComplianceReviewerGuard = (action: 'read' | 'manage'): RequestHandler => {
+    if (routerOptions?.requireComplianceReviewer) {
+      return routerOptions.requireComplianceReviewer(action);
+    }
+    if (routerOptions?.authorizationMiddleware) {
+      return routerOptions.authorizationMiddleware.requirePlatformPermission(
+        action === 'read' ? 'platform.iam.read' : 'platform.iam.manage',
+        {
+          resourceType: 'trcn_verification',
+          operation: action === 'read' ? 'trcn_review_queue_read' : 'trcn_review_decision'
+        }
+      );
+    }
+    return (_req, res) => {
+      res.status(503).json({
+        success: false,
+        code: 'TRCN_REVIEW_AUTH_UNAVAILABLE',
+        error: 'Compliance reviewer authorization middleware is not configured.'
+      });
+    };
+  };
+
+  const complianceReadGuard = buildComplianceReviewerGuard('read');
+  const complianceManageGuard = buildComplianceReviewerGuard('manage');
 
   // Never allow caching of authenticated Teacher's Suite API responses
   // and guard cookie-authenticated mutations against cross-site request forgery.
@@ -377,10 +514,10 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
   });
 
   // ---------------------------------------------------------------------------
-  // WORKSPACE, SUBSCRIPTION ACTIVATION, TRCN & SCHOOL AFFILIATIONS
+  // EMAIL OWNERSHIP VERIFICATION (OTP CHALLENGE)
   // ---------------------------------------------------------------------------
 
-  router.post('/teachers-suite/subscriptions/activate', (req, res) => {
+  router.post('/teachers-suite/auth/email-verification/request', (req, res) => {
     try {
       const token = extractSessionToken(req);
       const sessions = f0Identity.listActiveSessions(token);
@@ -388,23 +525,78 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
       if (!ownerCsuid) {
         throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Valid authentication session required.', 401);
       }
-      const { billingCycle, paymentReference, amountPaidNgn, paymentVerified } = req.body || {};
-      const workspace = f0Identity.registerTeacherSuiteWorkspace({ csuid: ownerCsuid });
-      const subscription = f0Identity.activateSubscriptionFromVerifiedPayment({
-        ownerCsuid,
-        billingCycle: billingCycle === 'academic_session_12_months' ? 'academic_session_12_months' : 'term_4_months',
-        paymentReference: String(paymentReference || ''),
-        amountPaidNgn: Number(amountPaidNgn || 0),
-        paymentVerified: Boolean(paymentVerified)
+      const challenge = f0Identity.issueEmailVerificationOtp({ csuid: ownerCsuid });
+      res.status(201).json({
+        success: true,
+        challengeId: challenge.challengeId,
+        email: challenge.email,
+        expiresAt: challenge.expiresAt,
+        deliveryStatus: 'dispatched_out_of_band'
       });
-      const { entitlement } = f0Identity.evaluateSubscriptionEntitlement(ownerCsuid);
-      res.status(201).json({ success: true, workspace, subscription, entitlement });
     } catch (err) {
       handleError(res, err);
     }
   });
 
-  router.get('/teachers-suite/workspace/me', (req, res) => {
+  router.post('/teachers-suite/auth/email-verification/verify', (req, res) => {
+    try {
+      const token = extractSessionToken(req);
+      const sessions = f0Identity.listActiveSessions(token);
+      const ownerCsuid = sessions[0]?.csuid;
+      if (!ownerCsuid) {
+        throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Valid authentication session required.', 401);
+      }
+      const identity = f0Identity.verifyEmailWithOtp({
+        csuid: ownerCsuid,
+        challengeId: String(req.body?.challengeId || ''),
+        otpCode: String(req.body?.otpCode || '')
+      });
+      res.json({ success: true, identity });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // WORKSPACE, SERVER-VERIFIED SUBSCRIPTION ACTIVATION, TRCN & SCHOOL AFFILIATIONS
+  // ---------------------------------------------------------------------------
+
+  router.post('/teachers-suite/subscriptions/activate', async (req, res) => {
+    try {
+      const token = extractSessionToken(req);
+      const sessions = f0Identity.listActiveSessions(token);
+      const ownerCsuid = sessions[0]?.csuid;
+      if (!ownerCsuid) {
+        throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Valid authentication session required.', 401);
+      }
+      // Security Invariant: NEVER trust client-supplied `paymentVerified` or `amountPaidNgn`.
+      // All payment truth is resolved strictly server-side through TeacherSuitePaymentVerificationPort.
+      const { billingCycle, paymentReference } = req.body || {};
+      const workspace = f0Identity.registerTeacherSuiteWorkspace({ csuid: ownerCsuid });
+      const { subscription, paymentVerification, idempotentReplay } =
+        await f0Identity.verifyAndActivateSubscriptionFromProvider({
+          ownerCsuid,
+          billingCycle:
+            billingCycle === 'academic_session_12_months'
+              ? 'academic_session_12_months'
+              : 'term_4_months',
+          paymentReference: String(paymentReference || '')
+        });
+      const { entitlement } = f0Identity.evaluateSubscriptionEntitlement(ownerCsuid);
+      res.status(idempotentReplay ? 200 : 201).json({
+        success: true,
+        workspace,
+        subscription,
+        paymentVerification,
+        idempotentReplay,
+        entitlement
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  router.get('/teachers-suite/workspace/me', async (req, res) => {
     try {
       const token = extractSessionToken(req);
       const probes = readTamperProbes(req);
@@ -414,33 +606,265 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
         requireActiveEntitlement: false,
         allowExpiredReadOnly: true
       });
+      // Hydrate latest durable TRCN verification outcome if available
+      try {
+        const durableTrcn = await trcnVerificationService.getVerificationRecord(ctx.csuid);
+        if (durableTrcn) {
+          const synced = f0Identity.applyAuthoritativeTrcnResult(durableTrcn);
+          ctx.trcnVerification = synced;
+        }
+      } catch {
+        // Non-fatal read hydration: workspace bootstrap must never be blocked by TRCN storage
+      }
       res.json({ success: true, data: ctx });
     } catch (err) {
       handleError(res, err);
     }
   });
 
-  router.post('/teachers-suite/trcn/verify', (req, res) => {
+  const requireAuthenticatedTeacherForTrcn = (req: Request) => {
+    const token = extractSessionToken(req);
+    const sessions = f0Identity.listActiveSessions(token);
+    const ownerCsuid = sessions[0]?.csuid;
+    if (!ownerCsuid) {
+      throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Valid authentication session required.', 401);
+    }
+    const probes = readTamperProbes(req);
+    if (probes.claimedCsuid && probes.claimedCsuid !== ownerCsuid) {
+      throw new F0TeacherAccessError(
+        'F0_IDENTIFIER_TAMPERING_DENIED',
+        'Client-supplied CSUID does not match authenticated teacher session.',
+        403
+      );
+    }
+    const identity = f0Identity.getIdentityByCsuid(ownerCsuid);
+    if (!identity) {
+      throw new F0TeacherAccessError('F0_NOT_FOUND', 'Teacher identity not found.', 404);
+    }
+    return identity;
+  };
+
+  // Authoritative TRCN submission endpoint (derives CSUID strictly from authenticated teacher session)
+  router.post('/teachers-suite/trcn/verify', async (req, res) => {
     try {
-      const token = extractSessionToken(req);
-      const sessions = f0Identity.listActiveSessions(token);
-      const ownerCsuid = sessions[0]?.csuid;
-      if (!ownerCsuid) {
-        throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Valid authentication session required.', 401);
-      }
-      const record = f0Identity.submitTrcnVerification({
+      const identity = requireAuthenticatedTeacherForTrcn(req);
+      const ownerCsuid = identity.csuid;
+      const idempotencyKey =
+        (typeof req.headers['idempotency-key'] === 'string' && req.headers['idempotency-key'].trim()) ||
+        (typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey.trim()) ||
+        undefined;
+
+      const record = await trcnVerificationService.submitAndVerifyRegistration({
         csuid: ownerCsuid,
         trcnRegistrationNumber: String(req.body?.trcnRegistrationNumber || ''),
         qualification: String(req.body?.qualification || 'B.Ed'),
-        issuingState: typeof req.body?.issuingState === 'string' ? req.body.issuingState : null
+        issuingState: typeof req.body?.issuingState === 'string' ? req.body.issuingState : null,
+        teacherFullName: identity.fullName,
+        idempotencyKey,
+        nin: typeof req.body?.nin === 'string' ? req.body.nin : undefined
       });
-      res.status(201).json({ success: true, trcn: record });
+      const synced = f0Identity.applyAuthoritativeTrcnResult(record);
+      res.status(201).json({
+        success: true,
+        trcn: synced,
+        verificationRoute: record.verificationRoute,
+        status: record.status
+      });
     } catch (err) {
       handleError(res, err);
     }
   });
 
-  router.post('/teachers-suite/affiliations/link', (req, res) => {
+  // Authenticated teacher status lookup (reads authoritative durable TRCN status)
+  router.get('/teachers-suite/trcn/status', async (req, res) => {
+    try {
+      const identity = requireAuthenticatedTeacherForTrcn(req);
+      const record = await trcnVerificationService.getVerificationRecord(identity.csuid);
+      const synced = record ? f0Identity.applyAuthoritativeTrcnResult(record) : null;
+      const health = trcnVerificationService.evaluateHealthAndActiveRoute();
+      res.json({
+        success: true,
+        trcn: synced,
+        routeHealth: {
+          activeRoute: health.activeRoute,
+          partnerApiOperational: health.partnerApiOperational,
+          publicApiOperational: health.publicApiOperational
+        }
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // Route A — Authenticated Compliance Reviewer Queue (never accessible to teachers or unauthenticated callers)
+  router.get('/teachers-suite/trcn/reviews/pending', complianceReadGuard, async (req, res) => {
+    try {
+      const rawLimit = Number(req.query?.limit ?? 50);
+      const limit = Number.isFinite(rawLimit) ? rawLimit : 50;
+      const pendingReviews = await trcnVerificationService.listPendingReviews(limit);
+      res.json({
+        success: true,
+        pendingReviews
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // Route A — Authenticated Compliance Reviewer Decision (derives reviewer strictly from req.platformPrincipal)
+  router.post(
+    '/teachers-suite/trcn/reviews/:csuid/decision',
+    complianceManageGuard,
+    async (req, res) => {
+      try {
+        const principal = req.platformPrincipal;
+        if (!principal || !principal.actorId) {
+          res.status(401).json({
+            success: false,
+            code: 'TRCN_REVIEWER_UNAUTHENTICATED',
+            error: 'Authenticated compliance reviewer identity is required.'
+          });
+          return;
+        }
+        const targetCsuid = String(req.params.csuid || '').trim();
+        const teacherIdentity = f0Identity.getIdentityByCsuid(targetCsuid);
+        const record = await trcnVerificationService.recordInterimManualReviewOutcome({
+          csuid: targetCsuid,
+          reviewerActorId: principal.actorId,
+          reviewerEmail: principal.email,
+          teacherEmail: teacherIdentity?.email ?? null,
+          reviewerCorrelationId: principal.correlationId,
+          outcome: req.body?.outcome,
+          registerCheckReference: String(req.body?.registerCheckReference || ''),
+          notes: typeof req.body?.notes === 'string' ? req.body.notes : null,
+          expectedVersion:
+            typeof req.body?.expectedVersion === 'number' ? req.body.expectedVersion : undefined
+        });
+        if (teacherIdentity) {
+          f0Identity.applyAuthoritativeTrcnResult(record);
+        }
+        res.json({
+          success: true,
+          trcn: record
+        });
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
+
+  // Route B — Official TRCN Partner Status Webhook (HMAC-SHA256 whsec_ verification + replay/staleness protection)
+  router.post('/teachers-suite/trcn/webhooks/status', async (req, res) => {
+    try {
+      const rawBodyCandidate = (req as Request & { rawBody?: string | Buffer }).rawBody;
+      const rawPayload =
+        typeof rawBodyCandidate === 'string'
+          ? rawBodyCandidate
+          : Buffer.isBuffer(rawBodyCandidate)
+            ? rawBodyCandidate.toString('utf8')
+            : JSON.stringify(req.body || {});
+      const eventId =
+        (typeof req.headers['x-trcn-event-id'] === 'string' && req.headers['x-trcn-event-id'].trim()) ||
+        String(req.body?.eventId || '');
+      const eventTimestampIso =
+        (typeof req.headers['x-trcn-timestamp'] === 'string' && req.headers['x-trcn-timestamp'].trim()) ||
+        String(req.body?.eventTimestampIso || '');
+      const webhookSignatureHex =
+        (typeof req.headers['x-trcn-signature'] === 'string' && req.headers['x-trcn-signature'].trim()) ||
+        String(req.body?.webhookSignatureHex || '');
+
+      const result = await trcnVerificationService.handlePartnerStatusWebhook({
+        eventId,
+        registrationNumber: String(req.body?.registrationNumber || ''),
+        newLicenceStatus: req.body?.newLicenceStatus as TrcnPartnerApiLicenceStatus,
+        eventTimestampIso,
+        rawPayload,
+        webhookSignatureHex,
+        licenceExpiresAt:
+          typeof req.body?.licenceExpiresAt === 'string' ? req.body.licenceExpiresAt : null
+      });
+      if (result.record && f0Identity.getIdentityByCsuid(result.record.csuid)) {
+        f0Identity.applyAuthoritativeTrcnResult(result.record);
+      }
+      res.json({
+        success: true,
+        duplicate: result.duplicate,
+        outcomeStatus: result.outcomeStatus,
+        trcn: result.record
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // Authoritative school-instance discovery (never accepts browser-invented schools)
+  router.get('/teachers-suite/schools/discover', async (req, res) => {
+    try {
+      const token = extractSessionToken(req);
+      const sessions = f0Identity.listActiveSessions(token);
+      if (!sessions[0]?.csuid) {
+        throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Valid authentication session required.', 401);
+      }
+      const school = await schoolIntegration.discoverAuthoritativeSchoolInstance({
+        schoolLookupCode:
+          typeof req.query.schoolLookupCode === 'string' ? req.query.schoolLookupCode : null,
+        applicationInstanceId:
+          typeof req.query.applicationInstanceId === 'string'
+            ? req.query.applicationInstanceId
+            : null,
+        domain: typeof req.query.domain === 'string' ? req.query.domain : null
+      });
+      res.json({
+        success: true,
+        school: {
+          applicationInstanceId: school.applicationInstanceId,
+          schoolName: school.schoolName,
+          domain: school.domain,
+          status: school.status,
+          f0FoundationVerified: school.f0FoundationVerified,
+          f18Provisioned: school.f18Provisioned,
+          f18Status: school.f18Status
+        }
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  router.post('/teachers-suite/affiliations/link', async (req, res) => {
+    try {
+      const token = extractSessionToken(req);
+      // Security Invariant: NEVER trust browser-supplied tenantId, schoolId, schoolName, or roleInSchool.
+      // Resolve school exclusively through authoritative school registry + SIRAT authorization bridge.
+      const result = await schoolIntegration.verifyAndLinkSchoolAffiliation(token, {
+        schoolLookupCode:
+          typeof req.body?.schoolLookupCode === 'string' ? req.body.schoolLookupCode : null,
+        applicationInstanceId:
+          typeof req.body?.applicationInstanceId === 'string'
+            ? req.body.applicationInstanceId
+            : null,
+        domain: typeof req.body?.domain === 'string' ? req.body.domain : null,
+        invitationCode:
+          typeof req.body?.invitationCode === 'string' ? req.body.invitationCode : null,
+        teacherConsented: req.body?.teacherConsented === true
+      });
+      res.status(201).json({
+        success: true,
+        affiliation: result.affiliation,
+        school: {
+          applicationInstanceId: result.school.applicationInstanceId,
+          schoolName: result.school.schoolName,
+          domain: result.school.domain,
+          f18Provisioned: result.school.f18Provisioned,
+          f18Status: result.school.f18Status
+        }
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  router.post('/teachers-suite/affiliations/revoke', async (req, res) => {
     try {
       const token = extractSessionToken(req);
       const sessions = f0Identity.listActiveSessions(token);
@@ -448,34 +872,15 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
       if (!ownerCsuid) {
         throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Valid authentication session required.', 401);
       }
-      const affiliation = f0Identity.linkSchoolAffiliation({
+      const result = await schoolIntegration.revokeSchoolAffiliationIsolated({
         csuid: ownerCsuid,
         tenantId: String(req.body?.tenantId || ''),
         schoolId: String(req.body?.schoolId || ''),
-        schoolName: String(req.body?.schoolName || ''),
         applicationInstanceId: String(req.body?.applicationInstanceId || ''),
-        roleInSchool: typeof req.body?.roleInSchool === 'string' ? req.body.roleInSchool : 'teacher'
+        reason: String(req.body?.reason || 'Revoked by teacher'),
+        sessionTokenForWithdrawal: token
       });
-      res.status(201).json({ success: true, affiliation });
-    } catch (err) {
-      handleError(res, err);
-    }
-  });
-
-  router.post('/teachers-suite/affiliations/revoke', (req, res) => {
-    try {
-      const token = extractSessionToken(req);
-      const sessions = f0Identity.listActiveSessions(token);
-      const ownerCsuid = sessions[0]?.csuid;
-      if (!ownerCsuid) {
-        throw new F0TeacherAccessError('F0_SESSION_INVALID', 'Valid authentication session required.', 401);
-      }
-      const affiliation = f0Identity.revokeSchoolAffiliation(
-        ownerCsuid,
-        String(req.body?.tenantId || ''),
-        String(req.body?.applicationInstanceId || '')
-      );
-      res.json({ success: true, affiliation });
+      res.json({ success: true, ...result });
     } catch (err) {
       handleError(res, err);
     }
@@ -727,11 +1132,24 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
     }
   });
 
-  router.post('/teachers-suite/f18/publications', (req, res) => {
+  router.post('/teachers-suite/f18/publications', async (req, res) => {
     try {
       const token = extractSessionToken(req);
-      const publication = contentService.publishF16ToF18(token, req.body || {});
-      res.status(201).json({ success: true, publication });
+      const receipt = await schoolIntegration.publishF18ToProvisionedSchool(token, {
+        lectureNoteId: String(req.body?.lectureNoteId || ''),
+        applicationInstanceId: String(req.body?.applicationInstanceId || ''),
+        academicSession: String(req.body?.academicSession || ''),
+        term: String(req.body?.term || ''),
+        classGrade: typeof req.body?.classGrade === 'string' ? req.body.classGrade : undefined,
+        classId: typeof req.body?.classId === 'string' ? req.body.classId : null,
+        subjectId: typeof req.body?.subjectId === 'string' ? req.body.subjectId : null,
+        authorizedRecipientScope: req.body?.authorizedRecipientScope,
+        authorizedStudentIds: Array.isArray(req.body?.authorizedStudentIds)
+          ? req.body.authorizedStudentIds
+          : undefined,
+        expiresAt: typeof req.body?.expiresAt === 'string' ? req.body.expiresAt : null
+      });
+      res.status(201).json({ success: true, ...receipt });
     } catch (err) {
       handleError(res, err);
     }
@@ -764,47 +1182,157 @@ export function createTeachersSuiteRouter(runtime: TeachersSuiteRuntime): Router
     }
   });
 
-  // Student-facing Curriculum Flow F18 Library endpoints (strict tenant + school + class + session isolation)
-  router.get('/f18/student/library', (req, res) => {
+  // Student-facing Curriculum Flow F18 Library endpoints
+  // Security Invariant: NEVER accept raw unauthenticated query params or headers (studentId/tenantId/schoolId).
+  // Strictly requires a cryptographically verified school-mediated Bearer token via TeacherSchoolInstanceIntegrationService.
+  router.get('/f18/student/library', async (req, res) => {
     try {
-      const studentId = String(req.query.studentId || req.headers['x-student-id'] || '').trim();
-      const tenantId = String(req.query.tenantId || req.headers['x-tenant-id'] || '').trim();
-      const schoolId = String(req.query.schoolId || req.headers['x-school-id'] || '').trim();
-      const classGrade = String(req.query.classGrade || '').trim();
-      const academicSession = String(req.query.academicSession || '').trim();
-      if (!studentId || !tenantId || !schoolId || !classGrade || !academicSession) {
-        res.status(400).json({
-          success: false,
-          code: 'F18_STUDENT_CONTEXT_REQUIRED',
-          error: 'studentId, tenantId, schoolId, classGrade, and academicSession are required.'
-        });
-        return;
-      }
-      const publications = contentService.listStudentLibraryF18({
-        studentId,
-        tenantId,
-        schoolId,
-        classGrade,
-        academicSession
-      });
+      const auth = req.headers.authorization;
+      const bearerToken =
+        typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')
+          ? auth.slice(7).trim()
+          : '';
+      const publications = await schoolIntegration.listAuthorizedStudentLibrary(bearerToken);
       res.json({ success: true, publications });
     } catch (err) {
       handleError(res, err);
     }
   });
 
-  router.get('/f18/student/publications/:publicationId', (req, res) => {
+  router.get('/f18/student/publications/:publicationId', async (req, res) => {
     try {
-      const studentId = String(req.query.studentId || req.headers['x-student-id'] || '').trim();
-      const tenantId = String(req.query.tenantId || req.headers['x-tenant-id'] || '').trim();
-      const schoolId = String(req.query.schoolId || req.headers['x-school-id'] || '').trim();
-      const classGrade = String(req.query.classGrade || '').trim();
-      const academicSession = String(req.query.academicSession || '').trim();
-      const publication = contentService.getStudentPublicationF18(
-        { studentId, tenantId, schoolId, classGrade, academicSession },
+      const auth = req.headers.authorization;
+      const bearerToken =
+        typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')
+          ? auth.slice(7).trim()
+          : '';
+      const publication = await schoolIntegration.getAuthorizedStudentPublication(
+        bearerToken,
         req.params.publicationId
       );
       res.json({ success: true, publication });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // F21 Teacher & Staff Self-Service Payslips (Strictly Owner-Scoped via CSUID & Active School Affiliation)
+  // Security Invariant: Teacher Suite NEVER becomes a payroll administration system.
+  // Authenticated teacher may ONLY read their own payslips & salary history across active affiliated schools.
+  router.get('/teachers-suite/payroll/me/payslips', async (req, res) => {
+    try {
+      const owner = requireAuthenticatedTeacherForTrcn(req);
+      const requestedTargetEmployeeId =
+        typeof req.query.employeeId === 'string' ? req.query.employeeId : null;
+      const requestedSchoolId =
+        typeof req.query.schoolId === 'string' ? req.query.schoolId : null;
+
+      const affiliations = f0Identity.listSchoolAffiliations(owner.csuid);
+      const activeAffiliations = affiliations.filter(a => a.status === 'active');
+
+      if (
+        requestedSchoolId &&
+        !activeAffiliations.some(
+          a =>
+            a.schoolId === requestedSchoolId ||
+            a.applicationInstanceId === requestedSchoolId ||
+            a.tenantId === requestedSchoolId
+        )
+      ) {
+        res.status(403).json({
+          success: false,
+          code: 'SCHOOL_AFFILIATION_REQUIRED',
+          error: 'No verified active employment affiliation found for the requested school.'
+        });
+        return;
+      }
+
+      const payrollSvc = runtime.staffPayrollService ?? null;
+      if (!payrollSvc) {
+        res.json({
+          success: true,
+          ownerCsuid: owner.csuid,
+          affiliationsCount: activeAffiliations.length,
+          payslips: [],
+          salaryHistory: [],
+          allowances: [],
+          notice: 'No school payroll service is currently attached to this Teacher Suite instance.'
+        });
+        return;
+      }
+
+      const allPayslips: unknown[] = [];
+      const allSalaryHistory: unknown[] = [];
+      const allAllowances: unknown[] = [];
+
+      for (const aff of activeAffiliations) {
+        const targetSchoolId = aff.schoolId || aff.applicationInstanceId;
+        if (
+          requestedSchoolId &&
+          targetSchoolId !== requestedSchoolId &&
+          aff.applicationInstanceId !== requestedSchoolId &&
+          aff.tenantId !== requestedSchoolId
+        ) {
+          continue;
+        }
+        const nowSec = Math.floor(Date.now() / 1000);
+        const tenantPrincipal = createVerifiedTenantPrincipal({
+          valid: true,
+          context: {
+            tenantId: aff.tenantId,
+            appId: 'app_curriculum_flow',
+            schoolName: aff.schoolName,
+            subscriptionTier: 'standard',
+            status: 'ACTIVE',
+            databaseName: 'school_tenant_db',
+            storageNamespace: `tenants/${aff.tenantId}`,
+            issuer: 'teachers-suite-f0-session-verified',
+            audience: 'school_payroll_self_service',
+            role: 'teacher',
+            issuedAt: nowSec,
+            expiresAt: nowSec + 120,
+            tokenSignature: 'session-verified',
+            permissions: [PERMISSIONS.payrollSelfRead],
+            userId: owner.csuid,
+            applicationInstanceId: aff.applicationInstanceId
+          }
+        });
+        const selfActor = createAuthorizedPrincipal({
+          tenant: tenantPrincipal,
+          userId: owner.csuid,
+          sessionId: `ts-self-${owner.csuid}`,
+          grants: [
+            {
+              roleCode: 'teacher',
+              permissions: [PERMISSIONS.payrollSelfRead],
+              scopes: []
+            }
+          ]
+        });
+        const result = await payrollSvc.getMyPayslipsAndCompensation(
+          tenantPrincipal,
+          selfActor,
+          {
+            schoolId: targetSchoolId,
+            csuid: owner.csuid,
+            requestedTargetEmployeeId
+          }
+        );
+        for (const ps of result.payslips) {
+          allPayslips.push({ ...ps, schoolName: aff.schoolName });
+        }
+        allSalaryHistory.push(...result.salaryHistory);
+        allAllowances.push(...result.allowances);
+      }
+
+      res.json({
+        success: true,
+        ownerCsuid: owner.csuid,
+        affiliationsCount: activeAffiliations.length,
+        payslips: allPayslips,
+        salaryHistory: allSalaryHistory,
+        allowances: allAllowances
+      });
     } catch (err) {
       handleError(res, err);
     }
