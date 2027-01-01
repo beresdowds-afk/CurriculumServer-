@@ -2079,13 +2079,23 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/hr/communications/logs',
           '/hr/reports',
           '/hr/audit',
-          '/hr/separations/applications'
+          '/hr/separations/applications',
+          '/asam/persistence-status',
+          '/asam/readiness',
+          '/asam/policy',
+          '/asam/campuses',
+          '/asam/staff',
+          '/asam/devices',
+          '/asam/pairings',
+          '/asam/records',
+          '/asam/commissioning',
+          '/asam/audit-logs'
         )
       },
       { method: 'GET', path: new RegExp(`^/hr/documents/${uuid}/download$`, 'i') },
       { method: 'PATCH', path: exact('/hr/config') },
       { method: 'PATCH', path: new RegExp(`^/hr/vacancies/${uuid}/status$`, 'i') },
-      { method: 'PUT', path: exact('/hr/communications/channels') },
+      { method: 'PUT', path: exact('/hr/communications/channels', '/asam/policy') },
       {
         method: 'POST',
         path: exact(
@@ -2104,7 +2114,18 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/hr/separations/applications',
           '/hr/assignments',
           '/hr/communications/send',
-          '/hr/communications/retry'
+          '/hr/communications/retry',
+          '/asam/campuses',
+          '/asam/staff',
+          '/asam/devices',
+          '/asam/pairings',
+          '/asam/onboarding/employment-bindings',
+          '/asam/onboarding/otp/request',
+          '/asam/onboarding/otp/verify',
+          '/asam/onboarding/mobile-device/register',
+          '/asam/onboarding/location-consent',
+          '/asam/onboarding/location-readiness',
+          '/asam/commissioning/step'
         )
       },
       { method: 'POST', path: new RegExp(`^/hr/documents/${uuid}/rescan$`, 'i') },
@@ -2113,8 +2134,8 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       { method: 'POST', path: new RegExp(`^/hr/offers/${uuid}/onboard$`, 'i') },
       { method: 'POST', path: new RegExp(`^/hr/separations/applications/${uuid}/(?:clearance|principal-decision)$`, 'i') }
     ],
-    requiredRepositories: ['HrManagementService', 'HrCommunicationService', 'AuthorizationRepository'],
-    requiredMigrations: [8, 9, 10, 34, 47, 52, 53, 86, 107],
+    requiredRepositories: ['HrManagementService', 'HrCommunicationService', 'AuthorizationRepository', 'PostgresAsamDurableRepository'],
+    requiredMigrations: [8, 9, 10, 31, 34, 39, 47, 52, 53, 86, 102, 107, 108, 114],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'school_local_hr_rbac_and_zero_central_iam_access',

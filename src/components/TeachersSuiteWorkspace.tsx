@@ -28,6 +28,7 @@ import {
   type EnglishVoiceInputController,
   type VoiceInputStatus
 } from '../utils/englishVoiceInput';
+import { getTrcnSubmissionNotice, TrcnStatusCard } from './TrcnStatusCard';
 import type {
   CmagEcdDeliveryFormat,
   CmagEcdDistributionRecord,
@@ -52,8 +53,9 @@ import {
 } from '../services/teachersSuiteClient';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PWAInstallButton } from './PWAInstallButton';
+import { TeacherPayslipsPanel } from './TeacherPayslipsPanel';
 
-type WorkspaceSection = 'overview' | 'lesson_notes' | 'f16' | 'f17' | 'library_f18' | 'account';
+type WorkspaceSection = 'overview' | 'lesson_notes' | 'f16' | 'f17' | 'library_f18' | 'payslips' | 'account';
 
 interface TeachersSuiteWorkspaceProps {
   initialBootstrap?: TeachersSuiteWorkspaceBootstrap | null;
@@ -156,6 +158,8 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
     qualification: 'B.Ed Mathematics',
     issuingState: 'Lagos'
   });
+  const [trcnSubmitting, setTrcnSubmitting] = useState(false);
+  const [trcnRefreshing, setTrcnRefreshing] = useState(false);
 
   const [affForm, setAffForm] = useState({
     tenantId: 'tenant-greenfield',
@@ -398,12 +402,9 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
     setErrorMsg(null);
     try {
       const chosenPlan = plans.find(p => p.billingCycle === selectedCycle);
-      const amount = chosenPlan?.amountNgn ?? (selectedCycle === 'academic_session_12_months' ? 35000 : 13000);
       await teachersSuiteClient.activateSubscription({
         billingCycle: selectedCycle,
-        paymentReference: paymentRef.trim() || `PAY-TS-${Date.now()}`,
-        amountPaidNgn: amount,
-        paymentVerified: true
+        paymentReference: paymentRef.trim() || `PAY-TS-${Date.now()}`
       });
       await loadWorkspaceData();
       flashNotice(`Individual subscription activated (${chosenPlan?.displayName || selectedCycle}).`);
@@ -847,6 +848,7 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
     { id: 'f16', label: 'F16 Lecture Notes', shortLabel: 'F16 Notes', icon: BookOpen },
     { id: 'f17', label: 'F17 Teaching Guide', shortLabel: 'F17 Guide', icon: GraduationCap },
     { id: 'library_f18', label: 'PDF Library & F18', shortLabel: 'F18 & PDF', icon: Send },
+    { id: 'payslips', label: 'My Payslips', shortLabel: 'Payslips', icon: FileText },
     { id: 'account', label: 'Account & Security', shortLabel: 'Security', icon: KeyRound }
   ];
 
@@ -1973,6 +1975,11 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
             </div>
           )}
 
+          {/* PERSONAL PAYSLIPS & COMPENSATION (F21 SELF-ONLY VIEW) */}
+          {section === 'payslips' && (
+            <TeacherPayslipsPanel sessionToken={getStoredSessionToken()} />
+          )}
+
           {/* ACCOUNT, TRCN, SCHOOL AFFILIATIONS & SESSION SECURITY */}
           {section === 'account' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1984,52 +1991,49 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
                   TRCN verifies professional teacher status only. It never authenticates login or grants access to a
                   Teacher&apos;s Suite workspace.
                 </p>
-                {bootstrap.trcnVerification ? (
-                  <div className="p-3.5 rounded-lg bg-teal-50 border border-teal-200 text-xs text-teal-950 space-y-1">
-                    <div className="font-semibold">
-                      Verified TRCN: {bootstrap.trcnVerification.trcnRegistrationNumber}
-                    </div>
-                    <div>
-                      Qualification: {bootstrap.trcnVerification.qualification} &middot; State:{' '}
-                      {bootstrap.trcnVerification.issuingState || 'Nigeria'}
-                    </div>
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={e => {
-                      e.preventDefault();
-                      void teachersSuiteClient
-                        .verifyTrcn(trcnForm)
-                        .then(() => loadWorkspaceData())
-                        .then(() => flashNotice('TRCN professional credential verified.'))
-                        .catch(err => setErrorMsg(err instanceof Error ? err.message : 'TRCN verification failed.'));
-                    }}
-                    className="space-y-3"
-                  >
-                    <input
-                      type="text"
-                      required
-                      placeholder="TRCN Registration Number (e.g. TRCN-LA-2026-441)"
-                      value={trcnForm.trcnRegistrationNumber}
-                      onChange={e => setTrcnForm(p => ({ ...p, trcnRegistrationNumber: e.target.value }))}
-                      className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
-                    />
-                    <input
-                      type="text"
-                      required
-                      placeholder="Qualification (e.g. B.Ed / NCE)"
-                      value={trcnForm.qualification}
-                      onChange={e => setTrcnForm(p => ({ ...p, qualification: e.target.value }))}
-                      className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
-                    />
-                    <button
-                      type="submit"
-                      className="w-full min-h-[40px] rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
-                    >
-                      Verify TRCN Credential
-                    </button>
-                  </form>
-                )}
+                <TrcnStatusCard
+                  record={bootstrap.trcnVerification}
+                  formState={trcnForm}
+                  submitting={trcnSubmitting}
+                  refreshing={trcnRefreshing}
+                  onChangeForm={setTrcnForm}
+                  onSubmit={() => {
+                    setTrcnSubmitting(true);
+                    setErrorMsg(null);
+                    void teachersSuiteClient
+                      .verifyTrcn(trcnForm)
+                      .then(async savedTrcn => {
+                        await loadWorkspaceData();
+                        flashNotice(getTrcnSubmissionNotice(savedTrcn));
+                      })
+                      .catch(err =>
+                        setErrorMsg(
+                          err instanceof Error ? err.message : 'TRCN submission failed.'
+                        )
+                      )
+                      .finally(() => setTrcnSubmitting(false));
+                  }}
+                  onRefreshStatus={() => {
+                    setTrcnRefreshing(true);
+                    setErrorMsg(null);
+                    void teachersSuiteClient
+                      .getTrcnStatus()
+                      .then(async res => {
+                        await loadWorkspaceData();
+                        if (res.trcn) {
+                          flashNotice(getTrcnSubmissionNotice(res.trcn));
+                        } else {
+                          flashNotice('No TRCN submission recorded yet.');
+                        }
+                      })
+                      .catch(err =>
+                        setErrorMsg(
+                          err instanceof Error ? err.message : 'Could not refresh TRCN status.'
+                        )
+                      )
+                      .finally(() => setTrcnRefreshing(false));
+                  }}
+                />
 
                 <hr className="border-slate-200" />
                 <h3 className="text-sm font-semibold text-slate-900">School Affiliations (Independent of Ownership)</h3>
@@ -2070,7 +2074,10 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
                   type="button"
                   onClick={() =>
                     void teachersSuiteClient
-                      .linkSchoolAffiliation(affForm)
+                      .linkSchoolAffiliation({
+                        applicationInstanceId: affForm.applicationInstanceId,
+                        teacherConsented: true
+                      })
                       .then(() => loadWorkspaceData())
                       .then(() => flashNotice(`Linked affiliation to ${affForm.schoolName}.`))
                       .catch(err => setErrorMsg(err instanceof Error ? err.message : 'Failed to link affiliation.'))

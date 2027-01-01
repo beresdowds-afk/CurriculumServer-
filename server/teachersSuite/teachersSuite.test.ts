@@ -600,9 +600,43 @@ test('End-to-end F16, F17, PDF, F18 publication, strict student isolation, withd
 // EXPRESS HTTP ROUTE END-TO-END CHECK
 // =============================================================================
 
-test('Express HTTP router enforces Cache-Control: no-store, F0 tampering block, and end-to-end F16 flow', async () => {
+test('Express HTTP router enforces Cache-Control: no-store, server-side payment verification, F0 tampering block, authenticated student F18 boundary, and end-to-end F16 flow', async () => {
   const runtime = createTeachersSuiteRuntime({
-    signingSecret: 'http-router-test-signing-secret-32-chars-minimum'
+    signingSecret: 'http-router-test-signing-secret-32-chars-minimum',
+    paymentVerificationPort: {
+      async verifyPaymentTransaction({ paymentReference, expectedPayerCsuid, expectedPlanCode }) {
+        if (paymentReference !== 'PAY-HTTP-001') {
+          return {
+            verified: false,
+            provider: 'paystack',
+            paymentReference,
+            providerTransactionId: 'ps_tx_failed',
+            status: 'failed',
+            amountPaidNgn: 0,
+            currency: 'NGN',
+            productCode: 'TEACHERS_SUITE_INDIVIDUAL',
+            planCode: expectedPlanCode,
+            payerCsuid: expectedPayerCsuid,
+            payerEmail: 'http.teacher@teachers.ng',
+            verifiedAt: new Date().toISOString()
+          };
+        }
+        return {
+          verified: true,
+          provider: 'paystack',
+          paymentReference,
+          providerTransactionId: 'ps_tx_http_001',
+          status: 'succeeded',
+          amountPaidNgn: 13000,
+          currency: 'NGN',
+          productCode: 'TEACHERS_SUITE_INDIVIDUAL',
+          planCode: 'TEACHERS_SUITE_TERM',
+          payerCsuid: expectedPayerCsuid,
+          payerEmail: 'http.teacher@teachers.ng',
+          verifiedAt: new Date().toISOString()
+        };
+      }
+    }
   });
   const app = express();
   app.use(express.json());
@@ -635,7 +669,7 @@ test('Express HTTP router enforces Cache-Control: no-store, F0 tampering block, 
     });
     assert.equal(unsubRes.status, 402);
 
-    // Activate subscription
+    // Activate subscription via server-side payment verification (client paymentVerified/amountPaidNgn ignored)
     const actRes = await fetch(`${baseUrl}/api/v1/teachers-suite/subscriptions/activate`, {
       method: 'POST',
       headers: {
@@ -644,9 +678,7 @@ test('Express HTTP router enforces Cache-Control: no-store, F0 tampering block, 
       },
       body: JSON.stringify({
         billingCycle: 'term_4_months',
-        paymentReference: 'PAY-HTTP-001',
-        amountPaidNgn: 13000,
-        paymentVerified: true
+        paymentReference: 'PAY-HTTP-001'
       })
     });
     assert.equal(actRes.status, 201);
@@ -657,6 +689,12 @@ test('Express HTTP router enforces Cache-Control: no-store, F0 tampering block, 
       { headers: { Authorization: `Bearer ${regJson.sessionToken}` } }
     );
     assert.equal(tamperRes.status, 403);
+
+    // Unauthenticated raw query-param student F18 access is rejected with 401
+    const unauthStudentRes = await fetch(
+      `${baseUrl}/api/v1/f18/student/library?studentId=stu-001&tenantId=t1&schoolId=s1&classGrade=Primary%205&academicSession=2025/2026`
+    );
+    assert.equal(unauthStudentRes.status, 401);
 
     // Legitimate F16 generation returns 201
     const genRes = await fetch(`${baseUrl}/api/v1/teachers-suite/f16/generate`, {

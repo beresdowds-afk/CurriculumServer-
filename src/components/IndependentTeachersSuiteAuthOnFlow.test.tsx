@@ -177,9 +177,44 @@ test('2. IndependentTeachersSuiteAuthPage enforces personal educator account sep
   assert.match(clientSrc, /'X-Requested-With':\s*'XMLHttpRequest'/);
 });
 
-test('3. Teachers Suite Auth API enforces HttpOnly SameSite=None Partitioned cookies, CSRF protection, TRCN rejection, and recovery session revocation', async () => {
+test('3. Teachers Suite Auth API enforces HttpOnly SameSite=None Partitioned cookies, CSRF protection, server-side payment verification, TRCN rejection, and recovery session revocation', async () => {
+  let registeredCsuid = '';
   const runtime = createTeachersSuiteRuntime({
-    signingSecret: 'flow-independent-teachers-suite-auth-test-secret-32chars'
+    signingSecret: 'flow-independent-teachers-suite-auth-test-secret-32chars',
+    paymentVerificationPort: {
+      async verifyPaymentTransaction({ paymentReference, expectedPayerCsuid, expectedPlanCode }) {
+        if (paymentReference !== 'PAY-FLOW-INDEP-001') {
+          return {
+            verified: false,
+            provider: 'paystack',
+            paymentReference,
+            providerTransactionId: 'ps_tx_failed',
+            status: 'failed',
+            amountPaidNgn: 0,
+            currency: 'NGN',
+            productCode: 'TEACHERS_SUITE_INDIVIDUAL',
+            planCode: expectedPlanCode,
+            payerCsuid: expectedPayerCsuid || registeredCsuid,
+            payerEmail: 'independent.educator@teachers.ng',
+            verifiedAt: new Date().toISOString()
+          };
+        }
+        return {
+          verified: true,
+          provider: 'paystack',
+          paymentReference,
+          providerTransactionId: 'ps_tx_flow_indep_001',
+          status: 'succeeded',
+          amountPaidNgn: 13000,
+          currency: 'NGN',
+          productCode: 'TEACHERS_SUITE_INDIVIDUAL',
+          planCode: 'TEACHERS_SUITE_TERM',
+          payerCsuid: expectedPayerCsuid || registeredCsuid,
+          payerEmail: 'independent.educator@teachers.ng',
+          verifiedAt: new Date().toISOString()
+        };
+      }
+    }
   });
   const app = express();
   app.use(express.json());
@@ -206,6 +241,9 @@ test('3. Teachers Suite Auth API enforces HttpOnly SameSite=None Partitioned coo
       })
     });
     assert.equal(regRes.status, 201);
+    const regJson = (await regRes.json()) as { identity: { csuid: string; emailVerified?: boolean } };
+    registeredCsuid = regJson.identity.csuid;
+    assert.equal(regJson.identity.emailVerified, false);
     const setCookie = regRes.headers.get('set-cookie') || '';
     assert.match(setCookie, /cs_f0_ts_session=/);
     assert.match(setCookie, /HttpOnly/i);
@@ -225,16 +263,31 @@ test('3. Teachers Suite Auth API enforces HttpOnly SameSite=None Partitioned coo
       },
       body: JSON.stringify({
         billingCycle: 'term_4_months',
-        paymentReference: 'PAY-CSRF-TEST',
-        amountPaidNgn: 13000,
-        paymentVerified: true
+        paymentReference: 'PAY-CSRF-TEST'
       })
     });
     assert.equal(csrfBlockedRes.status, 403);
     const csrfJson = (await csrfBlockedRes.json()) as { code: string };
     assert.equal(csrfJson.code, 'F0_CSRF_CHECK_FAILED');
 
-    // 3. Cookie-authenticated mutation WITH X-Requested-With succeeds
+    // 2b. Client-asserted paymentVerified: true for an unverified reference fails closed (402)
+    const spoofedPayRes = await fetch(`${baseUrl}/api/v1/teachers-suite/subscriptions/activate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookiePair,
+        'X-Requested-With': 'XMLHttpRequest'
+      },
+      body: JSON.stringify({
+        billingCycle: 'term_4_months',
+        paymentReference: 'PAY-FORGED-CLIENT-CLAIM',
+        amountPaidNgn: 13000,
+        paymentVerified: true
+      })
+    });
+    assert.equal(spoofedPayRes.status, 402);
+
+    // 3. Cookie-authenticated mutation WITH X-Requested-With and server-verified payment reference succeeds
     const activateRes = await fetch(`${baseUrl}/api/v1/teachers-suite/subscriptions/activate`, {
       method: 'POST',
       headers: {
@@ -244,9 +297,7 @@ test('3. Teachers Suite Auth API enforces HttpOnly SameSite=None Partitioned coo
       },
       body: JSON.stringify({
         billingCycle: 'term_4_months',
-        paymentReference: 'PAY-FLOW-INDEP-001',
-        amountPaidNgn: 13000,
-        paymentVerified: true
+        paymentReference: 'PAY-FLOW-INDEP-001'
       })
     });
     assert.equal(activateRes.status, 201);

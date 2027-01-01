@@ -9,6 +9,7 @@ interface StudentF18LectureNotesLibraryProps {
   schoolId: string;
   classGrade: string;
   academicSession?: string;
+  schoolStudentSessionToken?: string;
 }
 
 export const StudentF18LectureNotesLibrary: React.FC<StudentF18LectureNotesLibraryProps> = ({
@@ -16,7 +17,8 @@ export const StudentF18LectureNotesLibrary: React.FC<StudentF18LectureNotesLibra
   tenantId,
   schoolId,
   classGrade,
-  academicSession = '2025/2026'
+  academicSession = '2025/2026',
+  schoolStudentSessionToken
 }) => {
   const [publications, setPublications] = useState<F18StudentPublicationRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -39,11 +41,7 @@ export const StudentF18LectureNotesLibrary: React.FC<StudentF18LectureNotesLibra
     setLoading(true);
     try {
       const items = await teachersSuiteClient.listStudentLibraryF18({
-        studentId,
-        tenantId,
-        schoolId,
-        classGrade,
-        academicSession
+        schoolStudentSessionToken
       });
       setPublications(items);
       if (items.length > 0 && !selectedId) {
@@ -58,7 +56,7 @@ export const StudentF18LectureNotesLibrary: React.FC<StudentF18LectureNotesLibra
 
   useEffect(() => {
     void loadLibrary();
-  }, [studentId, tenantId, schoolId, classGrade, academicSession]);
+  }, [studentId, tenantId, schoolId, classGrade, academicSession, schoolStudentSessionToken]);
 
   const handleRegisterDestination = async (e: React.FormEvent) => {
     e.preventDefault();

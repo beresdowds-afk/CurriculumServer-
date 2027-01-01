@@ -1,26 +1,183 @@
 import express, { type Request, type Response, type Router } from 'express';
 import type { AsamActorContext } from '../../packages/shared-types/src/asamAttendance';
+import type { TenantSecurityContext } from '../../src/services/tenantSecurityContext';
 import type { DatabasePool } from '../db/postgres';
 import { AsamAttendanceService, AsamDomainError } from './asamAttendanceService';
 import {
   DurableAsamAttendanceEngine,
   PostgresAsamDurableRepository,
   TransactionalTestAsamStore,
+  UnavailableAsamPersistenceStore,
   type AsamDurablePersistenceStore,
+  type AsamPersistenceMode,
 } from './asamDurableRepository';
 import { AsamOnboardingService, type AsamOtpDispatcher } from './asamOnboardingService';
+import {
+  ATTENDANCE_PUBSUB_TOPICS,
+  AttendanceOutboxDispatcher,
+  ManagedAttendanceOutboxWorker,
+  PostgresAttendanceOutboxRepository,
+  type ManagedOutboxWorkerStatus,
+  type PubSubPublisherPort,
+} from './attendanceOutboxAndPubSub';
+
+export type AsamActorResolver = (req: Request) => AsamActorContext;
+
+export interface AsamRuntimeDiagnostics {
+  readonly persistenceMode: AsamPersistenceMode;
+  readonly durablePostgresConnected: boolean;
+  readonly productionMode: boolean;
+  readonly requireDurablePostgres: boolean;
+  readonly fallbackToTestStoreBlocked: boolean;
+  readonly demoSeeded: boolean;
+  readonly authEnforcementMode: 'verified_bearer_token' | 'header_test_harness';
+  readonly outboxConfigured: boolean;
+  readonly outboxMode: 'postgresql_worker_active' | 'postgresql_durable_queued' | 'test_store';
+  readonly outboxTopic: string;
+  readonly outboxWorkerStatus: ManagedOutboxWorkerStatus | null;
+}
 
 export interface AsamRuntime {
   service: AsamAttendanceService;
   onboardingService: AsamOnboardingService;
   durableEngine: DurableAsamAttendanceEngine;
-  persistenceMode: 'postgresql' | 'transactional_test_store';
+  persistenceMode: AsamPersistenceMode;
+  productionMode: boolean;
+  requireDurablePostgres: boolean;
+  demoSeeded: boolean;
+  authEnforcementMode: 'verified_bearer_token' | 'header_test_harness';
+  resolveAuthenticatedActor?: AsamActorResolver;
+  outboxWorker: ManagedAttendanceOutboxWorker | null;
+  getDiagnostics: () => AsamRuntimeDiagnostics;
+  shutdown: () => Promise<void>;
 }
 
 const DEFAULT_TENANT_ID = 'tenant-greenfield';
 const DEFAULT_SCHOOL_INSTANCE_ID = 'school-greenfield';
 
-function parseActor(req: Request): AsamActorContext {
+function mapVerifiedRoleToAsamRole(role: string): AsamActorContext['actorRole'] | null {
+  switch (String(role || '').trim().toLowerCase()) {
+    case 'principal':
+      return 'principal';
+    case 'tenant_admin':
+    case 'school_admin':
+    case 'proprietor':
+    case 'ict_system_administrator':
+      return 'school_admin';
+    case 'hr_administrator':
+    case 'hr_officer':
+    case 'recruitment_officer':
+      return 'hr_officer';
+    case 'teacher':
+    case 'staff':
+    case 'non_teaching_staff':
+      return 'teacher';
+    case 'device_gateway':
+      return 'device_gateway';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Production ASAM actor resolver bound strictly to a cryptographically verified Bearer token.
+ * Rejects missing/invalid tokens (401), platform-control-plane tokens lacking school tenant scope (403),
+ * unprivileged roles (403), and any client-supplied x-tenant-id / x-school-instance-id header spoofing (403).
+ */
+export function createVerifiedBearerAsamActorResolver(
+  verifyBearerToken: (token: string) => { valid: boolean; context?: TenantSecurityContext; error?: string },
+): AsamActorResolver {
+  return (req: Request): AsamActorContext => {
+    const authHeader = String(req.header('authorization') || '').trim();
+    if (!authHeader.toLowerCase().startsWith('bearer ')) {
+      throw new AsamDomainError(
+        'Verified Bearer authorization token is required for ASAM/TDAA requests.',
+        401,
+        'UNAUTHENTICATED_ASAM_REQUEST',
+      );
+    }
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      throw new AsamDomainError(
+        'Verified Bearer authorization token is required for ASAM/TDAA requests.',
+        401,
+        'UNAUTHENTICATED_ASAM_REQUEST',
+      );
+    }
+
+    const verification = verifyBearerToken(token);
+    if (!verification.valid || !verification.context) {
+      throw new AsamDomainError(
+        'Authorization token verification failed for ASAM/TDAA request.',
+        401,
+        'INVALID_ASAM_AUTH_TOKEN',
+      );
+    }
+
+    const ctx = verification.context;
+    const verifiedTenantId = String(ctx.tenantId || '').trim();
+    if (!verifiedTenantId || verifiedTenantId === 'platform-control-plane') {
+      throw new AsamDomainError(
+        'ASAM/TDAA operational endpoints require a verified school tenant token.',
+        403,
+        'ASAM_SCHOOL_TENANT_REQUIRED',
+      );
+    }
+
+    const headerTenantId = String(req.header('x-tenant-id') || '').trim();
+    if (headerTenantId && headerTenantId !== verifiedTenantId) {
+      throw new AsamDomainError(
+        'Cross-tenant header mismatch rejected: x-tenant-id does not match verified token tenant.',
+        403,
+        'ASAM_TENANT_SPOOFING_REJECTED',
+      );
+    }
+
+    const verifiedAppInstanceId = String(ctx.applicationInstanceId || '').trim();
+    const headerSchoolInstanceId = String(req.header('x-school-instance-id') || '').trim();
+    if (verifiedAppInstanceId && headerSchoolInstanceId && headerSchoolInstanceId !== verifiedAppInstanceId) {
+      throw new AsamDomainError(
+        'School instance header mismatch rejected: x-school-instance-id does not match verified token instance.',
+        403,
+        'ASAM_SCHOOL_INSTANCE_SPOOFING_REJECTED',
+      );
+    }
+
+    const mappedRole = mapVerifiedRoleToAsamRole(ctx.role);
+    if (!mappedRole) {
+      throw new AsamDomainError(
+        `Verified principal role '${ctx.role}' is not permitted to access ASAM/TDAA routes.`,
+        403,
+        'ASAM_ROLE_FORBIDDEN',
+      );
+    }
+
+    const rawOrigin = String(req.header('x-product-origin') || 'curriculum_flow_school_instance').trim();
+    const allowedOrigins: NonNullable<AsamActorContext['productOrigin']>[] = [
+      'curriculum_flow_school_instance',
+      'school_admin_suite',
+      'teachers_suite_standalone',
+    ];
+    const productOrigin = allowedOrigins.includes(rawOrigin as NonNullable<AsamActorContext['productOrigin']>)
+      ? (rawOrigin as NonNullable<AsamActorContext['productOrigin']>)
+      : 'curriculum_flow_school_instance';
+
+    const actorId = String(ctx.userId || ctx.email || verifiedTenantId).trim();
+    const actorName = String(ctx.email || ctx.userId || 'Verified School User').trim();
+    const schoolInstanceId = verifiedAppInstanceId || headerSchoolInstanceId || verifiedTenantId;
+
+    return {
+      tenantId: verifiedTenantId,
+      schoolInstanceId,
+      actorId,
+      actorName,
+      actorRole: mappedRole,
+      productOrigin,
+    };
+  };
+}
+
+function parseHeaderActor(req: Request): AsamActorContext {
   const tenantId = String(req.header('x-tenant-id') || '').trim();
   const schoolInstanceId = String(req.header('x-school-instance-id') || '').trim();
   const actorId = String(req.header('x-actor-id') || '').trim();
@@ -468,7 +625,15 @@ export function createAsamRuntime(options?: {
   store?: AsamDurablePersistenceStore;
   otpDispatcher?: AsamOtpDispatcher;
   nowFn?: () => number;
+  productionMode?: boolean;
+  requireDurablePostgres?: boolean;
+  resolveAuthenticatedActor?: AsamActorResolver;
+  outboxPublisher?: PubSubPublisherPort;
+  startOutboxWorker?: boolean;
+  outboxPollIntervalMs?: number;
 }): AsamRuntime {
+  const productionMode = options?.productionMode ?? process.env.NODE_ENV === 'production';
+  const requireDurablePostgres = options?.requireDurablePostgres ?? productionMode;
   const service = new AsamAttendanceService();
   const nowFn = options?.nowFn || (() => Date.now());
   const onboardingService = new AsamOnboardingService(service, {
@@ -476,51 +641,173 @@ export function createAsamRuntime(options?: {
     nowFn: () => new Date(nowFn()),
   });
 
+  // Fail closed in production when PostgreSQL is unavailable: NEVER silently fall back to TransactionalTestAsamStore.
   const store: AsamDurablePersistenceStore = options?.store
     ? options.store
     : options?.pool
     ? new PostgresAsamDurableRepository(options.pool)
+    : requireDurablePostgres
+    ? new UnavailableAsamPersistenceStore()
     : new TransactionalTestAsamStore();
 
   const durableEngine = new DurableAsamAttendanceEngine(store, service, nowFn, onboardingService);
   const persistenceMode = durableEngine.getPersistenceMode();
 
-  if (options?.seedDemoSchool) {
+  // Never seed demo campuses, devices, staff, or commissioning state in production or on a real PostgreSQL pool.
+  const shouldSeedDemo = Boolean(options?.seedDemoSchool) && !productionMode && !options?.pool && persistenceMode === 'transactional_test_store';
+  let demoSeeded = false;
+  if (shouldSeedDemo) {
     seedDemoAsamSchool(service, onboardingService);
-    // In non-Postgres local/test mode, persist seeded state immediately so restart hydration sees it.
-    if (persistenceMode !== 'postgresql') {
-      const demoAdmin: AsamActorContext = {
-        tenantId: DEFAULT_TENANT_ID,
-        schoolInstanceId: DEFAULT_SCHOOL_INSTANCE_ID,
-        actorId: 'admin-greenfield-principal',
-        actorName: 'Dr. Folake Adeyinka',
-        actorRole: 'principal',
-        productOrigin: 'school_admin_suite',
-      };
-      void durableEngine.persistState(demoAdmin).catch(() => {
-        // Ignore seed snapshot errors in test harnesses
-      });
+    demoSeeded = true;
+    const demoAdmin: AsamActorContext = {
+      tenantId: DEFAULT_TENANT_ID,
+      schoolInstanceId: DEFAULT_SCHOOL_INSTANCE_ID,
+      actorId: 'admin-greenfield-principal',
+      actorName: 'Dr. Folake Adeyinka',
+      actorRole: 'principal',
+      productOrigin: 'school_admin_suite',
+    };
+    void durableEngine.persistState(demoAdmin).catch(() => {
+      // Ignore seed snapshot errors in test harnesses
+    });
+  }
+
+  let outboxWorker: ManagedAttendanceOutboxWorker | null = null;
+  if (options?.pool && options?.outboxPublisher) {
+    const outboxRepo = new PostgresAttendanceOutboxRepository(options.pool);
+    const dispatcher = new AttendanceOutboxDispatcher(outboxRepo, options.outboxPublisher, undefined, nowFn);
+    outboxWorker = new ManagedAttendanceOutboxWorker(dispatcher, {
+      pollIntervalMs: options.outboxPollIntervalMs,
+    });
+    if (options.startOutboxWorker !== false) {
+      outboxWorker.start(options.outboxPollIntervalMs);
     }
   }
 
-  return { service, onboardingService, durableEngine, persistenceMode };
+  const authEnforcementMode: AsamRuntime['authEnforcementMode'] = options?.resolveAuthenticatedActor
+    ? 'verified_bearer_token'
+    : 'header_test_harness';
+
+  const getDiagnostics = (): AsamRuntimeDiagnostics => ({
+    persistenceMode,
+    durablePostgresConnected: persistenceMode === 'postgresql',
+    productionMode,
+    requireDurablePostgres,
+    fallbackToTestStoreBlocked: requireDurablePostgres,
+    demoSeeded,
+    authEnforcementMode,
+    outboxConfigured: persistenceMode === 'postgresql',
+    outboxMode:
+      outboxWorker
+        ? 'postgresql_worker_active'
+        : persistenceMode === 'postgresql'
+          ? 'postgresql_durable_queued'
+          : 'test_store',
+    outboxTopic: ATTENDANCE_PUBSUB_TOPICS.attendanceEvents,
+    outboxWorkerStatus: outboxWorker ? outboxWorker.getStatus() : null,
+  });
+
+  const shutdown = async (): Promise<void> => {
+    if (outboxWorker) {
+      await outboxWorker.stop();
+    }
+  };
+
+  return {
+    service,
+    onboardingService,
+    durableEngine,
+    persistenceMode,
+    productionMode,
+    requireDurablePostgres,
+    demoSeeded,
+    authEnforcementMode,
+    resolveAuthenticatedActor: options?.resolveAuthenticatedActor,
+    outboxWorker,
+    getDiagnostics,
+    shutdown,
+  };
 }
 
-export function createAsamRouter(runtime: AsamRuntime): Router {
+export function createAsamRouter(
+  runtime: AsamRuntime,
+  options?: { resolveAuthenticatedActor?: AsamActorResolver },
+): Router {
   const router = express.Router();
   const { service, onboardingService, durableEngine, persistenceMode } = runtime;
+  const activeActorResolver = options?.resolveAuthenticatedActor ?? runtime.resolveAuthenticatedActor;
+  const parseActor = (req: Request): AsamActorContext =>
+    activeActorResolver ? activeActorResolver(req) : parseHeaderActor(req);
 
   // Persistence Diagnostics (read-only metadata, zero secrets)
   router.get('/asam/persistence-status', async (req, res) => {
     try {
       const actor = parseActor(req);
+      const diagnostics = runtime.getDiagnostics();
+      if (persistenceMode === 'unavailable') {
+        res.status(503).json({
+          ...diagnostics,
+          relationalReconciliationEnabled: false,
+          tenantId: actor.tenantId,
+          schoolInstanceId: actor.schoolInstanceId,
+          code: 'ASAM_DURABLE_PERSISTENCE_UNAVAILABLE',
+        });
+        return;
+      }
       await durableEngine.ensureHydrated(actor);
       res.json({
-        persistenceMode,
-        durablePostgresConnected: persistenceMode === 'postgresql',
+        ...diagnostics,
         relationalReconciliationEnabled: true,
         tenantId: actor.tenantId,
         schoolInstanceId: actor.schoolInstanceId,
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // Secret-free ASAM/TDAA Runtime & Commissioning Readiness Diagnostics
+  router.get('/asam/readiness', async (req, res) => {
+    try {
+      const actor = parseActor(req);
+      const diagnostics = runtime.getDiagnostics();
+      if (persistenceMode === 'unavailable') {
+        res.status(503).json({
+          ready: false,
+          lifecycleStage: 'runtime_unavailable',
+          code: 'ASAM_DURABLE_PERSISTENCE_UNAVAILABLE',
+          tenantId: actor.tenantId,
+          schoolInstanceId: actor.schoolInstanceId,
+          runtime: diagnostics,
+        });
+        return;
+      }
+      await durableEngine.ensureHydrated(actor);
+      const commissioning = service.getCommissioningState(actor);
+      const campuses = service.listCampusGeofences(actor);
+      const preActivationSteps = commissioning.steps.filter(
+        s => s.stepKey !== 'human_production_activation_approved',
+      );
+      const commissioned = preActivationSteps.length > 0 && preActivationSteps.every(s => s.completed);
+      const operational = commissioned && commissioning.productionActivated;
+      const lifecycleStage = operational
+        ? 'operational'
+        : commissioned
+          ? 'commissioned'
+          : campuses.length > 0 || preActivationSteps.some(s => s.completed)
+            ? 'commissioning_incomplete'
+            : 'provisioned';
+      res.json({
+        ready: diagnostics.durablePostgresConnected && operational,
+        provisioned: diagnostics.durablePostgresConnected,
+        commissioned,
+        operational,
+        lifecycleStage,
+        tenantId: actor.tenantId,
+        schoolInstanceId: actor.schoolInstanceId,
+        campusCount: campuses.length,
+        commissioning,
+        runtime: diagnostics,
       });
     } catch (err) {
       handleError(res, err);

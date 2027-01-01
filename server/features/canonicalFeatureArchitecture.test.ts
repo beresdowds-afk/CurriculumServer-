@@ -55,22 +55,22 @@ import {
 } from '../authorization/centralOwnershipAssertionService';
 
 // ============================================================================
-// TEST 1 — CANONICAL INVENTORY (F0 + F1–F15 = 16 ACTIVE IDENTITIES)
+// TEST 1 — CANONICAL INVENTORY (F0 + F1–F10, F12–F15, F20, F21 = 17 ACTIVE IDENTITIES)
 // ============================================================================
 
-test('Test 1: Canonical inventory establishes F0 mandatory foundation + 15 unique active school features (16 total, zero F16/F17)', () => {
+test('Test 1: Canonical inventory establishes F0 mandatory foundation + 16 unique active school features (17 total, zero F16/F17)', () => {
   assert.equal(CANONICAL_FOUNDATION_DEFINITION.code, 'F0');
   assert.equal(CANONICAL_FOUNDATION_DEFINITION.canonicalId, CANONICAL_FOUNDATION_ID);
-  assert.equal(CANONICAL_SCHOOL_FEATURES.length, 15);
-  assert.equal(CANONICAL_SCHOOL_FEATURE_IDS.length, 15);
-  assert.equal(ALL_CANONICAL_FEATURES_AND_FOUNDATION.length, 16);
-  assert.equal(CANONICAL_FEATURE_CODES.length, 16);
+  assert.equal(CANONICAL_SCHOOL_FEATURES.length, 16);
+  assert.equal(CANONICAL_SCHOOL_FEATURE_IDS.length, 16);
+  assert.equal(ALL_CANONICAL_FEATURES_AND_FOUNDATION.length, 17);
+  assert.equal(CANONICAL_FEATURE_CODES.length, 17);
 
   const uniqueIds = new Set(ALL_CANONICAL_FEATURES_AND_FOUNDATION.map(f => f.canonicalId));
-  assert.equal(uniqueIds.size, 16, 'Every canonical feature must have exactly one unique identity');
+  assert.equal(uniqueIds.size, 17, 'Every canonical feature must have exactly one unique identity');
 
   const uniqueCodes = new Set(ALL_CANONICAL_FEATURES_AND_FOUNDATION.map(f => f.code));
-  assert.equal(uniqueCodes.size, 16, 'Every canonical feature must have a unique F0-F15 code');
+  assert.equal(uniqueCodes.size, 17, 'Every canonical feature must have a unique canonical feature code');
 
   // Zero F16 or F17 active features anywhere in the authoritative inventory
   assert.equal(uniqueCodes.has('F16' as never), false);
@@ -79,6 +79,7 @@ test('Test 1: Canonical inventory establishes F0 mandatory foundation + 15 uniqu
   assert.equal(uniqueIds.has('boarding_hostel' as never), false);
   assert.equal(uniqueIds.has('school_transport' as never), false);
   assert.equal(uniqueIds.has('campus_logistics'), true);
+  assert.equal(uniqueIds.has('staff_payroll_management'), true);
 
   for (const feature of ALL_CANONICAL_FEATURES_AND_FOUNDATION) {
     assert.ok(feature.owner.trim().length > 0, `Owner missing for ${feature.canonicalId}`);
@@ -605,7 +606,7 @@ test('Test 9: Evidence-based 11-stage lifecycle, on-disk readiness, and independ
   assert.equal(CANONICAL_FEATURE_LIFECYCLE_STAGES.length, 11);
 
   const reports = await evaluateAllCanonicalFeaturesReadiness();
-  assert.equal(reports.length, 16);
+  assert.equal(reports.length, 17);
   for (const report of reports) {
     assert.equal(
       report.migrationsVerifiedOnDisk,

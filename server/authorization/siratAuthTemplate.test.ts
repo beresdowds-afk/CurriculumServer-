@@ -432,11 +432,13 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
         };
       }
 
-      // First admin readiness query
+      // First admin readiness query (strictly bound to instance's first_admin_user_id when $2 is provided)
       if (sql.includes("m.role IN ('tenant_admin', 'proprietor', 'principal', 'ict_system_administrator')")) {
+        const expectedUserId = params.length >= 2 ? params[1] : undefined;
         const m = state.memberships.find(
           x =>
             x.tenant_id === params[0] &&
+            (!expectedUserId || x.user_id === expectedUserId) &&
             x.status === 'active' &&
             !x.revoked_at &&
             ['tenant_admin', 'proprietor', 'principal', 'ict_system_administrator'].includes(x.role) &&

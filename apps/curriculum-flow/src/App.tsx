@@ -20,6 +20,7 @@ import { BiometricAttendanceTab } from '../../../src/components/BiometricAttenda
 import { AsamAdminDashboard } from '../../../src/components/AsamAdminDashboard';
 import { AccountManagementTab } from '../../../src/components/AccountManagementTab';
 import { SchoolPaymentProvidersPanel } from '../../../src/components/SchoolPaymentProvidersPanel';
+import { PayrollManagementWorkspace } from '../../../src/components/PayrollManagementWorkspace';
 import { TeacherDashboardTab } from '../../../src/components/TeacherDashboardTab';
 import { TeacherPoolTab } from '../../../src/components/TeacherPoolTab';
 import { ClassGroupsTab } from '../../../src/components/ClassGroupsTab';
@@ -1138,6 +1139,21 @@ const handleHash = () => {
                 </div>
               );
             })()}
+
+            {activeTab === 'staff_payroll' && (
+              <PayrollManagementWorkspace
+                schoolId={
+                  schoolId ||
+                  authenticatedSchool?.schoolId ||
+                  authenticatedSchool?.tenantId ||
+                  instanceId ||
+                  'school-instance'
+                }
+                applicationInstanceId={instanceId || undefined}
+                schoolName={authenticatedSchool?.displayName || schoolBrand.schoolName}
+                currentUserRole={currentUser.role}
+              />
+            )}
 
             {activeTab === 'teacher_dashboard' && (
               <TeacherDashboardTab

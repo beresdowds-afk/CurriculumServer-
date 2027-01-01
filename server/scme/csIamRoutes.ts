@@ -140,12 +140,28 @@ export function createCsIamRouter(deps: CsIamRouterDependencies): Router {
     async (req: Request, res: Response) => {
       try {
         extractVerifiedPlatformActorContext(req);
+        const requestedEmailVerified = Boolean(req.body?.emailVerified);
+        const proofReference =
+          typeof req.body?.emailProofReference === 'string' ? req.body.emailProofReference.trim() : '';
+        const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const isMachineAttempt =
+          (typeof req.body?.subjectKind === 'string' && req.body.subjectKind !== 'human') ||
+          rawEmail.endsWith('.gserviceaccount.com');
+        if (!isMachineAttempt && requestedEmailVerified && !proofReference) {
+          res.status(400).json({
+            success: false,
+            errorCode: 'CSIAM_EMAIL_PROOF_REQUIRED',
+            error: 'Client-asserted email verification is prohibited; provide a verified emailProofReference.',
+            correlationId: resolveRequestCorrelationId(req)
+          });
+          return;
+        }
         const identity = csIamService.registerHumanIdentity({
           fullName: String(req.body?.fullName || ''),
           email: req.body?.email ?? null,
-          emailVerified: Boolean(req.body?.emailVerified),
+          emailVerified: requestedEmailVerified,
           emailVerificationMethod: req.body?.emailVerificationMethod,
-          emailProofReference: req.body?.emailProofReference ?? null,
+          emailProofReference: proofReference || null,
           phoneNumber: req.body?.phoneNumber ?? null,
           mfaEnabled: Boolean(req.body?.mfaEnabled),
           preferredLocale: req.body?.preferredLocale,

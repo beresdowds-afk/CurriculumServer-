@@ -38,6 +38,7 @@ import {
 } from '../schoolProvisioning';
 import type { CmagOtpService } from '../messaging/otpService';
 import {
+  SIRAT_SUPPORTED_METHODS,
   SIRAT_TEMPLATE_ID,
   SIRAT_TEMPLATE_VERSION,
   buildDefaultSiratAuthConfiguration,
@@ -52,6 +53,7 @@ import {
   type SiratAuthMethod,
   type SiratExternalIdentityRecord,
   type SiratFirstAdminOnboardingResult,
+  type SiratMethodProviderReadiness,
   type SiratOtpChannel,
   type SiratVerificationCheckResult
 } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
@@ -3254,12 +3256,17 @@ export class SiratAuthService {
         [invitation.tenant_id, input.applicationInstanceId]
       );
       const mirror = mirrorRes.rows[0];
+      if (!mirror) {
+        throw new SiratAuthError(
+          'CENTRAL_IAM_OWNERSHIP_MIRROR_MISSING',
+          'First-administrator onboarding failed closed: Central IAM school ownership mirror is missing for this application instance.',
+          403
+        );
+      }
       if (
-        mirror &&
-        (mirror.verification_status !== 'verified' ||
-          mirror.authorisation_status !== 'authorised' ||
-          mirror.activation_state === 'suspended_ownership_revoked' ||
-          mirror.activation_state === 'restricted_ownership_review')
+        mirror.verification_status !== 'verified' ||
+        mirror.authorisation_status !== 'authorised' ||
+        mirror.activation_state !== 'active_verified'
       ) {
         throw new SiratAuthError(
           'CENTRAL_IAM_OWNERSHIP_NOT_AUTHORISED',
@@ -3414,6 +3421,8 @@ export class SiratAuthService {
     platformPrincipal: VerifiedTenantPrincipal;
     tenantId: string;
     applicationInstanceId: string;
+    ownershipMirrorPolicy?: 'verified_mirror_required' | 'explicit_not_applicable';
+    requireAllOtpProvidersLive?: boolean;
   }): Promise<SiratActivationReadinessReport> {
     if (input.platformPrincipal.role !== PLATFORM_ADMIN_ROLE) {
       throw new SiratAuthError('CENTRAL_IAM_REQUIRED', 'Platform administrator authority is required to inspect SIRAT readiness.', 403);
@@ -3421,6 +3430,8 @@ export class SiratAuthService {
     if (!UUID_PATTERN.test(input.tenantId) || !UUID_PATTERN.test(input.applicationInstanceId)) {
       throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid school and application instance identifiers are required.', 400);
     }
+
+    const ownershipMirrorPolicy = input.ownershipMirrorPolicy ?? 'verified_mirror_required';
 
     return withControlPlaneTransaction(this.pool, input.platformPrincipal, async client => {
       const checks: SiratActivationReadinessCheck[] = [];
@@ -3431,10 +3442,24 @@ export class SiratAuthService {
         template_id: string;
         template_version: string;
         enabled_methods: string[];
+        registration_policy?: string;
+        login_policy?: string;
+        google_sso_enabled?: boolean;
+        google_require_explicit_link?: boolean;
+        allowed_redirect_uris?: string[];
+        cmag_otp_channels?: string[];
+        session_idle_timeout_seconds?: number;
+        session_absolute_timeout_seconds?: number;
+        refresh_token_ttl_seconds?: number;
         provisioning_verified: boolean;
         first_admin_user_id?: string | null;
+        first_admin_onboarded_at?: Date | string | null;
       }>(
-        `SELECT school_id, template_id, template_version, enabled_methods, provisioning_verified
+        `SELECT school_id, template_id, template_version, enabled_methods,
+                registration_policy, login_policy, google_sso_enabled, google_require_explicit_link,
+                allowed_redirect_uris, cmag_otp_channels, session_idle_timeout_seconds,
+                session_absolute_timeout_seconds, refresh_token_ttl_seconds,
+                provisioning_verified, first_admin_user_id, first_admin_onboarded_at
          FROM production.school_auth_configurations
          WHERE tenant_id = $1 AND application_instance_id = $2`,
         [input.tenantId, input.applicationInstanceId]
@@ -3460,67 +3485,256 @@ export class SiratAuthService {
       });
       if (!provVerified) blockingReasons.push('SIRAT_PROVISIONING_NOT_VERIFIED');
 
-      const methodsConfigured = Boolean(cfg && Array.isArray(cfg.enabled_methods) && cfg.enabled_methods.length > 0);
+      // Defect 1 Remediation: Evaluate true 6-stage provider readiness per enabled auth method
+      // (supported method -> structural config validity -> credential/secret availability ->
+      //  provider operational health -> testable flow -> production verified) without exposing secrets.
+      const enabledMethods = Array.isArray(cfg?.enabled_methods) ? cfg.enabled_methods : [];
+      const controlPlaneSecretReady = Boolean(
+        process.env.CONTROL_PLANE_SECRET && process.env.CONTROL_PLANE_SECRET.trim().length >= 32
+      );
+      const googleClientIdReady = Boolean(
+        (process.env.GOOGLE_OIDC_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || '').trim()
+      );
+      const cmagOtpChannels = Array.isArray(cfg?.cmag_otp_channels) ? cfg.cmag_otp_channels : [];
+      const allowedRedirects = Array.isArray(cfg?.allowed_redirect_uris) ? cfg.allowed_redirect_uris : [];
+      const timeoutsValid =
+        (cfg?.session_idle_timeout_seconds === undefined ||
+          (cfg.session_idle_timeout_seconds >= 300 && cfg.session_idle_timeout_seconds <= 86400)) &&
+        (cfg?.session_absolute_timeout_seconds === undefined ||
+          (cfg.session_absolute_timeout_seconds >= 900 && cfg.session_absolute_timeout_seconds <= 86400)) &&
+        (cfg?.refresh_token_ttl_seconds === undefined ||
+          (cfg.refresh_token_ttl_seconds >= 3600 && cfg.refresh_token_ttl_seconds <= 2592000));
+
+      const providerReadiness: SiratMethodProviderReadiness[] = enabledMethods.map(rawMethod => {
+        const method = rawMethod as SiratAuthMethod;
+        const supportedMethod = SIRAT_SUPPORTED_METHODS.includes(method);
+        const blockingIssues: string[] = [];
+        if (!supportedMethod) {
+          blockingIssues.push(`UNSUPPORTED_METHOD:${String(rawMethod)}`);
+          return {
+            method,
+            supportedMethod: false,
+            configStructurallyValid: false,
+            credentialsAvailable: false,
+            providerOperationalHealth: false,
+            flowTestable: false,
+            productionVerified: false,
+            blockingIssues
+          };
+        }
+
+        if (method === 'email_password') {
+          const configStructurallyValid = timeoutsValid;
+          if (!configStructurallyValid) blockingIssues.push('INVALID_SESSION_TIMEOUT_CONFIG');
+          const credentialsAvailable = controlPlaneSecretReady;
+          if (!credentialsAvailable) blockingIssues.push('CONTROL_PLANE_SIGNING_SECRET_UNAVAILABLE');
+          const providerOperationalHealth = true;
+          const flowTestable = configStructurallyValid && credentialsAvailable && providerOperationalHealth;
+          const productionVerified = flowTestable && provVerified;
+          return {
+            method,
+            supportedMethod,
+            configStructurallyValid,
+            credentialsAvailable,
+            providerOperationalHealth,
+            flowTestable,
+            productionVerified,
+            blockingIssues
+          };
+        }
+
+        if (method === 'google_sso') {
+          const redirectsValid = allowedRedirects.every(uri => isAllowedSiratRedirectUri(uri));
+          const explicitLinkEnforced = cfg?.google_require_explicit_link !== false;
+          const googleFlagEnabled = cfg?.google_sso_enabled !== false;
+          const configStructurallyValid = timeoutsValid && redirectsValid && explicitLinkEnforced && googleFlagEnabled;
+          if (!googleFlagEnabled) blockingIssues.push('GOOGLE_SSO_DISABLED_IN_CONFIG');
+          if (!explicitLinkEnforced) blockingIssues.push('GOOGLE_EXPLICIT_LINK_REQUIRED');
+          if (!redirectsValid) blockingIssues.push('GOOGLE_INVALID_REDIRECT_URI');
+          const credentialsAvailable = googleClientIdReady;
+          if (!credentialsAvailable) blockingIssues.push('GOOGLE_OIDC_CLIENT_ID_MISSING');
+          const providerOperationalHealth = credentialsAvailable && Boolean(this.jwksLoader || googleClientIdReady);
+          const flowTestable = configStructurallyValid && credentialsAvailable && providerOperationalHealth;
+          const productionVerified = flowTestable && provVerified;
+          return {
+            method,
+            supportedMethod,
+            configStructurallyValid,
+            credentialsAvailable,
+            providerOperationalHealth,
+            flowTestable,
+            productionVerified,
+            blockingIssues
+          };
+        }
+
+        // OTP methods: phone_otp -> sms, email_otp -> email, whatsapp_otp -> whatsapp
+        const requiredChannel: SiratOtpChannel =
+          method === 'phone_otp' ? 'sms' : method === 'whatsapp_otp' ? 'whatsapp' : 'email';
+        const channelConfigured = cmagOtpChannels.includes(requiredChannel);
+        const configStructurallyValid = timeoutsValid && channelConfigured;
+        if (!channelConfigured) blockingIssues.push(`CMAG_OTP_CHANNEL_UNCONFIGURED:${requiredChannel}`);
+        const envKeyReady =
+          requiredChannel === 'sms'
+            ? Boolean(process.env.CMAG_SMS_API_KEY || process.env.TERMII_API_KEY)
+            : requiredChannel === 'whatsapp'
+              ? Boolean(process.env.CMAG_WHATSAPP_TOKEN || process.env.WHATSAPP_ACCESS_TOKEN)
+              : Boolean(process.env.CMAG_EMAIL_API_KEY || process.env.SMTP_HOST);
+        const credentialsAvailable = Boolean(this.otpService) || envKeyReady;
+        const providerOperationalHealth = Boolean(this.otpService);
+        if (!providerOperationalHealth) blockingIssues.push(`CMAG_OTP_PROVIDER_NOT_WIRED:${requiredChannel}`);
+        const flowTestable = configStructurallyValid && credentialsAvailable && providerOperationalHealth;
+        const productionVerified = flowTestable && provVerified;
+        return {
+          method,
+          supportedMethod,
+          configStructurallyValid,
+          credentialsAvailable,
+          providerOperationalHealth,
+          flowTestable,
+          productionVerified,
+          blockingIssues
+        };
+      });
+
+      const allMethodsSupportedAndStructurallyValid =
+        providerReadiness.length > 0 &&
+        providerReadiness.every(p => p.supportedMethod && p.configStructurallyValid);
+
+      const methodsConfigured = Boolean(cfg && enabledMethods.length > 0 && allMethodsSupportedAndStructurallyValid);
       checks.push({
         code: 'auth_methods_configured',
         passed: methodsConfigured,
         message: methodsConfigured
-          ? `Configured authentication methods: ${cfg.enabled_methods.join(', ')}.`
-          : 'At least one authentication method must be configured.'
+          ? `Structurally valid authentication methods configured: ${enabledMethods.join(', ')}.`
+          : providerReadiness.length === 0
+            ? 'At least one authentication method must be configured.'
+            : `Authentication method configuration invalid: ${providerReadiness.flatMap(p => p.blockingIssues).join(', ')}.`
       });
-      if (!methodsConfigured) blockingReasons.push('SIRAT_AUTH_METHODS_UNCONFIGURED');
+      if (!methodsConfigured) {
+        blockingReasons.push(
+          enabledMethods.length === 0 ? 'SIRAT_AUTH_METHODS_UNCONFIGURED' : 'SIRAT_AUTH_CONFIG_INVALID'
+        );
+      }
 
-      const adminRes = await client.query<{ user_id: string }>(
-        `SELECT m.user_id
-         FROM production.memberships m
-         JOIN production.users u ON u.id = m.user_id
-         WHERE m.tenant_id = $1
-           AND m.status = 'active'
-           AND m.revoked_at IS NULL
-           AND u.account_status = 'active'
-           AND m.role IN ('tenant_admin', 'proprietor', 'principal', 'ict_system_administrator')
-         ORDER BY m.created_at ASC
-         LIMIT 1`,
-        [input.tenantId]
+      const googleEntry = providerReadiness.find(p => p.method === 'google_sso');
+      const emailPasswordEntry = providerReadiness.find(p => p.method === 'email_password');
+      const otpEntries = providerReadiness.filter(
+        p => p.method === 'phone_otp' || p.method === 'email_otp' || p.method === 'whatsapp_otp'
       );
-      const firstAdminActive = Boolean(adminRes.rows[0]);
+      const anyOperationalProvider = providerReadiness.some(p => p.flowTestable);
+      const googleCredentialsBlocked = Boolean(googleEntry && !googleEntry.credentialsAvailable);
+      const emailPasswordBlocked = Boolean(emailPasswordEntry && !emailPasswordEntry.credentialsAvailable);
+      const otpStrictlyBlocked = Boolean(
+        otpEntries.length > 0 &&
+          (input.requireAllOtpProvidersLive || providerReadiness.length === otpEntries.length) &&
+          otpEntries.some(p => !p.flowTestable)
+      );
+      const providerReady =
+        allMethodsSupportedAndStructurallyValid &&
+        anyOperationalProvider &&
+        !googleCredentialsBlocked &&
+        !emailPasswordBlocked &&
+        !otpStrictlyBlocked;
+
+      checks.push({
+        code: 'provider_readiness_verified',
+        passed: providerReady,
+        message: providerReady
+          ? `Operational SIRAT providers ready: ${providerReadiness.filter(p => p.flowTestable).map(p => p.method).join(', ')}.`
+          : `Provider readiness check blocked: ${providerReadiness.flatMap(p => p.blockingIssues).join(', ') || 'NO_OPERATIONAL_PROVIDER'}.`
+      });
+      if (!providerReady) {
+        blockingReasons.push('SIRAT_PROVIDER_NOT_READY');
+      }
+
+      // Defect 2 Remediation: Bind first-administrator verification strictly to THIS application_instance_id
+      // via production.school_auth_configurations.first_admin_user_id + first_admin_onboarded_at,
+      // preventing an administrator from Instance A from satisfying readiness for Instance B under the same tenant.
+      const boundFirstAdminUserId = cfg?.first_admin_user_id ?? null;
+      const boundFirstAdminOnboarded = Boolean(boundFirstAdminUserId && cfg?.first_admin_onboarded_at);
+      let firstAdminActive = false;
+      let verifiedFirstAdminUserId: string | null = null;
+
+      if (boundFirstAdminOnboarded && boundFirstAdminUserId) {
+        const adminRes = await client.query<{ user_id: string }>(
+          `SELECT m.user_id
+           FROM production.memberships m
+           JOIN production.users u ON u.id = m.user_id
+           WHERE m.tenant_id = $1
+             AND m.user_id = $2
+             AND m.status = 'active'
+             AND m.revoked_at IS NULL
+             AND u.account_status = 'active'
+             AND m.role IN ('tenant_admin', 'proprietor', 'principal', 'ict_system_administrator')
+           ORDER BY m.created_at ASC
+           LIMIT 1`,
+          [input.tenantId, boundFirstAdminUserId]
+        );
+        if (adminRes.rows[0]) {
+          firstAdminActive = true;
+          verifiedFirstAdminUserId = adminRes.rows[0].user_id;
+        }
+      }
+
       checks.push({
         code: 'first_administrator_active',
         passed: firstAdminActive,
         message: firstAdminActive
-          ? 'At least one active school administrator membership is onboarded.'
-          : 'First school administrator onboarding has not been completed.'
+          ? `Active first school administrator (${verifiedFirstAdminUserId}) is onboarded and bound to applicationInstanceId=${input.applicationInstanceId}.`
+          : boundFirstAdminUserId
+            ? `First school administrator (${boundFirstAdminUserId}) bound to this application instance is inactive or revoked.`
+            : 'No first school administrator has completed onboarding for this specific application instance.'
       });
       if (!firstAdminActive) blockingReasons.push('FIRST_ADMIN_NOT_ACTIVE');
 
+      // Defect 3 Remediation: Fail closed when Central IAM ownership mirror is missing,
+      // unverified, unauthorised, pending, rejected, suspended, revoked, or cross-instance.
       const mirrorRes = await client.query<{
+        tenant_id?: string;
+        application_instance_id?: string;
         verification_status: string;
         authorisation_status: string;
         activation_state: string;
       }>(
-        `SELECT verification_status, authorisation_status, activation_state
+        `SELECT tenant_id, application_instance_id, verification_status, authorisation_status, activation_state
          FROM production.school_local_ownership_mirrors
          WHERE tenant_id = $1 AND application_instance_id = $2
          LIMIT 1`,
         [input.tenantId, input.applicationInstanceId]
       );
       const mirror = mirrorRes.rows[0];
-      const ownershipValid =
-        !mirror ||
-        (mirror.verification_status === 'verified' &&
-          mirror.authorisation_status === 'authorised' &&
-          mirror.activation_state !== 'suspended_ownership_revoked' &&
-          mirror.activation_state !== 'restricted_ownership_review');
+      const mirrorScopeMatches = Boolean(
+        mirror &&
+          (!mirror.tenant_id || mirror.tenant_id === input.tenantId) &&
+          (!mirror.application_instance_id || mirror.application_instance_id === input.applicationInstanceId)
+      );
+      const ownershipValid = mirror
+        ? Boolean(
+            mirrorScopeMatches &&
+              mirror.verification_status === 'verified' &&
+              mirror.authorisation_status === 'authorised' &&
+              mirror.activation_state === 'active_verified'
+          )
+        : ownershipMirrorPolicy === 'explicit_not_applicable';
+
       checks.push({
         code: 'central_iam_ownership_valid',
         passed: ownershipValid,
         message: !mirror
-          ? 'No Central IAM ownership restriction present.'
+          ? ownershipValid
+            ? 'Ownership mirror explicitly marked not_applicable by authoritative policy.'
+            : 'Central IAM school ownership mirror is missing for this application instance (fail-closed).'
           : ownershipValid
             ? `Central IAM ownership is ${mirror.verification_status}/${mirror.authorisation_status} (${mirror.activation_state}).`
             : `Central IAM ownership blocks activation (${mirror.verification_status}/${mirror.authorisation_status}/${mirror.activation_state}).`
       });
-      if (!ownershipValid) blockingReasons.push('CENTRAL_IAM_OWNERSHIP_INVALID');
+      if (!ownershipValid) {
+        if (!mirror) {
+          blockingReasons.push('CENTRAL_IAM_OWNERSHIP_MIRROR_MISSING');
+        }
+        blockingReasons.push('CENTRAL_IAM_OWNERSHIP_INVALID');
+      }
 
       const ready = blockingReasons.length === 0;
       const evaluatedAt = new Date(this.nowFn()).toISOString();
@@ -3530,7 +3744,12 @@ export class SiratAuthService {
         applicationInstanceId: input.applicationInstanceId,
         actorSubject: input.platformPrincipal.email || input.platformPrincipal.userId || 'platform-admin',
         action: 'sirat_readiness_evaluated',
-        details: { ready, blockingReasons }
+        details: {
+          ready,
+          blockingReasons,
+          firstAdminInstanceBound: firstAdminActive,
+          ownershipMirrorPolicy
+        }
       });
 
       return {
@@ -3540,10 +3759,18 @@ export class SiratAuthService {
         applicationInstanceId: input.applicationInstanceId,
         templateId: SIRAT_TEMPLATE_ID,
         templateVersion: SIRAT_TEMPLATE_VERSION,
+        f0FoundationId: 'school_instance_iam',
         provisioningVerified: provVerified,
         firstAdminActive,
-        firstAdminUserId: adminRes.rows[0]?.user_id ?? null,
-        centralOwnershipStatus: mirror ? `${mirror.verification_status}:${mirror.authorisation_status}` : null,
+        firstAdminInstanceBound: firstAdminActive,
+        firstAdminUserId: verifiedFirstAdminUserId,
+        centralOwnershipStatus: mirror
+          ? `${mirror.verification_status}:${mirror.authorisation_status}`
+          : ownershipMirrorPolicy === 'explicit_not_applicable'
+            ? 'not_applicable'
+            : 'missing',
+        ownershipMirrorPolicy,
+        providerReadiness,
         checks,
         blockingReasons,
         evaluatedAt

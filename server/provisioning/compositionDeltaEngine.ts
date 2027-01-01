@@ -17,6 +17,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   CANONICAL_FOUNDATION_ID,
+  type CampusLogisticsCapabilityId,
   type CanonicalApplicationId,
   type CanonicalFeatureOrFoundationId,
   type CanonicalFeatureSuiteId,
@@ -28,8 +29,7 @@ import {
   type StorageStrategy
 } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 import {
-  CANONICAL_BASELINE_MIGRATION_VERSIONS,
-  getCanonicalMigrationsForFeature
+  resolveCanonicalMigrationClosure
 } from '../../packages/shared-types/src/canonicalMigrationRegistry';
 import type {
   CanonicalInstanceCompositionRecord,
@@ -118,15 +118,18 @@ function resolveDatabaseStrategyFromInputs(
 }
 
 function computeRequiredMigrationsForFeatures(
-  features: readonly CanonicalFeatureOrFoundationId[]
-): number[] {
-  const versionSet = new Set<number>(CANONICAL_BASELINE_MIGRATION_VERSIONS);
-  for (const featureId of features) {
-    for (const migVersion of getCanonicalMigrationsForFeature(featureId)) {
-      versionSet.add(migVersion);
-    }
+  features: readonly CanonicalFeatureOrFoundationId[],
+  options?: {
+    childCapabilities?: readonly CampusLogisticsCapabilityId[];
+    standaloneSchoolDatabaseOnly?: boolean;
   }
-  return [...versionSet].sort((a, b) => a - b);
+): number[] {
+  const closure = resolveCanonicalMigrationClosure({
+    features,
+    childCapabilities: options?.childCapabilities,
+    standaloneSchoolDatabaseOnly: options?.standaloneSchoolDatabaseOnly ?? false
+  });
+  return [...closure.orderedMigrations];
 }
 
 /**
@@ -217,7 +220,11 @@ export function buildCanonicalCompositionRecord(
     ...(input.configurationVersions ?? {})
   };
 
-  const requiredMigrations = computeRequiredMigrationsForFeatures(resolvedInstallOrder);
+  const standaloneSchoolDatabaseOnly = databaseStrategy !== 'shared_schema_isolated';
+  const requiredMigrations = computeRequiredMigrationsForFeatures(resolvedInstallOrder, {
+    childCapabilities,
+    standaloneSchoolDatabaseOnly
+  });
   const centralServiceEntitlements = compositionResult.centralServiceAssessments
     .filter(item => item.requiredBy.length > 0 && item.mode === 'mandatory')
     .map(item => item.serviceId)

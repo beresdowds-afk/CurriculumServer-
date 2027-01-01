@@ -46,9 +46,17 @@ export interface CsuidIdentityRecord {
   phoneNumber: string | null;
   status: TeacherSuiteAccountStatus;
   mfaEnabled: boolean;
+  emailVerified?: boolean;
+  emailVerifiedAt?: string | null;
+  emailVerificationMethod?: 'email_otp' | 'google_oidc' | 'verified_idp' | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type TrcnVerificationRoute =
+  | 'interim_manual_register'
+  | 'official_trcn_public_api'
+  | 'official_trcn_partner_api';
 
 export interface TeacherTrcnVerificationRecord {
   id: string;
@@ -60,6 +68,18 @@ export interface TeacherTrcnVerificationRecord {
   verifiedAt: string | null;
   verifiedBy: string | null;
   notes: string | null;
+  /** Optional authoritative dual-route metadata populated by TrcnAuthoritativeVerificationService. */
+  verificationRoute?: TrcnVerificationRoute;
+  automatedRegulatorApiVerified?: boolean;
+  interimVerificationCompleted?: boolean;
+  partnerAttestationSigned?: boolean;
+  licenceExpiresAt?: string | null;
+  correlationId?: string | null;
+  evidenceSha256?: string | null;
+  reverificationRequired?: boolean;
+  temporarilyUnavailable?: boolean;
+  submittedAt?: string | null;
+  updatedAt?: string | null;
   /** Explicit invariant: TRCN proves professional status ONLY, never authenticates or grants workspace access. */
   grantsAuthentication: false;
   grantsWorkspaceAccess: false;

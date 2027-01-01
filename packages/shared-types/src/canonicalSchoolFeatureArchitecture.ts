@@ -48,7 +48,8 @@ export const CANONICAL_SCHOOL_FEATURE_IDS = [
   'parent_guardian_engagement',    // F12
   'school_communications',         // F13
   'gate_security_pickup',          // F14
-  'campus_logistics'               // F15
+  'campus_logistics',              // F15
+  'staff_payroll_management'       // F21
 ] as const;
 
 export type CanonicalSchoolFeatureId = (typeof CANONICAL_SCHOOL_FEATURE_IDS)[number];
@@ -70,7 +71,8 @@ export const CANONICAL_FEATURE_CODES = [
   'F13',
   'F14',
   'F15',
-  'F20'
+  'F20',
+  'F21'
 ] as const;
 
 export type CanonicalFeatureCode = (typeof CANONICAL_FEATURE_CODES)[number];

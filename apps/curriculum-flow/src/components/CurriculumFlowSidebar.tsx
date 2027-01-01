@@ -39,6 +39,7 @@ export type FlowNavTab =
   | 'student_registers'
   | 'biometric_attendance'
   | 'account_management'
+  | 'staff_payroll'
   | 'teacher_dashboard'
   | 'teacher_pool'
   | 'class_groups'
@@ -441,18 +442,32 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
               </button>
             )}
             {(isBursar || isLeadership) && (
-              <button
-                onClick={() => onSelectTab('account_management')}
-                title={isCollapsed ? "Bursary & Payment Splits" : undefined}
-                className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
-                  activeTab === 'account_management'
-                    ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <DollarSign className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                {!isCollapsed && <span>Bursary & Payment Splits</span>}
-              </button>
+              <>
+                <button
+                  onClick={() => onSelectTab('account_management')}
+                  title={isCollapsed ? "Bursary & Payment Splits" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'account_management'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <DollarSign className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>Bursary & Payment Splits</span>}
+                </button>
+                <button
+                  onClick={() => onSelectTab('staff_payroll')}
+                  title={isCollapsed ? "Staff Payroll (F21)" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'staff_payroll'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <DollarSign className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  {!isCollapsed && <span>Staff Payroll (F21)</span>}
+                </button>
+              </>
             )}
             {(isAdminAssistant || isLeadership) && (
               <>

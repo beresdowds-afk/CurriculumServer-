@@ -276,9 +276,33 @@ export const HR_MANAGEMENT_FEATURE_TEMPLATE: ProvisionableFeatureTemplate<HrMana
     'production.hr_communication_channels',
     'production.hr_communication_templates',
     'production.hr_communication_logs',
-    'production.hr_audit_logs'
+    'production.hr_audit_logs',
+    'attendance.asam_policy_configs',
+    'attendance.asam_campus_geofences',
+    'attendance.asam_staff_profiles',
+    'attendance.asam_devices',
+    'attendance.asam_device_pairings',
+    'attendance.asam_device_events',
+    'attendance.asam_workstation_sessions',
+    'attendance.asam_daily_records',
+    'attendance.asam_exeat_records',
+    'attendance.asam_leave_records',
+    'attendance.asam_exceptions',
+    'attendance.asam_disputes',
+    'attendance.asam_corrections',
+    'attendance.asam_fraud_signals',
+    'attendance.asam_biometric_corroborations',
+    'attendance.asam_commissioning_status',
+    'attendance.asam_audit_logs',
+    'attendance.asam_teacher_onboarding_otp_refs',
+    'attendance.asam_location_consents',
+    'attendance.asam_qr_commissioning_transactions',
+    'attendance.asam_device_reassignments',
+    'production.asam_durable_state_snapshots',
+    'production.asam_device_nonces',
+    'production.asam_attendance_outbox_events'
   ],
-  requiredMigrations: [8, 9, 10, 34, 41, 47, 52, 53, 107],
+  requiredMigrations: [8, 9, 10, 31, 34, 39, 41, 47, 52, 53, 102, 107, 108, 114],
   requiredStorageCapabilities: ['school_instance_document_storage_hr_management_namespace'],
   authRequirements: {
     authentication: 'tenant_user_session',
@@ -319,7 +343,9 @@ export const HR_MANAGEMENT_FEATURE_TEMPLATE: ProvisionableFeatureTemplate<HrMana
     'school_instance_audit_infrastructure',
     'school_instance_email_service',
     'hr_recruitment_portal_frontend',
-    'hr_backend_api'
+    'hr_backend_api',
+    'asam_tdaa_backend_api',
+    'asam_tdaa_durable_outbox'
   ],
   externalIntegrations: [
     {
@@ -339,34 +365,51 @@ export const HR_MANAGEMENT_FEATURE_TEMPLATE: ProvisionableFeatureTemplate<HrMana
       requiredEnvVars: ['HR_CLAMAV_SCAN_URL'],
       failClosedBehavior:
         'Built-in byte-level magic-byte, EICAR, executable, and active-content inspection runs unconditionally. Under production or strict external-scanner policy, missing or unreachable HR_CLAMAV_SCAN_URL fails closed into scan_status=quarantined and blocks download until verified clean.'
+    },
+    {
+      integrationId: 'asam_optional_biometric_rfid_hardware',
+      label: 'Optional Staff Biometric/RFID Hardware & Fingerprint Corroboration',
+      requiredForCoreProvisioning: false,
+      requiredForLiveActivation: false,
+      requiredEnvVars: [],
+      failClosedBehavior:
+        'Strictly optional and disabled by default; core ASAM/TDAA twin-device attendance operates without biometric or RFID hardware. When Enhanced/Conditional biometric mode is explicitly configured by a school, raw biometric images are rejected and only signed terminal verification digests are accepted.'
     }
   ],
   defaultSettings: DEFAULT_HR_MANAGEMENT_SETTINGS,
   validateConfiguration: validateHrManagementSettings,
   provisioningInstructions: [
-    'Apply migration 053 with Forced RLS and immutable triggers on hr_employment_history and hr_audit_logs.',
+    'Apply migrations 053, 102, 107, 108, and 114 (plus 104 on shared/control-plane DBs) with Forced RLS and immutable triggers on hr_employment_history, hr_audit_logs, and attendance.asam_* ledgers.',
     'Initialize school-local hr_school_configurations, default departments, and default HR communication templates inside the school instance transaction.',
+    'Verify ASAM/TDAA production runtime registration (/api/v1/asam/*) with durable PostgreSQL persistence and zero demo school seeding.',
     'Connect school-instance document storage namespace (hr_management) and verify real byte-level malware scanning.',
     'Verify school-local SIRAT authentication and HR role grants (zero Central IAM or CMAG dependencies).',
+    'Complete per-school ASAM commissioning (campus geofences, policy, teacher onboarding/pairing) before explicit production activation.',
     'Execute automated functional, security, and two-school isolation acceptance tests.'
   ],
   rollbackInstructions: [
-    'Disable public recruitment portal and freeze new vacancy publishing while preserving immutable hr_employment_history, employee records, and hr_audit_logs per school retention policy.'
+    'Disable public recruitment portal and freeze new vacancy publishing while preserving immutable hr_employment_history, employee records, hr_audit_logs, and ASAM attendance records per school retention policy.'
   ],
   healthChecks: [
     'GET /api/v1/hr/config',
     'GET /api/v1/hr/reports',
-    'GET /api/v1/hr/public/:applicationInstanceId/portal'
+    'GET /api/v1/hr/public/:applicationInstanceId/portal',
+    'GET /api/v1/asam/persistence-status',
+    'GET /api/v1/asam/readiness'
   ],
   acceptanceTests: [
     'server/hr/hrManagement.test.ts',
-    'src/components/HrManagementUi.test.tsx'
+    'src/components/HrManagementUi.test.tsx',
+    'server/asam/asamAttendance.test.ts',
+    'server/asam/asamOnboardingAndDurability.test.ts',
+    'server/asam/asamProvisioningRemediation.test.ts'
   ],
   productionReadinessRequirements: [
     'Zero shared staff pools, central employee registries, central applicant databases, or central personnel document repositories',
     'Zero Central IAM or CMAG dependencies in CF-HR authentication, authorization, or HR communications',
-    'Forced PostgreSQL RLS across all 24 HR tables and immutable triggers on employment history and audit logs',
+    'Forced PostgreSQL RLS across all HR and school-local ASAM/TDAA tables and immutable triggers on employment history and audit logs',
     'Real byte-level file validation and malware scanning before any applicant or personnel document becomes downloadable',
+    'ASAM/TDAA production runtime uses durable PostgreSQL persistence (never test-store fallback or demo seeding) and distinguishes provisioned vs commissioned vs operational',
     'Two-school isolation, staff-movement non-transfer, and Principal anti-escalation tests passing'
   ]
 };

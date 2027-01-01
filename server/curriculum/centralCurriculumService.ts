@@ -21,6 +21,17 @@ import {
 } from './acquisition/curriculumAcquisitionOrchestrator';
 import { createCurriculumDocumentStoreFromEnv } from './acquisition/curriculumDocumentStore';
 import { NerdcHttpClient } from './acquisition/nerdcHttpClient';
+import {
+  GoogleCloudTasksEnqueuer,
+  resolveConfiguredNerdcOidcAudience,
+  StandbyCloudTasksEnqueuer,
+  type CloudTasksEnqueuerPort
+} from './acquisition/nerdcOidcAndCloudTasks';
+import {
+  NERDC_PRODUCTION_SCHEDULE_CONTRACT,
+  NerdcProductionTaskCoordinator,
+  PostgresNerdcTaskStateStore
+} from './acquisition/nerdcProductionExecution';
 import type { Pool } from 'pg';
 
 /**
@@ -40,6 +51,7 @@ export class CentralCurriculumService {
   readonly auditLogger: CurriculumAuditLoggerPort;
   private readonly pool: DatabasePool;
   private acquisitionOrchestratorInstance: CurriculumAcquisitionOrchestrator | null = null;
+  private productionCoordinatorInstance: NerdcProductionTaskCoordinator | null = null;
 
   constructor(pool: DatabasePool) {
     this.pool = pool;
@@ -93,6 +105,48 @@ export class CentralCurriculumService {
       });
     }
     return this.acquisitionOrchestratorInstance;
+  }
+
+  getProductionExecutionCoordinator(options?: {
+    env?: NodeJS.ProcessEnv;
+    tasksEnqueuer?: CloudTasksEnqueuerPort;
+  }): NerdcProductionTaskCoordinator {
+    if (options?.tasksEnqueuer || options?.env || !this.productionCoordinatorInstance) {
+      const env = options?.env ?? process.env;
+      const orchestrator = this.getAcquisitionOrchestrator();
+      const taskStore = new PostgresNerdcTaskStateStore(this.pool as unknown as Pool);
+      const dispatchEnabled = env.NERDC_CLOUD_TASKS_DISPATCH_ENABLED === 'true';
+      const tasksEnqueuer: CloudTasksEnqueuerPort =
+        options?.tasksEnqueuer ??
+        (dispatchEnabled
+          ? new GoogleCloudTasksEnqueuer({
+              projectId: (env.NERDC_GCP_PROJECT_ID || NERDC_PRODUCTION_SCHEDULE_CONTRACT.projectId).trim(),
+              region: (env.NERDC_GCP_REGION || NERDC_PRODUCTION_SCHEDULE_CONTRACT.region).trim(),
+            })
+          : new StandbyCloudTasksEnqueuer());
+      const baseUrl = (
+        env.NERDC_CLOUD_RUN_BASE_URL ||
+        env.CLOUD_RUN_SERVICE_URL ||
+        NERDC_PRODUCTION_SCHEDULE_CONTRACT.cloudRunServiceUrl
+      )
+        .trim()
+        .replace(/\/+$/, '');
+      const workerTargetUrl =
+        env.NERDC_WORKER_TARGET_URL?.trim() ||
+        `${baseUrl}${NERDC_PRODUCTION_SCHEDULE_CONTRACT.workerEndpointPath}`;
+      const coordinator = new NerdcProductionTaskCoordinator({
+        orchestrator,
+        taskStore,
+        tasksEnqueuer,
+        workerTargetUrl,
+        expectedOidcAudience: resolveConfiguredNerdcOidcAudience(env),
+      });
+      if (!options?.tasksEnqueuer && !options?.env) {
+        this.productionCoordinatorInstance = coordinator;
+      }
+      return coordinator;
+    }
+    return this.productionCoordinatorInstance;
   }
 
   async importNerdcDataset(

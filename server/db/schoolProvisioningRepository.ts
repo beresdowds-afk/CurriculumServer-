@@ -1549,43 +1549,50 @@ export class SchoolProvisioningRepository {
         throw new Error('APPLICATION_HEALTH_NOT_VERIFIED');
       }
 
-      // Verify SIRAT authentication foundation is provisioned & verified
+      // Verify SIRAT authentication foundation is provisioned & verified for this specific application instance
       const siratCfg = await client.query<{
         provisioning_verified: boolean;
         enabled_methods: string[];
+        first_admin_user_id?: string | null;
+        first_admin_onboarded_at?: Date | string | null;
       }>(
-        `SELECT provisioning_verified, enabled_methods
+        `SELECT provisioning_verified, enabled_methods, first_admin_user_id, first_admin_onboarded_at
          FROM production.school_auth_configurations
          WHERE tenant_id = $1 AND application_instance_id = $2`,
         [current.tenant_id, instanceId]
       );
+      const cfg = siratCfg.rows[0];
       if (
-        !siratCfg.rows[0] ||
-        !siratCfg.rows[0].provisioning_verified ||
-        !Array.isArray(siratCfg.rows[0].enabled_methods) ||
-        siratCfg.rows[0].enabled_methods.length === 0
+        !cfg ||
+        !cfg.provisioning_verified ||
+        !Array.isArray(cfg.enabled_methods) ||
+        cfg.enabled_methods.length === 0
       ) {
         throw new Error('SIRAT_PROVISIONING_NOT_VERIFIED');
       }
 
-      // Verify at least one active school administrator has completed onboarding
+      // Verify first school administrator onboarded specifically for THIS application instance is active
+      if (!cfg.first_admin_user_id || !cfg.first_admin_onboarded_at) {
+        throw new Error('FIRST_ADMIN_NOT_ACTIVE');
+      }
       const activeAdmin = await client.query<{ user_id: string }>(
         `SELECT m.user_id
          FROM production.memberships m
          JOIN production.users u ON u.id = m.user_id
          WHERE m.tenant_id = $1
+           AND m.user_id = $2
            AND m.status = 'active'
            AND m.revoked_at IS NULL
            AND u.account_status = 'active'
            AND m.role IN ('tenant_admin', 'proprietor', 'principal', 'ict_system_administrator')
          LIMIT 1`,
-        [current.tenant_id]
+        [current.tenant_id, cfg.first_admin_user_id]
       );
       if (!activeAdmin.rows[0]) {
         throw new Error('FIRST_ADMIN_NOT_ACTIVE');
       }
 
-      // Verify Central IAM ownership mirror is not revoked/suspended/restricted
+      // Fail closed: Central IAM ownership mirror MUST exist and be verified/authorised/active_verified
       const ownershipMirror = await client.query<{
         verification_status: string;
         authorisation_status: string;
@@ -1598,12 +1605,13 @@ export class SchoolProvisioningRepository {
         [current.tenant_id, instanceId]
       );
       const mirror = ownershipMirror.rows[0];
+      if (!mirror) {
+        throw new Error('CENTRAL_IAM_OWNERSHIP_MIRROR_MISSING');
+      }
       if (
-        mirror &&
-        (mirror.verification_status !== 'verified' ||
-          mirror.authorisation_status !== 'authorised' ||
-          mirror.activation_state === 'suspended_ownership_revoked' ||
-          mirror.activation_state === 'restricted_ownership_review')
+        mirror.verification_status !== 'verified' ||
+        mirror.authorisation_status !== 'authorised' ||
+        mirror.activation_state !== 'active_verified'
       ) {
         throw new Error('CENTRAL_IAM_OWNERSHIP_NOT_AUTHORISED');
       }

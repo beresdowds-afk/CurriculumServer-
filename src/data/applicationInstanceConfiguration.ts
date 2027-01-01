@@ -213,7 +213,8 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
       'parent_guardian_engagement',
       'school_communications',
       'gate_security_pickup',
-      'campus_logistics'
+      'campus_logistics',
+      'staff_payroll_management'
     ],
     optionalCapabilities: [
       'cf_hr',
@@ -503,6 +504,14 @@ export const APPLICATION_FEATURE_TEMPLATE_REGISTRY: readonly ApplicationFeatureT
     featureId: 'school_finance',
     templateId: 'school-finance-v1',
     versions: ['2.1.0'],
+    status: 'published',
+    provisionable: true
+  },
+  {
+    applicationId: 'app_curriculum_flow',
+    featureId: 'staff_payroll_management',
+    templateId: 'staff-payroll-v1',
+    versions: ['1.0.0'],
     status: 'published',
     provisionable: true
   },
