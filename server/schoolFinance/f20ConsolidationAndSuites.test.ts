@@ -28,6 +28,7 @@ import { evaluateAuthoritativeFeatureReadiness } from '../features/provisioningR
 import {
   LegacyF11MigrationError,
   LegacyF11ToF20MigrationService,
+  RETIRED_LEGACY_F11_IDENTIFIERS,
   assertLegacyF11NotIndependentlyActivated,
   normalizeLegacySchoolFinanceFeatureList
 } from './f11ToF20MigrationService';
@@ -89,20 +90,21 @@ const EXPECTED_F20_MIGRATIONS = [20, 29, 30, 36, 37, 45, 49, 64, 109, 113];
 // 1. CANONICAL F20 IDENTITY, LEGACY F11 RETIREMENT & CONTROLLED MIGRATION
 // =============================================================================
 
-test('F20 School Finance is single canonical identity and legacy F11 is permanently retired', () => {
-  const f20 = getCanonicalFeatureDefinition('school_finance');
-  assert.ok(f20);
-  assert.equal(f20.code, 'F20');
-  assert.equal(f20.canonicalId, 'school_finance');
-  assert.equal(f20.version, '2.1.0');
-  assert.equal(f20.provisioningRequirements.templateId, 'school-finance-v1');
-  assert.equal(f20.provisioningRequirements.templateVersion, '2.1.0');
+test('F11 School Finance is single canonical identity and obsolete F20_FINANCE_LEGACY alias is retired', () => {
+  const f11 = getCanonicalFeatureDefinition('school_finance');
+  assert.ok(f11);
+  assert.equal(f11.code, 'F11');
+  assert.equal(f11.canonicalId, 'school_finance');
+  assert.equal(f11.version, '2.1.0');
+  assert.equal(f11.provisioningRequirements.templateId, 'school-finance-v1');
+  assert.equal(f11.provisioningRequirements.templateVersion, '2.1.0');
 
-  // Legacy F11 is absent as an active canonical feature code
-  assert.equal(CANONICAL_SCHOOL_FEATURES.some(f => String(f.code) === 'F11'), false);
+  // F11 is canonical school_finance and F20 is exclusively school_legacy_data_migration
+  assert.equal(CANONICAL_SCHOOL_FEATURES.some(f => String(f.code) === 'F11' && f.canonicalId === 'school_finance'), true);
+  assert.equal(CANONICAL_SCHOOL_FEATURES.some(f => String(f.code) === 'F20' && f.canonicalId === 'school_legacy_data_migration'), true);
 
-  // Retired consolidation map routes F11 / feat_bursary_billing / bursary_psp_multi_split -> school_finance
-  for (const retiredId of ['F11', 'feat_bursary_billing', 'bursary_psp_multi_split']) {
+  // Retired consolidation map routes F20_FINANCE_LEGACY / feat_bursary_billing / bursary_psp_multi_split -> school_finance
+  for (const retiredId of ['F20_FINANCE_LEGACY', 'feat_bursary_billing', 'bursary_psp_multi_split']) {
     const entry = RETIRED_FEATURE_CONSOLIDATION_MAP.find(r => r.previousFeatureId === retiredId);
     assert.ok(entry, `${retiredId} must appear in RETIRED_FEATURE_CONSOLIDATION_MAP`);
     assert.equal(entry.canonicalDestinationId, 'school_finance');
@@ -112,15 +114,15 @@ test('F20 School Finance is single canonical identity and legacy F11 is permanen
     assert.equal(resolved.independentProvisioningProhibited, true);
   }
 
-  // Legacy F11 draft template is permanently deprecated & non-provisionable
+  // Legacy draft template is permanently deprecated & non-provisionable
   assert.equal(RETIRED_F11_TEMPLATE.status, 'deprecated');
   assert.equal(RETIRED_F11_TEMPLATE.provisionable, false);
   assert.equal(RETIRED_F11_TEMPLATE.retired, true);
   assert.equal(RETIRED_F11_TEMPLATE.retiredReplacedBy.featureId, 'school_finance');
 
-  // Remediated template registry exposes canonical school_finance (F20, 2.1.0)
+  // Remediated template registry exposes canonical school_finance (F11, 2.1.0)
   assert.equal(SCHOOL_FINANCE_REMEDIATED_TEMPLATE.featureId, 'school_finance');
-  assert.equal(SCHOOL_FINANCE_REMEDIATED_TEMPLATE.featureNumber, 20);
+  assert.equal(SCHOOL_FINANCE_REMEDIATED_TEMPLATE.featureNumber, 11);
   assert.equal(SCHOOL_FINANCE_REMEDIATED_TEMPLATE.templateId, 'school-finance-v1');
   assert.equal(SCHOOL_FINANCE_REMEDIATED_TEMPLATE.templateVersion, '2.1.0');
   assert.equal(REMEDIATED_FEATURE_TEMPLATE_REGISTRY.school_finance.featureId, 'school_finance');
@@ -207,7 +209,7 @@ test('LegacyF11ToF20MigrationService deterministically and idempotently migrates
   assert.equal(firstRun.migrated, true);
   assert.equal(firstRun.alreadyCanonical, false);
   assert.equal(firstRun.canonicalFeatureId, 'school_finance');
-  assert.equal(firstRun.canonicalFeatureCode, 'F20');
+  assert.equal(firstRun.canonicalFeatureCode, 'F11');
   assert.equal(firstRun.preservedBursaryMultiSplitCapability, true);
   assert.equal(firstRun.preservedPaymentRuntimeBindings, 3);
   assert.equal(firstRun.preservedInvoiceCount, 3);
@@ -229,10 +231,11 @@ test('LegacyF11ToF20MigrationService deterministically and idempotently migrates
 // 2. CANONICAL MIGRATIONS RECONCILIATION & MIGRATION 113 STATIC SECURITY CHECK
 // =============================================================================
 
-test('All 10 F20 migrations (020..113) are reconciled across catalog, template, and canonical migration registry, and Migration 113 enforces Forced RLS', () => {
-  const f20 = getCanonicalFeatureDefinition('school_finance')!;
-  assert.deepEqual([...f20.dataBoundary.requiredMigrations].sort((a, b) => a - b), EXPECTED_F20_MIGRATIONS);
-  assert.deepEqual([...SCHOOL_FINANCE_REMEDIATED_TEMPLATE.requiredMigrations].sort((a, b) => a - b), EXPECTED_F20_MIGRATIONS);
+test('All F11 School Finance migrations (020..121) are reconciled across catalog, template, and canonical migration registry, and Migration 113 enforces Forced RLS', () => {
+  const f11 = getCanonicalFeatureDefinition('school_finance')!;
+  const expectedWith121 = [...EXPECTED_F20_MIGRATIONS, 121];
+  assert.deepEqual([...f11.dataBoundary.requiredMigrations].sort((a, b) => a - b), expectedWith121);
+  assert.deepEqual([...SCHOOL_FINANCE_REMEDIATED_TEMPLATE.requiredMigrations].sort((a, b) => a - b), expectedWith121);
 
   const registryVersions = new Set(
     CANONICAL_MIGRATION_REGISTRY
@@ -961,3 +964,155 @@ test('F20 Suite 4 Guardian portal enforces verified guardian-ward relationship a
       err.httpStatus === 403
   );
 });
+
+// =============================================================================
+// 10. WORKSTREAM C3 — COMPLETE RETIRED F11 COVERAGE & FAIL-CLOSED PRESERVATION
+// =============================================================================
+
+test('Workstream C3.1: ALL 6 declared retired school_finance legacy identifiers are guarded against independent activation and migrated from single source of truth', async () => {
+  assert.deepEqual(
+    [...RETIRED_LEGACY_F11_IDENTIFIERS],
+    ['F20_FINANCE_LEGACY', 'feat_bursary_billing', 'bursary_psp_multi_split', 'bursary_finance', 'tpl_school_finance', 'school-finance']
+  );
+
+  // Every single retired identifier including bursary_psp_multi_split must fail closed on independent activation
+  for (const retiredId of RETIRED_LEGACY_F11_IDENTIFIERS) {
+    assert.throws(
+      () => assertLegacyF11NotIndependentlyActivated(retiredId),
+      (err: unknown) =>
+        err instanceof LegacyF11MigrationError &&
+        err.code === 'RETIRED_FEATURE_ACTIVATION_PROHIBITED' &&
+        err.httpStatus === 400,
+      `Independent activation of '${retiredId}' must be prohibited`
+    );
+  }
+
+  // Test migration of F11, tpl_school_finance, school-finance, and bursary_psp_multi_split together
+  const tenantId = randomUUID();
+  const instanceId = randomUUID();
+  const principal = createTestPrincipal(tenantId, 'tenant_admin');
+
+  const rows = new Map<string, { id: string; feature_id: string; state: string; config: Record<string, unknown> }>();
+  for (const retiredId of RETIRED_LEGACY_F11_IDENTIFIERS) {
+    rows.set(retiredId, {
+      id: randomUUID(),
+      feature_id: retiredId,
+      state: 'operational',
+      config: { legacySource: retiredId }
+    });
+  }
+
+  let queriedFeatureFilter: string[] = [];
+  const mockPool = createTestMockPool(async (sql, params) => {
+    const s = sql.replace(/\s+/g, ' ').trim();
+    if (/^(BEGIN|COMMIT|ROLLBACK|SELECT set_config)/i.test(s)) return { rows: [], rowCount: 0 };
+    if (s.includes('FROM production.instance_feature_states') && s.includes('SELECT')) {
+      queriedFeatureFilter = (params[2] as string[]) ?? [];
+      const matching = [...rows.values()].filter(r => queriedFeatureFilter.includes(r.feature_id));
+      return { rows: matching, rowCount: matching.length };
+    }
+    if (s.includes('INSERT INTO production.instance_feature_states')) {
+      const fid = String(params[2]);
+      const st = String(params[3]);
+      const cfg = typeof params[4] === 'string' ? JSON.parse(params[4]) : (params[4] as Record<string, unknown>);
+      rows.set(fid, { id: randomUUID(), feature_id: fid, state: st, config: cfg });
+      return { rows: [], rowCount: 1 };
+    }
+    if (s.includes('UPDATE production.instance_feature_states')) {
+      const rowId = String(params[1]);
+      for (const r of rows.values()) {
+        if (r.id === rowId) r.state = 'disabled';
+      }
+      return { rows: [], rowCount: 1 };
+    }
+    if (s.includes('COUNT(*)::text AS cnt')) {
+      return { rows: [{ cnt: '0' }], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  });
+
+  const svc = new LegacyF11ToF20MigrationService(mockPool);
+  const res = await svc.migrateSchoolInstanceToCanonicalF20(principal, {
+    applicationInstanceId: instanceId
+  });
+
+  // SQL query MUST have queried school_finance plus ALL 6 retired identifiers
+  for (const retiredId of RETIRED_LEGACY_F11_IDENTIFIERS) {
+    assert.ok(queriedFeatureFilter.includes(retiredId), `SQL lookup must include '${retiredId}'`);
+    assert.equal(rows.get(retiredId)?.state, 'disabled', `Retired row '${retiredId}' must be disabled`);
+  }
+
+  assert.equal(res.migrated, true);
+  assert.equal(res.migratedFromLegacyIds.length, RETIRED_LEGACY_F11_IDENTIFIERS.length);
+  assert.equal(res.preservedBursaryMultiSplitCapability, true);
+  // Zero-record preservation succeeds cleanly (0 is a valid verified count, NOT an error)
+  assert.equal(res.preservedPaymentRuntimeBindings, 0);
+  assert.equal(res.preservedFeePolicyCount, 0);
+  assert.equal(res.preservedInvoiceCount, 0);
+  assert.equal(res.preservedSubledgerJournalCount, 0);
+  assert.equal(res.preservedGeneralLedgerJournalCount, 0);
+
+  // Idempotent replay succeeds cleanly
+  const replay = await svc.migrateSchoolInstanceToCanonicalF20(principal, {
+    applicationInstanceId: instanceId
+  });
+  assert.equal(replay.migrated, false);
+  assert.equal(replay.alreadyCanonical, true);
+});
+
+test('Workstream C3.2: Failed or partial preservation count SQL queries fail closed with category diagnostics and trigger transaction ROLLBACK', async () => {
+  const tenantId = randomUUID();
+  const instanceId = randomUUID();
+  const principal = createTestPrincipal(tenantId, 'tenant_admin');
+
+  const txCommands: string[] = [];
+  const mockPool = createTestMockPool(async (sql) => {
+    const s = sql.replace(/\s+/g, ' ').trim();
+    if (/^(BEGIN|COMMIT|ROLLBACK)/i.test(s)) {
+      txCommands.push(s.toUpperCase());
+      return { rows: [], rowCount: 0 };
+    }
+    if (/^SELECT set_config/i.test(s)) return { rows: [], rowCount: 0 };
+    if (s.includes('FROM production.instance_feature_states') && s.includes('SELECT')) {
+      return {
+        rows: [{ id: randomUUID(), feature_id: 'tpl_school_finance', state: 'operational', config: {} }],
+        rowCount: 1
+      };
+    }
+    if (s.includes('INSERT INTO production.instance_feature_states') || s.includes('UPDATE production.instance_feature_states')) {
+      return { rows: [], rowCount: 1 };
+    }
+    // Fail two specific preservation tables (partial preservation verification failure)
+    if (s.includes('school_finance.student_invoices')) {
+      throw new Error('permission denied for table student_invoices');
+    }
+    if (s.includes('school_finance.journal_entries')) {
+      throw new Error('relation "school_finance.journal_entries" does not exist');
+    }
+    if (s.includes('COUNT(*)::text AS cnt')) {
+      return { rows: [{ cnt: '4' }], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  });
+
+  const svc = new LegacyF11ToF20MigrationService(mockPool);
+  let caught: unknown = null;
+  try {
+    await svc.migrateSchoolInstanceToCanonicalF20(principal, { applicationInstanceId: instanceId });
+  } catch (err) {
+    caught = err;
+  }
+
+  assert.ok(caught instanceof LegacyF11MigrationError);
+  assert.equal(caught.code, 'PRESERVATION_VERIFICATION_FAILED');
+  assert.equal(caught.httpStatus, 500);
+  assert.match(caught.message, /student_invoices/);
+  assert.match(caught.message, /general_ledger_journals/);
+  assert.equal(caught.details?.failedCategories?.length, 2);
+  assert.ok(caught.details?.failedCategories?.some(f => f.category === 'student_invoices'));
+  assert.ok(caught.details?.failedCategories?.some(f => f.category === 'general_ledger_journals'));
+  // Transaction MUST have rolled back and MUST NOT have committed
+  assert.ok(txCommands.includes('ROLLBACK'), 'Failed preservation verification must trigger transaction ROLLBACK');
+  assert.equal(txCommands.includes('COMMIT'), false, 'Failed preservation verification must never COMMIT');
+});
+

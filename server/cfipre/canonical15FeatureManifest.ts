@@ -629,9 +629,9 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     description: 'Continuous assessment compilation, grading scales, broadsheets, transcripts, and performance analytics.'
   },
   {
-    code: 'F20',
+    code: 'F11',
     featureId: 'school_finance',
-    displayName: 'F20 — School Finance',
+    displayName: 'F11 — School Finance, Bursary and Accounting',
     classification: 'school_owned_reusable_feature',
     owningApplicationId: 'app_curriculum_flow',
     supportedApplications: ['app_curriculum_flow'],
@@ -640,7 +640,7 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     templateVersion: '2.1.0',
     canonicalFeatureId: 'school_finance',
     historicalCanonical17Ids: ['F11', 'school_finance', 'feat_bursary_billing', 'bursary_psp_multi_split'],
-    legacyAliases: ['F11', 'feat_bursary_billing', 'bursary_psp_multi_split', 'tpl_school_finance', 'feat_school_finance_accounting', 'feat_fee_collection', 'bursary_finance'],
+    legacyAliases: ['f20_finance_legacy', 'feat_bursary_billing', 'bursary_psp_multi_split', 'tpl_school_finance', 'feat_school_finance_accounting', 'feat_fee_collection', 'bursary_finance'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     optionalDependencies: ['cf_hr'],
     incompatibleWith: [],
@@ -671,9 +671,9 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
       PERMISSIONS.schoolFinanceAccountingPost,
       PERMISSIONS.schoolFinanceStatementsRead
     ],
-    keywords: ['finance', 'bursary', 'fees', 'tuition', 'invoices', 'payments', 'accounting', 'payroll', 'ledger', 'f20'],
+    keywords: ['finance', 'bursary', 'fees', 'tuition', 'invoices', 'payments', 'accounting', 'payroll', 'ledger', 'f11'],
     independentSchoolOwnedData: true,
-    description: 'Authoritative consolidated F20 School Finance feature (retires legacy F11): fee policies, student invoicing, optional PSP multi-split collection, consolidated double-entry general ledger, expenses, payroll, disbursements, financial statements, SCME payment connectivity, and 4-suite integration.'
+    description: 'Authoritative canonical F11 School Finance, Bursary and Accounting feature: fee policies, student invoicing, optional PSP multi-split collection, consolidated double-entry general ledger, expenses, payroll integration, disbursements, financial statements, SCME payment connectivity, and 4-suite integration.'
   },
   {
     code: 'F12',
@@ -804,6 +804,80 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     independentSchoolOwnedData: true,
     description:
       'Unified F15 Campus Logistics domain containing four independently selectable, independently configurable, independently entitled, and independently readiness-evaluable capabilities: digital_library, boarding_hostel, school_transport, and readiness-gated central_vehicle_tracking_integration.'
+  },
+  {
+    code: 'F20',
+    featureId: 'school_legacy_data_migration',
+    displayName: 'F20 — School Legacy Data Migration & Historical Records Onboarding Engine (SLDM-HROE)',
+    classification: 'school_owned_reusable_feature',
+    owningApplicationId: 'app_curriculum_flow',
+    supportedApplications: ['app_curriculum_flow'],
+    owningEngine: 'legacyMigrationService + vertexAiExtractionService',
+    templateId: 'school-legacy-data-migration-v1',
+    templateVersion: '1.0.0',
+    canonicalFeatureId: 'school_legacy_data_migration',
+    historicalCanonical17Ids: ['school_legacy_data_migration'],
+    legacyAliases: ['sldm_hroe', 'legacy_data_migration', 'f20'],
+    mandatoryDependencies: ['school_instance_iam', 'school_administration'],
+    optionalDependencies: ['student_guardian_management', 'cf_hr', 'attendance_punctuality', 'academic_records_reporting', 'school_finance'],
+    incompatibleWith: [],
+    requiredSharedServices: [],
+    optionalSharedServices: ['central_ai_gateway', 'central_storage'],
+    migrationVersions: getCanonicalMigrationsForFeature('school_legacy_data_migration'),
+    apiPrefixes: ['/api/v1/legacy-migration'],
+    databaseTables: [
+      'production.legacy_migration_projects',
+      'production.legacy_migration_source_documents',
+      'production.legacy_migration_extraction_jobs',
+      'production.legacy_migration_extracted_records',
+      'production.legacy_migration_mapping_profiles',
+      'production.legacy_migration_validation_issues',
+      'production.legacy_migration_import_batches',
+      'production.legacy_migration_batch_items',
+      'production.legacy_migration_approvals',
+      'production.legacy_migration_record_links',
+      'production.legacy_migration_audit_logs'
+    ],
+    scriptIds: ['run_migrations', 'provision_tenant_db'],
+    permissions: [
+      PERMISSIONS.legacyMigrationRead,
+      PERMISSIONS.legacyMigrationProjectCreate,
+      PERMISSIONS.legacyMigrationUpload,
+      PERMISSIONS.legacyMigrationExtract,
+      PERMISSIONS.legacyMigrationApprove,
+      PERMISSIONS.legacyMigrationExecute
+    ],
+    keywords: ['legacy migration', 'historical records', 'onboarding', 'ocr', 'vertex ai', 'archive', 'broadsheet', 'import', 'f20', 'sldm-hroe'],
+    independentSchoolOwnedData: true,
+    description:
+      'Independently provisionable school-local legacy data migration and historical records onboarding engine (SLDM-HROE) with multiformat ingestion, Vertex AI advisory extraction, field mapping, 7-state validation, Principal/Proprietor approval gates, and idempotent import.'
+  },
+  {
+    code: 'F21',
+    featureId: 'staff_payroll_management',
+    displayName: 'F21 — Staff Salaries, Allowances & Payments Management',
+    classification: 'school_owned_reusable_feature',
+    owningApplicationId: 'app_curriculum_flow',
+    supportedApplications: ['app_curriculum_flow'],
+    owningEngine: 'staffPayrollService + payrollPspDisbursementService',
+    templateId: 'staff-payroll-v1',
+    templateVersion: '1.0.0',
+    canonicalFeatureId: 'staff_payroll_management',
+    historicalCanonical17Ids: ['staff_payroll_management'],
+    legacyAliases: ['f21'],
+    mandatoryDependencies: ['school_instance_iam', 'school_administration'],
+    optionalDependencies: ['cf_hr', 'school_finance', 'school_communications'],
+    incompatibleWith: [],
+    requiredSharedServices: [],
+    optionalSharedServices: ['central_payment_connectivity'],
+    migrationVersions: getCanonicalMigrationsForFeature('staff_payroll_management'),
+    apiPrefixes: ['/api/v1/school-payroll'],
+    databaseTables: ['school_payroll.payroll_batches', 'school_payroll.payroll_line_items', 'school_payroll.payslips'],
+    scriptIds: ['run_migrations'],
+    permissions: [PERMISSIONS.payrollView, PERMISSIONS.payrollPrepare, PERMISSIONS.payrollFinalize],
+    keywords: ['payroll', 'salary', 'salaries', 'allowances', 'payslip', 'deductions', 'paye', 'pension', 'f21'],
+    independentSchoolOwnedData: true,
+    description: 'Independently provisionable school staff payroll, salary grades, allowances, deductions, governance modes A/B/C, PSP salary disbursements, F11 accounting integration, and employee self-service payslips.'
   }
 ];
 
@@ -1140,7 +1214,9 @@ const TEMPLATE_ARTIFACT_PATHS: Readonly<Record<string, string>> = {
   'tpl_campus_logistics_digital_library': 'src/data/remediatedFeatureTemplates.ts',
   'tpl_campus_logistics_boarding_hostel': 'src/data/remediatedFeatureTemplates.ts',
   'tpl_campus_logistics_school_transport': 'src/data/remediatedFeatureTemplates.ts',
-  'tpl_campus_logistics_vehicle_tracking': 'src/data/canonicalSchoolFeatureCatalog.ts'
+  'tpl_campus_logistics_vehicle_tracking': 'src/data/canonicalSchoolFeatureCatalog.ts',
+  'school-legacy-data-migration-v1': 'src/data/legacyDataMigrationFeatureTemplate.ts',
+  'staff-payroll-v1': 'packages/shared-types/src/staffPayroll.ts'
 };
 
 export function resolveCfipreComposition(

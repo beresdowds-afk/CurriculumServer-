@@ -21,6 +21,9 @@ import type {
   SiratAuthMethod
 } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
 import { unifiedApiClient } from '../services/unifiedApiClient';
+import type { LegalDocumentRecord } from '../../packages/shared-types/src/legalPrivacyConsent';
+import { legalPrivacyClient } from '../services/legalPrivacyClient';
+import { AuthPageLegalLinksBar } from './LegalDocumentViewerModal';
 
 export type SchoolAuthPortalScreen =
   | 'school_login'
@@ -88,6 +91,26 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+  const [schoolAuthLegalDocs, setSchoolAuthLegalDocs] = useState<LegalDocumentRecord[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const schoolLookupId = config.tenantId || config.applicationInstanceId;
+    if (!schoolLookupId) return;
+    void legalPrivacyClient
+      .listPublicSchoolAuthDocuments({
+        schoolId: schoolLookupId
+      })
+      .then(res => {
+        if (active) setSchoolAuthLegalDocs(res.documents);
+      })
+      .catch(() => {
+        // Fallback branding links remain visible if school legal package is not yet published
+      });
+    return () => {
+      active = false;
+    };
+  }, [config.tenantId, config.applicationInstanceId]);
 
   useEffect(() => {
     setScreen(initialScreen);
@@ -1390,27 +1413,38 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
 
       {/* School Contact, Terms & Privacy Footer */}
       <footer className="border-t border-slate-200 bg-white px-4 sm:px-8 py-4 text-xs text-slate-500">
-        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4">
-            <span>{config.branding.schoolName}</span>
-            {config.branding.supportEmail && <span>Support: {config.branding.supportEmail}</span>}
-            {config.branding.supportPhone && <span>Tel: {config.branding.supportPhone}</span>}
+        <div className="max-w-5xl mx-auto space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-4">
+              <span>{config.branding.schoolName}</span>
+              {config.branding.supportEmail && <span>Support: {config.branding.supportEmail}</span>}
+              {config.branding.supportPhone && <span>Tel: {config.branding.supportPhone}</span>}
+            </div>
+            <div className="flex items-center gap-4">
+              {schoolAuthLegalDocs.length === 0 && config.branding.termsUrl && (
+                <a href={config.branding.termsUrl} rel="noopener noreferrer" className="hover:text-slate-800 underline">
+                  Terms of Use
+                </a>
+              )}
+              {schoolAuthLegalDocs.length === 0 && config.branding.privacyUrl && (
+                <a href={config.branding.privacyUrl} rel="noopener noreferrer" className="hover:text-slate-800 underline">
+                  Privacy Policy
+                </a>
+              )}
+              <span className="font-mono text-[11px] text-slate-400">
+                SIRAT v{config.templateVersion}
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-4">
-            {config.branding.termsUrl && (
-              <a href={config.branding.termsUrl} rel="noopener noreferrer" className="hover:text-slate-800 underline">
-                Terms of Use
-              </a>
-            )}
-            {config.branding.privacyUrl && (
-              <a href={config.branding.privacyUrl} rel="noopener noreferrer" className="hover:text-slate-800 underline">
-                Privacy Policy
-              </a>
-            )}
-            <span className="font-mono text-[11px] text-slate-400">
-              SIRAT v{config.templateVersion}
-            </span>
-          </div>
+          {schoolAuthLegalDocs.length > 0 && (
+            <AuthPageLegalLinksBar
+              domain="school_instance"
+              documents={schoolAuthLegalDocs}
+              contextLabel={`${config.branding.schoolName} Institutional Legal & Data Privacy (Data Controller: ${config.branding.schoolName})`}
+              tone="light"
+              schoolId={config.tenantId}
+            />
+          )}
         </div>
       </footer>
     </div>

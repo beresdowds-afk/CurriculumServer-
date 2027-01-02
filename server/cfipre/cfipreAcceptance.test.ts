@@ -397,11 +397,14 @@ test('CFIPRE #11: Given legacy feature identifiers, When resolved, Then all lega
   assert.equal(comp.legacyAliasResolutions.length, 2);
 });
 
-test('CFIPRE #12: Given the canonical 15-feature business inventory, When inspected, Then F0 + F1–F15 map the full F1–F17 inventory', () => {
+test('CFIPRE #12: Given the canonical feature business inventory, When inspected, Then F0 + F1–F15 + F20 + F21 map the full canonical inventory', () => {
   const businessFeatures = CFIPRE_15_FEATURE_INVENTORY.filter(f => f.classification === 'school_owned_reusable_feature');
-  assert.equal(businessFeatures.length, 15);
+  assert.equal(businessFeatures.length, 17);
   assert.equal(CFIPRE_15_FEATURE_INVENTORY.find(f => f.code === 'F0')?.featureId, 'school_instance_iam');
+  assert.equal(CFIPRE_15_FEATURE_INVENTORY.find(f => f.code === 'F11')?.featureId, 'school_finance');
   assert.equal(CFIPRE_15_FEATURE_INVENTORY.find(f => f.code === 'F15')?.featureId, 'campus_logistics');
+  assert.equal(CFIPRE_15_FEATURE_INVENTORY.find(f => f.code === 'F20')?.featureId, 'school_legacy_data_migration');
+  assert.equal(CFIPRE_15_FEATURE_INVENTORY.find(f => f.code === 'F21')?.featureId, 'staff_payroll_management');
 
   // Verify F15/F16/F17 legacy entries map to F15 campus_logistics with explicit child capabilities
   const libMap = CANONICAL_REFACTORING_MANIFEST.find(m => m.oldFeatureId === 'digital_library');
@@ -1230,7 +1233,7 @@ test('CFIPRE API RBAC: Ordinary school users are blocked (403) from script and m
     const feats = await fetch(`${base}/features`, { headers: { 'x-test-role': 'principal' } });
     assert.equal(feats.status, 200);
     const featsJson = await feats.json() as { features: unknown[] };
-    assert.equal(featsJson.features.length, 16); // F0 + 15 canonical business features
+    assert.equal(featsJson.features.length, 18); // F0 + 17 canonical business features (including F11 Finance, F20 SLDM-HROE, F21 Payroll)
 
     // Ordinary school user is BLOCKED (403) from /scripts and /migrations
     const schoolScripts = await fetch(`${base}/scripts`, { headers: { 'x-test-role': 'principal' } });

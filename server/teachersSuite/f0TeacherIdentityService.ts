@@ -158,6 +158,13 @@ export interface VerifyExclusiveOwnerAccessInput {
   claimedSubscriptionId?: string | null;
   requireActiveEntitlement?: boolean;
   allowExpiredReadOnly?: boolean;
+  /**
+   * Explicitly permits an authenticated, non-suspended owner to access statutory
+   * legal/privacy self-service endpoints (e.g. viewing acceptances or withdrawing
+   * optional consents) prior to paid subscription activation. Defaults to false
+   * so all workspace and billing operations remain fail-closed.
+   */
+  allowAuthenticatedOwnerWithoutSubscription?: boolean;
   nowMs?: number;
 }
 
@@ -2076,8 +2083,15 @@ export class F0TeacherIdentityService {
 
     const requireActive = input.requireActiveEntitlement ?? true;
     const allowExpiredReadOnly = input.allowExpiredReadOnly ?? false;
+    const allowWithoutSubscription = input.allowAuthenticatedOwnerWithoutSubscription ?? false;
 
-    if (entitlement.status === 'none' || entitlement.status === 'pending_payment' || entitlement.status === 'suspended' || entitlement.status === 'cancelled') {
+    if (
+      !allowWithoutSubscription &&
+      (entitlement.status === 'none' ||
+        entitlement.status === 'pending_payment' ||
+        entitlement.status === 'suspended' ||
+        entitlement.status === 'cancelled')
+    ) {
       this.recordAudit({
         eventType: 'f0_owner_access_denied',
         actorCsuid: session.csuid,
@@ -2094,7 +2108,7 @@ export class F0TeacherIdentityService {
       );
     }
 
-    if (entitlement.readOnlyExpiredMode && requireActive && !allowExpiredReadOnly) {
+    if (!allowWithoutSubscription && entitlement.readOnlyExpiredMode && requireActive && !allowExpiredReadOnly) {
       this.recordAudit({
         eventType: 'f0_subscription_expired_read_only',
         actorCsuid: session.csuid,

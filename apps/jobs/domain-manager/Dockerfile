@@ -22,6 +22,9 @@ COPY src/data ./src/data
 COPY server/authorization ./server/authorization
 COPY server/capabilities ./server/capabilities
 COPY server/cfipre/scriptExecutionRegistry.ts ./server/cfipre/scriptExecutionRegistry.ts
+COPY server/csiime/executionPolicyEngine.ts ./server/csiime/executionPolicyEngine.ts
+COPY server/csiime/gcpCapabilityRegistry.ts ./server/csiime/gcpCapabilityRegistry.ts
+COPY server/csiime/jobOrchestrationContracts.ts ./server/csiime/jobOrchestrationContracts.ts
 COPY server/csiime/specialistJobContracts.ts ./server/csiime/specialistJobContracts.ts
 COPY server/csiime/ledgerRepository.ts ./server/csiime/ledgerRepository.ts
 COPY server/cstame ./server/cstame

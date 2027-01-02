@@ -47,6 +47,10 @@ import {
   validateHrManagementSettings
 } from './hrManagementFeatureTemplate';
 import {
+  DEFAULT_SCHOOL_LEGACY_MIGRATION_SETTINGS,
+  validateSchoolLegacyMigrationSettings
+} from './legacyDataMigrationFeatureTemplate';
+import {
   STUDENT_REGISTRATION_FEATURE_TEMPLATE,
   validateStudentRegistrationSettings
 } from './sevenFeatureTemplates';
@@ -2146,17 +2150,17 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     ]
   },
 
-  // F20 — School Finance (retires legacy F11 feat_bursary_billing)
+  // F11 — School Finance, Bursary and Accounting (canonical finance code; retires obsolete F20 finance label & legacy feat_bursary_billing)
   {
-    code: 'F20',
+    code: 'F11',
     canonicalId: 'school_finance',
     kind: 'school_feature',
-    name: 'F20 — School Finance',
+    name: 'F11 — School Finance, Bursary and Accounting',
     owner: 'School Finance & Bursary Domain',
     owningApplicationId: 'app_curriculum_flow',
     supportedApplications: ['app_curriculum_flow'],
     responsibility:
-      'Authoritative consolidated F20 School Finance feature (retires legacy F11 feat_bursary_billing): fee policies, fee schedules, student invoicing, payment collection, bursary subledger consolidated into the authoritative double-entry general ledger, expenses, payroll financial integration (via CF-HR contract), disbursements, Trial Balance / Income Statement / Balance Sheet reporting, payment reconciliation, SCME-governed school PSP credential management, and School Admin / Management / Student / Guardian suite integration.',
+      'Authoritative canonical F11 School Finance, Bursary and Accounting feature (retires obsolete F20 finance label and legacy feat_bursary_billing alias): fee policies, fee schedules, student invoicing, payment collection, bursary subledger consolidated into the authoritative double-entry general ledger, expenses, payroll financial integration (via CF-HR/F21 contract), disbursements, Trial Balance / Income Statement / Balance Sheet reporting, payment reconciliation, SCME-governed school PSP credential management, and School Admin / Management / Student / Guardian suite integration.',
     capabilities: [
       'fee_schedules',
       'student_billing',
@@ -2178,7 +2182,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         capabilityId: 'school_payment_provider_management',
         name: 'School Payment Provider Management (SCME-Governed)',
         description:
-          'School-instance-owned PSP credential installation, validation, activation, rotation, rollback, suspension, revocation, and audit review within F20 School Finance. Governed by SCME as policy/ownership/audit authority with Google Secret Manager protected credential storage and dedicated per-school runtime workload identity provisioned via SchoolInstancePaymentProvisioningService.',
+          'School-instance-owned PSP credential installation, validation, activation, rotation, rollback, suspension, revocation, and audit review within canonical F11 School Finance. Governed by SCME as policy/ownership/audit authority with Google Secret Manager protected credential storage and dedicated per-school runtime workload identity provisioned via SchoolInstancePaymentProvisioningService.',
         defaultEnabled: true,
         requiresExternalCredentials: true,
         requiredCentralServices: ['central_payment_connectivity'],
@@ -2335,7 +2339,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       templateId: 'school-finance-v1',
       templateVersion: '2.1.0',
       legacyCompatibilityIds: [
-        'F11',
+        'F20_FINANCE_LEGACY',
         'feat_bursary_billing',
         'bursary_psp_multi_split',
         'tpl_school_finance',
@@ -2384,16 +2388,16 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       'server/schoolPaymentRuntime/schoolPaymentRemediation.test.ts'
     ],
     readinessEvidence: {
-      functionalImplementation: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'Consolidated F20 fee policies, unified GL accounting, bursary invoicing/splits, and 4-suite APIs implemented.'),
-      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Strict F20 school-finance-v1@2.1.0 validator rejecting raw bank/PSP secrets and retired F11 activation.'),
-      databaseMigration: evidence(true, ['src/db/migrations/020_school_finance_schema.sql', 'src/db/migrations/029_school_finance_fee_policies.sql', 'src/db/migrations/045_bursary_psp_multi_split.sql', 'src/db/migrations/049_payment_connectivity_and_school_finance_accounting.sql', 'src/db/migrations/109_school_payment_provider_runtime_and_feature_governance.sql', 'src/db/migrations/113_f20_school_finance_consolidation_and_suite_rbac.sql'], 'All canonical F20 migrations reconciled.'),
+      functionalImplementation: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'Consolidated canonical F11 fee policies, unified GL accounting, bursary invoicing/splits, and 4-suite APIs implemented.'),
+      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Strict F11 school-finance-v1@2.1.0 validator rejecting raw bank/PSP secrets and retired alias activation.'),
+      databaseMigration: evidence(true, ['src/db/migrations/020_school_finance_schema.sql', 'src/db/migrations/029_school_finance_fee_policies.sql', 'src/db/migrations/045_bursary_psp_multi_split.sql', 'src/db/migrations/049_payment_connectivity_and_school_finance_accounting.sql', 'src/db/migrations/109_school_payment_provider_runtime_and_feature_governance.sql', 'src/db/migrations/113_f20_school_finance_consolidation_and_suite_rbac.sql', 'src/db/migrations/121_f20_school_legacy_data_migration_and_f11_finance_reconciliation.sql'], 'All canonical F11 school finance migrations reconciled.'),
       tenantIsolationTests: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'Financial tenant, student-self, and verified guardian-ward isolation verified.'),
       iamIntegration: evidence(true, ['server/db/schoolFinanceRoutes.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'School Instance IAM finance roles and maker-checker SoD enforced.'),
       centralServiceIntegration: evidence(true, ['server/paymentConnectivity/paymentConnectivity.test.ts', 'server/schoolPaymentProvisioning/schoolInstancePaymentProvisioning.test.ts'], 'Integrated with SCME and SchoolInstancePaymentProvisioningService.'),
-      provisioningTests: evidence(true, ['server/db/schoolFinanceTemplate.test.ts', 'server/features/provisioningReadiness.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'Provisioning, legacy F11 migration, and governance gates verified.'),
+      provisioningTests: evidence(true, ['server/db/schoolFinanceTemplate.test.ts', 'server/features/provisioningReadiness.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'Provisioning, legacy alias migration, and governance gates verified.'),
       failureHandlingTests: evidence(true, ['server/bursary/bursaryMultiSplit.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'Missing PSP credentials and unverified runtime fail closed cleanly.'),
       securityTests: evidence(true, ['server/db/schoolSettlementAccounts.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts'], 'Webhook signature, IDOR prevention, SoD, and settlement controls verified.'),
-      acceptanceTests: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'All F20 consolidation and finance acceptance suites passing.'),
+      acceptanceTests: evidence(true, ['server/schoolFinance/schoolFinanceAccounting.test.ts', 'server/schoolFinance/f20ConsolidationAndSuites.test.ts', 'server/bursary/bursaryMultiSplit.test.ts'], 'All F11 finance acceptance suites passing.'),
       operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Provisionable in controlled environments; live production approval requires formal human sign-off and live Cloud SQL/SCME verification.')
     },
     defaultConfiguration: {
@@ -2402,7 +2406,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       enableBursaryPspMultiSplit: false,
       requireDualApprovalForSettlementAccounts: true
     },
-    validateConfiguration: makeStandardValidator('F20 — School Finance', (obj, errors) => {
+    validateConfiguration: makeStandardValidator('F11 — School Finance, Bursary and Accounting', (obj, errors) => {
       if (typeof obj.currency !== 'string' || !/^[A-Z]{3}$/.test(obj.currency)) {
         errors.push('currency must be a 3-letter ISO currency code (e.g. NGN, USD).');
       }
@@ -2973,6 +2977,221 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     ]
   },
 
+  // F20 — School Legacy Data Migration & Historical Records Onboarding Engine (SLDM-HROE)
+  {
+    code: 'F20',
+    canonicalId: 'school_legacy_data_migration',
+    kind: 'school_feature',
+    name: 'F20 — School Legacy Data Migration & Historical Records Onboarding Engine (SLDM-HROE)',
+    owner: 'School Data Onboarding & Archival Integrity Domain',
+    owningApplicationId: 'app_curriculum_flow',
+    supportedApplications: ['app_curriculum_flow'],
+    responsibility:
+      'Independently provisionable school-local legacy data migration and historical records onboarding engine (SLDM-HROE). Supports multiformat upload (JPG/JPEG/PNG/PDF/XLSX/XLS/CSV/JSON/DOCX/TXT/SQL), Vertex AI-assisted advisory OCR/structured extraction via Central AI Gateway, school-level reusable field mapping & normalisation, formal 7-state validation & duplicate reconciliation, historical-vs-operational separation, Principal/Proprietor approval gates with strict ICT separation of duties, idempotent bounded-batch import into canonical F1/F2/F3/F4/F10/F11 tables, and immutable source-to-destination traceability.',
+    capabilities: [
+      'multiformat_legacy_document_upload',
+      'malware_and_magic_byte_inspection',
+      'vertex_ai_advisory_ocr_extraction',
+      'structured_spreadsheet_and_sql_parsing',
+      'legacy_header_alias_and_mapping_profiles',
+      'formal_validation_and_duplicate_reconciliation',
+      'historical_vs_operational_data_separation',
+      'principal_proprietor_approval_workflow',
+      'idempotent_bounded_batch_import',
+      'source_to_destination_provenance_traceability',
+      'immutable_migration_audit_ledger'
+    ],
+    optionalCapabilities: [
+      {
+        capabilityId: 'vertex_ai_multimodal_extraction',
+        name: 'Vertex AI Multimodal OCR & Scanned Document Extraction',
+        description:
+          'Extracts structured records, tables, and handwritten register fields from JPG, JPEG, PNG, and PDF scans via the Central AI Gateway into advisory staging tables (never auto-approves or writes directly to production).',
+        defaultEnabled: true,
+        requiresExternalCredentials: true,
+        requiredCentralServices: ['central_ai_gateway'],
+        honestReadinessNote:
+          'Live Vertex AI multimodal extraction requires configured GCP Vertex AI service-account impersonation or Central AI Gateway credentials; structured CSV/JSON/XLSX/XLS/DOCX/TXT/SQL parsers remain operational without external AI credentials.'
+      }
+    ],
+    version: '1.0.0',
+    declaredLifecycleStage: 'provisionable',
+    publishedFlag: true,
+    provisionableFlag: true,
+    dependencies: ['school_instance_iam', 'school_administration'],
+    optionalDependencies: [
+      'student_guardian_management',
+      'cf_hr',
+      'attendance_punctuality',
+      'academic_records_reporting',
+      'school_finance'
+    ],
+    incompatibleWith: [],
+    centralServiceDependencies: [
+      {
+        serviceId: 'central_ai_gateway',
+        mode: 'conditional',
+        condition: 'Required for Vertex AI multimodal OCR/table/handwriting extraction from JPG, JPEG, PNG, and PDF scans.',
+        degradedBehaviorWhenUnavailable:
+          'Structured parsers (CSV, JSON, XLSX, XLS, DOCX, TXT, SQL), staging review, mapping, validation, approval, and idempotent import remain fully operational while image/PDF AI extraction fails closed cleanly.'
+      },
+      {
+        serviceId: 'central_storage',
+        mode: 'optional',
+        condition: 'Optional school-isolated archival storage for immutable uploaded legacy evidence files.',
+        degradedBehaviorWhenUnavailable:
+          'School-local immutable evidence storage adapter retains SHA-256 verified files under tenant isolation.'
+      }
+    ],
+    dataBoundary: {
+      dataOwnership: 'school_local',
+      crossTenantIsolation: 'forced_rls_tenant_scoped',
+      sharedCrossSchoolPoolProhibited: true,
+      databaseTables: [
+        'production.legacy_migration_projects',
+        'production.legacy_migration_source_documents',
+        'production.legacy_migration_extraction_jobs',
+        'production.legacy_migration_extracted_records',
+        'production.legacy_migration_mapping_profiles',
+        'production.legacy_migration_validation_issues',
+        'production.legacy_migration_import_batches',
+        'production.legacy_migration_batch_items',
+        'production.legacy_migration_approvals',
+        'production.legacy_migration_record_links',
+        'production.legacy_migration_audit_logs'
+      ],
+      requiredMigrations: getCanonicalMigrationsForFeature('school_legacy_data_migration'),
+      storageInfrastructure: 'central_storage_school_isolated',
+      storageNamespacePattern: 'tenants/{tenantId}/legacy-migration/*',
+      storageQuotaEnforced: true,
+      documentIsolationRules: [
+        'Every migration project, source file, extracted staging row, mapping profile, approval, record link, and audit log is strictly school-local with Forced RLS.',
+        'Mapping profiles are never shared across schools (shared_across_schools = false).',
+        'Control-plane / super_admin identities are strictly prohibited from accessing school-owned migration records.',
+        'Historical former students, former staff, past exam scores, past attendance, and past balances remain explicitly marked historical and never masquerade as active operational records.'
+      ]
+    },
+    iamRequirements: {
+      consumesSchoolInstanceIam: true,
+      independentAuthProhibited: true,
+      jobTitlesNeverGrantPermissions: true,
+      requiredRoles: [
+        'proprietor',
+        'principal',
+        'tenant_admin',
+        'school_admin',
+        'ict_system_administrator',
+        'ict_administrator',
+        'ict_technician',
+        'academic_administrator',
+        'examination_officer',
+        'bursar',
+        'school_bursar',
+        'hr_administrator',
+        'migration_auditor'
+      ],
+      requiredPermissions: [
+        'legacy_migration.read',
+        'legacy_migration.project.create',
+        'legacy_migration.upload',
+        'legacy_migration.extract',
+        'legacy_migration.mapping.manage',
+        'legacy_migration.validation.manage',
+        'legacy_migration.preview',
+        'legacy_migration.submit',
+        'legacy_migration.approve',
+        'legacy_migration.execute',
+        'legacy_migration.audit.read',
+        'legacy_migration.sources.manage'
+      ],
+      accessControlBoundaries: [
+        'Strict Principal/Proprietor vs ICT Administrator separation of duties: ICT staff can upload, extract, map, validate, preview, and submit, but can NEVER approve or execute final production imports.',
+        'Domain-level confidentiality enforced: ICT cannot access confidential HR, medical, or restricted finance migration domains without holding explicit domain permissions (hr.confidential.read, students.medical.read, school_finance.accounting.read).',
+        'Vertex AI extraction output is strictly advisory into staging and never bypasses validation or human approval.'
+      ],
+      administrativeOperations: [
+        'create_migration_project',
+        'upload_legacy_source_document',
+        'run_extraction_job',
+        'manage_mapping_profile',
+        'reconcile_duplicates',
+        'approve_migration_batch',
+        'execute_idempotent_import'
+      ],
+      readWritePermissions: {
+        read: ['legacy_migration.read', 'legacy_migration.preview', 'legacy_migration.audit.read'],
+        write: [
+          'legacy_migration.project.create',
+          'legacy_migration.upload',
+          'legacy_migration.extract',
+          'legacy_migration.mapping.manage',
+          'legacy_migration.validation.manage',
+          'legacy_migration.submit',
+          'legacy_migration.approve',
+          'legacy_migration.execute',
+          'legacy_migration.sources.manage'
+        ]
+      },
+      sensitiveDataAccess: [
+        'legacy_student_medical_records',
+        'legacy_hr_confidential_files',
+        'legacy_financial_ledgers_and_receipts',
+        'immutable_source_evidence_scans'
+      ],
+      auditRequirements: [
+        'Append-only immutable audit log recording every project creation, file upload, quarantine/rejection, extraction run, mapping edit, manual correction, approval, batch import, partial failure, and source download.'
+      ]
+    },
+    provisioningRequirements: {
+      templateId: 'school-legacy-data-migration-v1',
+      templateVersion: '1.0.0',
+      legacyCompatibilityIds: ['sldm_hroe', 'legacy_data_migration'],
+      requiresHumanApproval: false,
+      apiEndpoints: [
+        '/api/v1/legacy-migration/projects',
+        '/api/v1/legacy-migration/projects/:projectId/sources',
+        '/api/v1/legacy-migration/projects/:projectId/extract',
+        '/api/v1/legacy-migration/projects/:projectId/records',
+        '/api/v1/legacy-migration/projects/:projectId/mapping-profiles',
+        '/api/v1/legacy-migration/projects/:projectId/validate',
+        '/api/v1/legacy-migration/projects/:projectId/preview',
+        '/api/v1/legacy-migration/projects/:projectId/submit',
+        '/api/v1/legacy-migration/projects/:projectId/approve',
+        '/api/v1/legacy-migration/projects/:projectId/execute',
+        '/api/v1/legacy-migration/projects/:projectId/reconciliation',
+        '/api/v1/legacy-migration/projects/:projectId/audit'
+      ]
+    },
+    acceptanceTests: ['server/legacyMigration/f20LegacyMigrationComprehensive.test.ts'],
+    readinessEvidence: {
+      functionalImplementation: evidence(true, ['server/legacyMigration/legacyMigrationService.ts', 'server/legacyMigration/vertexAiExtractionService.ts', 'server/legacyMigration/fieldMappingAndValidationEngine.ts', 'server/legacyMigration/domainMigrationAdapters.ts'], 'Complete 20-domain F20 SLDM-HROE staging, extraction, mapping, validation, approval, and idempotent import engine implemented.'),
+      configurationSchema: evidence(true, ['src/data/legacyDataMigrationFeatureTemplate.ts'], 'Strict F20 configuration validator rejecting embedded secrets and unsafe overrides.'),
+      databaseMigration: evidence(true, ['src/db/migrations/121_f20_school_legacy_data_migration_and_f11_finance_reconciliation.sql'], 'Migration 121 with 11 Forced-RLS tables, immutability triggers, RBAC seeds, and F11 finance reconciliation.'),
+      tenantIsolationTests: evidence(true, ['server/legacyMigration/f20LegacyMigrationComprehensive.test.ts'], 'Cross-tenant, cross-school, and control-plane denial verified.'),
+      iamIntegration: evidence(true, ['server/authorization/permissions.ts', 'server/legacyMigration/f20LegacyMigrationComprehensive.test.ts'], '12 legacy_migration.* permissions and Principal vs ICT separation of duties verified.'),
+      centralServiceIntegration: evidence(true, ['server/ai/capabilityRegistry.ts', 'server/legacyMigration/vertexAiExtractionService.ts'], 'Provider-abstracted Vertex AI extraction registered under LEGACY_DATA_EXTRACTION capability.'),
+      provisioningTests: evidence(true, ['server/legacyMigration/f20LegacyMigrationComprehensive.test.ts'], 'Independent provisioning, dependency resolution, entitlement enforcement, disablement, and F11/F20 reconciliation verified.'),
+      failureHandlingTests: evidence(true, ['server/legacyMigration/f20LegacyMigrationComprehensive.test.ts'], 'Malicious upload quarantine, AI extraction retry/failure handling, and partial-import recovery verified.'),
+      securityTests: evidence(true, ['server/legacyMigration/f20LegacyMigrationComprehensive.test.ts'], 'Magic-byte, EICAR/PDF-JS malware, prompt-injection sanitization, SoD, and confidentiality boundaries verified.'),
+      acceptanceTests: evidence(true, ['server/legacyMigration/f20LegacyMigrationComprehensive.test.ts'], 'Comprehensive F20 acceptance suite passing.'),
+      operationalReadiness: evidence(true, ['src/data/legacyDataMigrationFeatureTemplate.ts'], 'Provisionable in controlled environments; formal human production_approved sign-off, live Cloud SQL migration 121 execution, ClamAV daemon, and live Vertex AI IAM commissioning remain required before live production activation.')
+    },
+    defaultConfiguration: { ...DEFAULT_SCHOOL_LEGACY_MIGRATION_SETTINGS },
+    validateConfiguration: (input: unknown) => {
+      const res = validateSchoolLegacyMigrationSettings(input);
+      return {
+        valid: res.valid,
+        errors: res.errors,
+        ...(res.settings ? { sanitizedSettings: res.settings as unknown as Record<string, unknown> } : {})
+      };
+    },
+    honestLimitations: [
+      'Live Vertex AI multimodal extraction requires configured GCP Vertex AI service-account impersonation and Central AI Gateway credentials.',
+      'Production malware scanning requires an active ClamAV daemon endpoint (`CLAMAV_SCAN_ENDPOINT`) for fail-closed external binary verification in addition to built-in EICAR, magic-byte, PE/ELF/Mach-O, PDF JS, and OOXML macro detection.',
+      'Formal human production_approved governance sign-off and live Cloud SQL migration 121 verification remain required before live school production activation.'
+    ]
+  },
+
   // F21 — Staff Salaries, Allowances & Payments Management
   {
     code: 'F21',
@@ -2983,7 +3202,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     owningApplicationId: 'app_curriculum_flow',
     supportedApplications: ['app_curriculum_flow'],
     responsibility:
-      'Independently provisionable school-instance staff payroll, salary grades, allowances, configurable PAYE/pension deductions, multi-mode authorization governance (Modes A/B/C), real school-provisioned PSP disbursements, idempotent F20 general-ledger integration, and self-only employee payslips. Consumes F3 HR employee master, existing school PSP infrastructure (SCME/runtime), and F20 Finance without duplicating any of them.',
+      'Independently provisionable school-instance staff payroll, salary grades, allowances, configurable PAYE/pension deductions, multi-mode authorization governance (Modes A/B/C), real school-provisioned PSP disbursements, idempotent F11 general-ledger integration, and self-only employee payslips. Consumes F3 HR employee master, existing school PSP infrastructure (SCME/runtime), and canonical F11 School Finance without duplicating any of them.',
     capabilities: [
       'staff_payroll_registry',
       'salary_grades_and_history',
@@ -2992,7 +3211,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       'payroll_calculation_and_workflow',
       'multi_mode_payroll_governance',
       'school_psp_salary_disbursement',
-      'f20_payroll_accounting_integration',
+      'f11_payroll_accounting_integration',
       'employee_self_service_payslips'
     ],
     optionalCapabilities: [],
@@ -4057,25 +4276,25 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     migrationTreatment: 'app_cbt_sovereign publishes results through F10 (academic_records_reporting) contract.',
     allowDirectIndependentProvisioning: false
   },
-  // F20 — School Finance (retired legacy F11 aliases)
+  // F11 — School Finance, Bursary and Accounting (retired obsolete F20 finance label & legacy aliases)
   {
-    previousFeatureId: 'F11',
-    previousSource: 'Legacy F11 School Finance code',
-    previousResponsibility: 'Retired legacy F11 feature code for School Finance',
+    previousFeatureId: 'F20_FINANCE_LEGACY',
+    previousSource: 'Obsolete F20 School Finance code assignment (retired by Migration 121)',
+    previousResponsibility: 'Obsolete F20 code label for School Finance',
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'renamed',
-    migrationTreatment: 'Retired legacy F11 code; consolidated into canonical F20 (school_finance, school-finance-v1@2.1.0). Independent provisioning prohibited.',
+    migrationTreatment: 'Obsolete F20 finance label retired; restored to canonical F11 (school_finance, school-finance-v1@2.1.0). F20 now resolves exclusively to school_legacy_data_migration (SLDM-HROE).',
     allowDirectIndependentProvisioning: false
   },
   {
     previousFeatureId: 'feat_bursary_billing',
     previousSource: 'src/data/applicationRegistryData.ts & remediatedFeatureTemplates.ts',
-    previousResponsibility: 'Retired legacy F11 School Finance & Bursary Billing',
+    previousResponsibility: 'Legacy School Finance & Bursary Billing alias',
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'renamed',
-    migrationTreatment: 'Retired legacy F11 feature ID; consolidated into canonical F20 (school_finance, school-finance-v1@2.1.0). Independent provisioning prohibited.',
+    migrationTreatment: 'Retired legacy alias; consolidated into canonical F11 (school_finance, school-finance-v1@2.1.0). Independent provisioning prohibited.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -4085,7 +4304,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Mapped to canonical F20 (school_finance).',
+    migrationTreatment: 'Mapped to canonical F11 (school_finance).',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -4096,7 +4315,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     destinationKind: 'optional_capability',
     optionalCapabilityId: 'bursary_psp_multi_split',
     action: 'converted_to_optional_capability',
-    migrationTreatment: 'Integrated as optional capability bursary_psp_multi_split under canonical F20 (school_finance); consumes SCME and central_payment_connectivity.',
+    migrationTreatment: 'Integrated as optional capability bursary_psp_multi_split under canonical F11 (school_finance); consumes SCME and central_payment_connectivity.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -4106,7 +4325,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance).',
+    migrationTreatment: 'Bundle entry mapped to canonical F11 (school_finance).',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -4117,7 +4336,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     destinationKind: 'optional_capability',
     optionalCapabilityId: 'bursary_psp_multi_split',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance) + optional bursary_psp_multi_split capability.',
+    migrationTreatment: 'Bundle entry mapped to canonical F11 (school_finance) + optional bursary_psp_multi_split capability.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -4127,7 +4346,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance).',
+    migrationTreatment: 'Bundle entry mapped to canonical F11 (school_finance).',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -4137,7 +4356,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance) with explicit CF-HR payroll integration contract.',
+    migrationTreatment: 'Bundle entry mapped to canonical F11 (school_finance) with explicit CF-HR/F21 payroll integration contract.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -4147,7 +4366,7 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     canonicalDestinationId: 'school_finance',
     destinationKind: 'canonical_feature',
     action: 'merged',
-    migrationTreatment: 'Bundle entry mapped to canonical F20 (school_finance).',
+    migrationTreatment: 'Bundle entry mapped to canonical F11 (school_finance).',
     allowDirectIndependentProvisioning: false
   },
   // F13 — School Communications
@@ -4429,6 +4648,17 @@ export function resolveToCanonicalIdentity(inputId: string): CanonicalIdResoluti
       found: true,
       canonicalId: trimmed as CanonicalFeatureOrFoundationId,
       destinationKind: 'canonical_feature',
+      wasRetiredAlias: false,
+      independentProvisioningProhibited: false
+    };
+  }
+  const byCode = ALL_CANONICAL_FEATURES_AND_FOUNDATION.find(f => f.code === trimmed.toUpperCase());
+  if (byCode) {
+    return {
+      inputId: trimmed,
+      found: true,
+      canonicalId: byCode.canonicalId,
+      destinationKind: byCode.kind === 'mandatory_foundation' ? 'foundation' : 'canonical_feature',
       wasRetiredAlias: false,
       independentProvisioningProhibited: false
     };

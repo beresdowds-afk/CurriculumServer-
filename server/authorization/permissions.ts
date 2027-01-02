@@ -208,7 +208,7 @@ export const PERMISSIONS = {
   paymentConnectivityProvision: 'payment_connectivity.provision',
   paymentConnectivityManage: 'payment_connectivity.manage',
 
-  // School Finance Accounting & 4-Suite Portals (Feature 20)
+  // School Finance Accounting & 4-Suite Portals (Canonical F11)
   schoolFinanceAccountingRead: 'school_finance.accounting.read',
   schoolFinanceAccountingPost: 'school_finance.accounting.post',
   schoolFinanceExpensesManage: 'school_finance.expenses.manage',
@@ -303,6 +303,20 @@ export const PERMISSIONS = {
   payrollReportsView: 'payroll.reports.view',
   payrollConfigurationManage: 'payroll.configuration.manage',
   payrollSelfRead: 'payroll.self.read',
+
+  // F20 — School Legacy Data Migration & Historical Records Onboarding Engine (SLDM-HROE)
+  legacyMigrationRead: 'legacy_migration.read',
+  legacyMigrationProjectCreate: 'legacy_migration.project.create',
+  legacyMigrationUpload: 'legacy_migration.upload',
+  legacyMigrationExtract: 'legacy_migration.extract',
+  legacyMigrationMappingManage: 'legacy_migration.mapping.manage',
+  legacyMigrationValidationManage: 'legacy_migration.validation.manage',
+  legacyMigrationPreview: 'legacy_migration.preview',
+  legacyMigrationSubmit: 'legacy_migration.submit',
+  legacyMigrationApprove: 'legacy_migration.approve',
+  legacyMigrationExecute: 'legacy_migration.execute',
+  legacyMigrationAuditRead: 'legacy_migration.audit.read',
+  legacyMigrationSourcesManage: 'legacy_migration.sources.manage',
 
   // CS-SCME — Central Secrets & Credentials Management Engine (platform-only; never tenant-assignable)
   scmeDashboardRead: 'scme.dashboard.read',
@@ -422,7 +436,10 @@ export const TENANT_ROLES = {
   interviewPanelMember: 'interview_panel_member',
   hrAuditor: 'hr_auditor',
   schoolAdmin: 'school_admin',
-  nonTeachingStaff: 'non_teaching_staff'
+  nonTeachingStaff: 'non_teaching_staff',
+  ictAdministrator: 'ict_administrator',
+  academicAdministrator: 'academic_administrator',
+  migrationAuditor: 'migration_auditor'
 } as const;
 
 export type TenantRoleCode = typeof TENANT_ROLES[keyof typeof TENANT_ROLES];
@@ -764,6 +781,172 @@ export const CANONICAL_F21_PAYROLL_ROLE_MATRIX: Readonly<
   ],
   teacher: [PERMISSIONS.payrollSelfRead],
   non_teaching_staff: [PERMISSIONS.payrollSelfRead]
+});
+
+/**
+ * Canonical F20 School Legacy Data Migration (SLDM-HROE) least-privilege permission matrix.
+ * Authoritative runtime grants live in PostgreSQL (production.role_permissions, migration 121).
+ *
+ * CRITICAL SECURITY INVARIANTS (Part 13):
+ *   - ICT Administrator / ICT Technician NEVER receives `legacy_migration.approve` or
+ *     `legacy_migration.execute`.
+ *   - ICT cannot bypass domain-level confidential permissions (`hr.confidential.read`,
+ *     `students.medical.read`, `school_finance.accounting.read`).
+ *   - Only Proprietor / Principal / Tenant Admin hold `legacy_migration.approve` and
+ *     `legacy_migration.execute`.
+ *   - Control-plane / super_admin identities are strictly excluded from school-owned
+ *     migration records.
+ */
+export const CANONICAL_F20_LEGACY_MIGRATION_ROLE_MATRIX: Readonly<
+  Record<
+    | 'proprietor'
+    | 'principal'
+    | 'tenant_admin'
+    | 'school_admin'
+    | 'ict_system_administrator'
+    | 'ict_administrator'
+    | 'ict_technician'
+    | 'academic_administrator'
+    | 'examination_officer'
+    | 'bursar'
+    | 'school_bursar'
+    | 'hr_administrator'
+    | 'migration_auditor',
+    readonly PermissionCode[]
+  >
+> = Object.freeze({
+  proprietor: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationProjectCreate,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit,
+    PERMISSIONS.legacyMigrationApprove,
+    PERMISSIONS.legacyMigrationExecute,
+    PERMISSIONS.legacyMigrationAuditRead,
+    PERMISSIONS.legacyMigrationSourcesManage
+  ],
+  principal: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationProjectCreate,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit,
+    PERMISSIONS.legacyMigrationApprove,
+    PERMISSIONS.legacyMigrationExecute,
+    PERMISSIONS.legacyMigrationAuditRead,
+    PERMISSIONS.legacyMigrationSourcesManage
+  ],
+  tenant_admin: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationProjectCreate,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit,
+    PERMISSIONS.legacyMigrationApprove,
+    PERMISSIONS.legacyMigrationExecute,
+    PERMISSIONS.legacyMigrationAuditRead,
+    PERMISSIONS.legacyMigrationSourcesManage
+  ],
+  school_admin: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationProjectCreate,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit,
+    PERMISSIONS.legacyMigrationAuditRead,
+    PERMISSIONS.legacyMigrationSourcesManage
+  ],
+  ict_system_administrator: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationProjectCreate,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit,
+    PERMISSIONS.legacyMigrationSourcesManage
+  ],
+  ict_administrator: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationProjectCreate,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit,
+    PERMISSIONS.legacyMigrationSourcesManage
+  ],
+  ict_technician: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationPreview
+  ],
+  academic_administrator: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit
+  ],
+  examination_officer: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit
+  ],
+  bursar: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit
+  ],
+  school_bursar: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit
+  ],
+  hr_administrator: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationUpload,
+    PERMISSIONS.legacyMigrationExtract,
+    PERMISSIONS.legacyMigrationMappingManage,
+    PERMISSIONS.legacyMigrationValidationManage,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationSubmit
+  ],
+  migration_auditor: [
+    PERMISSIONS.legacyMigrationRead,
+    PERMISSIONS.legacyMigrationPreview,
+    PERMISSIONS.legacyMigrationAuditRead
+  ]
 });
 
 // Platform administration is deliberately not a tenant role.

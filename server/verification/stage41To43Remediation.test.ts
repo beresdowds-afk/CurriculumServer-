@@ -109,10 +109,11 @@ function createMockCloudBuildClient(options?: {
 // =============================================================================
 // 1. Stage 4.1 — Canonical Migration Registry 001–090 Closure
 // =============================================================================
-test('Stage 4.1: CANONICAL_MIGRATION_REGISTRY covers all 109 disk migrations (001–109) with zero unregistered files', () => {
+test('Stage 4.1: CANONICAL_MIGRATION_REGISTRY covers all disk migrations (001–N) with zero unregistered files', () => {
   const report = generateF0ToF15MigrationCoverageReport(REPO_ROOT);
-  assert.equal(report.totalDiskMigrations, 109);
-  assert.equal(report.totalRegistryMigrations, 109);
+  assert.ok(CANONICAL_MIGRATION_REGISTRY.length >= 119);
+  assert.equal(report.totalDiskMigrations, CANONICAL_MIGRATION_REGISTRY.length);
+  assert.equal(report.totalRegistryMigrations, CANONICAL_MIGRATION_REGISTRY.length);
   assert.equal(report.unregisteredDiskFiles.length, 0);
   assert.equal(report.missingRegistryFiles.length, 0);
   assert.equal(report.allValid, true);

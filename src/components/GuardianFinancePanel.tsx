@@ -75,7 +75,7 @@ export const GuardianFinancePanel: React.FC<GuardianFinancePanelProps> = ({
       setError(
         err && typeof err === 'object' && 'error' in err && typeof err.error === 'string'
           ? err.error
-          : 'Unable to load verified ward finance obligations from School Finance (F20).'
+          : 'Unable to load verified ward finance obligations from School Finance (F11).'
       );
     } finally {
       setLoading(false);
@@ -131,7 +131,7 @@ export const GuardianFinancePanel: React.FC<GuardianFinancePanelProps> = ({
     >
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div>
-          <h3 className="text-base font-bold text-slate-900">Verified Ward Fees, Payments &amp; Receipts (F20)</h3>
+          <h3 className="text-base font-bold text-slate-900">Verified Ward Fees, Payments &amp; Receipts (F11)</h3>
           <p className="text-xs text-slate-500">
             Access is restricted to verified guardian-ward relationships with explicit finance permission. School fees are separate from Curriculum Server platform billing.
           </p>

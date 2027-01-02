@@ -15,6 +15,7 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -38,7 +39,10 @@ import {
   ShellScriptGovernanceService,
   type CloudBuildScriptDispatcher
 } from '../csiime/shellScriptGovernanceService';
-import { evaluateProductionReadinessGate } from './productionReadinessGate';
+import {
+  auditPublicInternalPromptArtifacts,
+  evaluateProductionReadinessGate
+} from './productionReadinessGate';
 import { runReadOnlyGcpVerification } from '../../scripts/gcp-acceptance/verify-live-gcp-readonly';
 import {
   runPrivateBackendConnectivityProbe,
@@ -314,19 +318,32 @@ test('Phase 4.1: Cloud Build monitor handles SUCCESS, TIMEOUT, CANCELLED, STATUS
 });
 
 // =============================================================================
-// 3. Migration Registry Consistency (v2026.12.29-m109, 001–109)
+// 3. Migration Registry Consistency (registry-derived contiguous 001–N closure)
 // =============================================================================
-test('Phase 1.2: CANONICAL_MIGRATION_REGISTRY v2026.12.29-m109 is contiguous 001–109 and isolates central SCME/textbook migrations', () => {
-  assert.equal(CANONICAL_MIGRATION_REGISTRY_VERSION, '2026.12.29-m109');
-  assert.equal(CANONICAL_MIGRATION_REGISTRY.length, 109);
-  for (let i = 0; i < CANONICAL_MIGRATION_REGISTRY.length; i += 1) {
+test('Phase 1.2: CANONICAL_MIGRATION_REGISTRY is contiguous 001–N, includes 110 & 119, matches disk, and isolates central SCME/textbook migrations', () => {
+  const expectedCount = CANONICAL_MIGRATION_REGISTRY.length;
+  assert.ok(expectedCount >= 119, `Expected >= 119 registered migrations, got ${expectedCount}`);
+  assert.equal(
+    CANONICAL_MIGRATION_REGISTRY_VERSION.endsWith(`-m${expectedCount}`),
+    true,
+    `Registry version ${CANONICAL_MIGRATION_REGISTRY_VERSION} must match -m${expectedCount}`
+  );
+  for (let i = 0; i < expectedCount; i += 1) {
     assert.equal(CANONICAL_MIGRATION_REGISTRY[i].version, i + 1);
   }
+  assert.ok(
+    CANONICAL_MIGRATION_REGISTRY.find((m) => m.version === 110 && m.filename === '110_tenant_safe_domain_lifecycle_hardening.sql'),
+    'Migration 110 must be registered in sequence'
+  );
+  assert.ok(
+    CANONICAL_MIGRATION_REGISTRY.find((m) => m.version === 119 && m.filename === '119_domain_lifecycle_schema_and_rls_reconciliation.sql'),
+    'Forward-only corrective Migration 119 must be registered'
+  );
 
   const report = generateF0ToF15MigrationCoverageReport(REPO_ROOT);
-  assert.equal(report.registryVersion, '2026.12.29-m109');
-  assert.equal(report.totalDiskMigrations, 109);
-  assert.equal(report.totalRegistryMigrations, 109);
+  assert.equal(report.registryVersion, CANONICAL_MIGRATION_REGISTRY_VERSION);
+  assert.equal(report.totalDiskMigrations, expectedCount);
+  assert.equal(report.totalRegistryMigrations, expectedCount);
   assert.equal(report.unregisteredDiskFiles.length, 0);
   assert.equal(report.missingRegistryFiles.length, 0);
   assert.equal(report.allValid, true);
@@ -546,4 +563,34 @@ test('Phase 11–13: Machine-enforced Production Readiness Gate fails closed on 
   assert.doesNotThrow(() =>
     validateInternalServiceProbeTarget('unified-backend', 'https://unified-backend-797788066041.europe-west1.run.app')
   );
+});
+
+test('Workstream F: Public prompt hygiene audit passes on clean workspace and fails REPO-01 closed when internal AI Studio prompt artifacts exist under public/', () => {
+  const cleanAudit = auditPublicInternalPromptArtifacts(REPO_ROOT);
+  assert.equal(cleanAudit.passed, true, `Found internal prompt artifacts under public/: ${cleanAudit.offendingFiles.join(', ')}`);
+  assert.deepEqual(cleanAudit.offendingFiles, []);
+
+  // Synthetic workspace with an internal Paste_* prompt file under public/assets/aistudio/ MUST fail closed
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-public-prompt-hygiene-'));
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), '{}');
+    fs.writeFileSync(path.join(tmpDir, 'server.ts'), '// stub');
+    const leakedDir = path.join(tmpDir, 'public', 'assets', 'aistudio');
+    fs.mkdirSync(leakedDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(leakedDir, 'Paste_January_02__2027_-_11_42AM_test'),
+      'AI STUDIO IMPLEMENTATION PROMPT — internal directive'
+    );
+
+    const leakedAudit = auditPublicInternalPromptArtifacts(tmpDir);
+    assert.equal(leakedAudit.passed, false);
+    assert.deepEqual(leakedAudit.offendingFiles, ['public/assets/aistudio/Paste_January_02__2027_-_11_42AM_test']);
+
+    const gate = evaluateProductionReadinessGate({ workspaceRoot: tmpDir });
+    const repo01 = gate.checks.find((c) => c.id === 'REPO-01');
+    assert.equal(repo01?.status, 'FAIL');
+    assert.equal(gate.repositoryReady, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

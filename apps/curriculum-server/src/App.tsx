@@ -24,6 +24,7 @@ import { PlatformAiAdminTab } from '../../../src/components/PlatformAiAdminTab';
 import { TextbookGovernanceControlPlane } from '../../../src/components/TextbookGovernanceControlPlane';
 import { CentralSchoolOwnershipConsole } from '../../../src/components/CentralSchoolOwnershipConsole';
 import { TechnicalTermsGlossaryPage } from '../../../src/components/TechnicalTermsGlossaryPage';
+import { LegalAndPrivacyPortalPanel } from '../../../src/components/LegalAndPrivacyPortalPanel';
 
 // Modals
 import { ProvisionSchoolModal } from '../../../src/components/ProvisionSchoolModal';
@@ -1057,6 +1058,13 @@ export const CurriculumServerApp: React.FC = () => {
                 adminRoles={INITIAL_ADMIN_ROLES}
                 securityPolicy={INITIAL_SECURITY_POLICY}
                 auditLogs={INITIAL_IAM_AUDIT_LOGS}
+              />
+            )}
+
+            {activeTab === 'legal_privacy' && (
+              <LegalAndPrivacyPortalPanel
+                domain="platform"
+                userRoleLabel="Platform Administrator"
               />
             )}
 

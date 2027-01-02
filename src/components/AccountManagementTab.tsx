@@ -385,7 +385,7 @@ export const AccountManagementTab: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ schoolId, currency })
       });
-      setNotice('Default F20 School Chart of Accounts seeded.');
+      setNotice('Default F11 School Chart of Accounts seeded.');
       await loadLedgerAndStatements(schoolId, statementType);
     } catch (err) {
       setError(message(err));
@@ -498,13 +498,13 @@ export const AccountManagementTab: React.FC = () => {
     <section className="space-y-6 rounded-3xl border border-slate-800 bg-slate-900 p-6 text-slate-100 sm:p-8">
       <header className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-2xl font-bold">School Finance (F20)</h1>
+          <h1 className="text-2xl font-bold">School Finance (F11)</h1>
           <span className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-mono text-slate-300">
             school_finance · school-finance-v1@2.1.0
           </span>
         </div>
         <p className="text-sm text-slate-300">
-          Authoritative F20 School Finance workspace covering fee policies, unified General Ledger accounting,
+          Authoritative F11 School Finance, Bursary and Accounting workspace covering fee policies, unified General Ledger accounting,
           subledger-to-GL reconciliation, expenses, payroll, disbursements, management oversight, and school settlement controls.
           School finances are strictly separate from Curriculum Server subscription billing.
         </p>
@@ -534,7 +534,7 @@ export const AccountManagementTab: React.FC = () => {
           </select>
         </label>
 
-        <nav aria-label="F20 School Finance modules" className="flex flex-wrap gap-2">
+        <nav aria-label="F11 School Finance modules" className="flex flex-wrap gap-2">
           {([
             ['policies', 'Fee Policies'],
             ['ledger', 'General Ledger & Statements'],
@@ -949,7 +949,7 @@ export const AccountManagementTab: React.FC = () => {
           {runtimeStatus && (
             <div className="rounded-xl border border-slate-700 bg-slate-950 p-4 text-xs space-y-1">
               <p className="font-semibold text-white">
-                F20 School Payment Runtime Status: <span className="font-mono text-sky-300">{runtimeStatus.status}</span>
+                F11 School Payment Runtime Status: <span className="font-mono text-sky-300">{runtimeStatus.status}</span>
               </p>
               <p className="text-slate-300">
                 Core manual operations: {runtimeStatus.readyForCoreSchoolFinance ? 'Available' : 'Unavailable'} · Online checkout: {runtimeStatus.readyForOnlineCheckout ? 'Active' : 'Fail-closed until provisioned'}

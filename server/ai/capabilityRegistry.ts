@@ -276,6 +276,26 @@ export const AI_CAPABILITY_POLICIES: readonly AiCapabilityPolicy[] = [
     maxConcurrency: 10,
     enabled: true
   },
+  {
+    capability: 'LEGACY_DATA_EXTRACTION',
+    applicationId: 'CURRICULUM_FLOW',
+    allowedApplications: ['CURRICULUM_FLOW', 'SCHOOL_INSTANCE'],
+    description: 'F20 SLDM-HROE multimodal OCR and structured field extraction from legacy school images/PDFs into advisory staging tables (never auto-approves or mutates production tables)',
+    supportedTasks: ['legacy_document_extraction'],
+    defaultTask: 'legacy_document_extraction',
+    defaultModelTier: 'standard',
+    defaultModelId: 'gemini-helium',
+    temperature: 0.1,
+    requiresTenantContext: true,
+    requiresTeacherReview: true,
+    readOnlyAdvisory: true,
+    allowPlatformAdminOverride: false,
+    requiresEntitlementCheck: true,
+    requiredPermissions: [PERMISSIONS.legacyMigrationExtract],
+    rateLimitPerMinute: 30,
+    maxConcurrency: 5,
+    enabled: true
+  },
 
   // 4. PROVISIONING_AGENT (strictly read-only advisory)
   {

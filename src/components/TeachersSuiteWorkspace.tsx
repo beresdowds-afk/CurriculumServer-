@@ -54,8 +54,9 @@ import {
 import { OfflineIndicator } from './OfflineIndicator';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TeacherPayslipsPanel } from './TeacherPayslipsPanel';
+import { LegalAndPrivacyPortalPanel } from './LegalAndPrivacyPortalPanel';
 
-type WorkspaceSection = 'overview' | 'lesson_notes' | 'f16' | 'f17' | 'library_f18' | 'payslips' | 'account';
+type WorkspaceSection = 'overview' | 'lesson_notes' | 'f16' | 'f17' | 'library_f18' | 'payslips' | 'legal_privacy' | 'account';
 
 interface TeachersSuiteWorkspaceProps {
   initialBootstrap?: TeachersSuiteWorkspaceBootstrap | null;
@@ -849,6 +850,7 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
     { id: 'f17', label: 'F17 Teaching Guide', shortLabel: 'F17 Guide', icon: GraduationCap },
     { id: 'library_f18', label: 'PDF Library & F18', shortLabel: 'F18 & PDF', icon: Send },
     { id: 'payslips', label: 'My Payslips', shortLabel: 'Payslips', icon: FileText },
+    { id: 'legal_privacy', label: 'Legal & Privacy', shortLabel: 'Legal', icon: ShieldCheck },
     { id: 'account', label: 'Account & Security', shortLabel: 'Security', icon: KeyRound }
   ];
 
@@ -2116,13 +2118,20 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
               </div>
             </div>
           )}
+
+          {section === 'legal_privacy' && (
+            <LegalAndPrivacyPortalPanel
+              domain="teachers_suite"
+              userRoleLabel="Independent Educator (Personal Account)"
+            />
+          )}
         </main>
       </div>
 
       {/* Mobile Thumb-Zone Bottom Navigation (<= 64px, 44px touch targets) */}
       <nav
         aria-label="Teacher's Suite navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 grid grid-cols-6 px-1 py-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 flex overflow-x-auto px-1 py-1 gap-0.5"
       >
         {navItems.map(item => {
           const Icon = item.icon;
@@ -2132,7 +2141,7 @@ export const TeachersSuiteWorkspace: React.FC<TeachersSuiteWorkspaceProps> = ({
               key={item.id}
               type="button"
               onClick={() => setSection(item.id)}
-              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium ${
+              className={`min-h-[48px] min-w-[64px] flex-1 flex flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium shrink-0 ${
                 active ? 'text-teal-800 bg-teal-50/70' : 'text-slate-500'
               }`}
             >

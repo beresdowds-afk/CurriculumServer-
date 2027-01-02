@@ -53,6 +53,8 @@ import {
 
 import type { StaffPayrollService } from '../payroll/payrollService';
 import { PERMISSIONS } from '../authorization/permissions';
+import { LegalDomainError, type UnifiedLegalPrivacyRuntime } from '../legal/legalDomainAdapters';
+import type { RegistrationLegalAcceptanceSubmission } from '../../packages/shared-types/src/legalPrivacyConsent';
 
 export interface TeachersSuiteRuntime {
   f0Identity: F0TeacherIdentityService;
@@ -282,6 +284,7 @@ function handleError(res: Response, err: unknown): void {
 export interface TeachersSuiteRouterOptions {
   authorizationMiddleware?: Pick<AuthorizationMiddleware, 'requirePlatformPermission'>;
   requireComplianceReviewer?: (action: 'read' | 'manage') => RequestHandler;
+  legalRuntime?: UnifiedLegalPrivacyRuntime;
 }
 
 export function createTeachersSuiteRouter(
@@ -383,9 +386,45 @@ export function createTeachersSuiteRouter(
   // F0 AUTHENTICATION, REGISTRATION, SESSIONS & RECOVERY
   // ---------------------------------------------------------------------------
 
-  router.post('/teachers-suite/auth/register', (req, res) => {
+  router.post('/teachers-suite/auth/register', async (req, res) => {
     try {
-      const { email, fullName, password, phoneNumber, displayName, primarySubjects, preferredClasses } = req.body || {};
+      const {
+        email,
+        fullName,
+        password,
+        phoneNumber,
+        displayName,
+        primarySubjects,
+        preferredClasses,
+        legalAcceptances,
+        enforceLegalAcceptance
+      } = req.body || {};
+
+      const tsLegalAdapter = routerOptions?.legalRuntime?.teachersSuiteAdapter;
+      const submittedLegal =
+        legalAcceptances && typeof legalAcceptances === 'object'
+          ? (legalAcceptances as RegistrationLegalAcceptanceSubmission)
+          : null;
+
+      // Pre-validate mandatory contractual acceptance BEFORE creating account when requested or submitted
+      if (tsLegalAdapter && (enforceLegalAcceptance === true || submittedLegal !== null)) {
+        const publishedDocs = await tsLegalAdapter.listPublishedDocuments();
+        const requiredDocs = publishedDocs.filter(d => d.requiredOnRegistration && !d.isOptionalConsent);
+        const acceptedSet = new Set(
+          Array.isArray(submittedLegal?.acceptedDocumentIds) ? submittedLegal!.acceptedDocumentIds : []
+        );
+        const missingRequired = requiredDocs.filter(d => !acceptedSet.has(d.documentId));
+        if (missingRequired.length > 0) {
+          res.status(400).json({
+            success: false,
+            code: 'MANDATORY_ACCEPTANCE_REQUIRED',
+            error: `Teachers Suite registration requires accepting: ${missingRequired.map(d => d.title).join(', ')}.`,
+            missingDocumentIds: missingRequired.map(d => d.documentId)
+          });
+          return;
+        }
+      }
+
       const identity = f0Identity.registerCsuid({ email, fullName, password, phoneNumber });
       const workspace = f0Identity.registerTeacherSuiteWorkspace({
         csuid: identity.csuid,
@@ -393,6 +432,20 @@ export function createTeachersSuiteRouter(
         primarySubjects,
         preferredClasses
       });
+
+      let recordedLegalEvents: unknown[] = [];
+      if (tsLegalAdapter && (enforceLegalAcceptance === true || submittedLegal !== null)) {
+        recordedLegalEvents = await tsLegalAdapter.verifyAndRecordRegistrationAcceptances(
+          identity.csuid,
+          submittedLegal ?? { acceptedDocumentIds: [] },
+          {
+            ipAddress: req.ip || null,
+            userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+            correlationId: (req as unknown as { correlationId?: string }).correlationId ?? null
+          }
+        );
+      }
+
       const auth = f0Identity.authenticateIndividual({
         email,
         password,
@@ -407,9 +460,18 @@ export function createTeachersSuiteRouter(
         workspace,
         sessionToken: auth.sessionToken,
         session: auth.session,
-        entitlement: f0Identity.evaluateSubscriptionEntitlement(identity.csuid).entitlement
+        entitlement: f0Identity.evaluateSubscriptionEntitlement(identity.csuid).entitlement,
+        legalAcceptanceEvents: recordedLegalEvents
       });
     } catch (err) {
+      if (err instanceof LegalDomainError) {
+        res.status(err.httpStatus).json({
+          success: false,
+          code: err.code,
+          error: err.message
+        });
+        return;
+      }
       handleError(res, err);
     }
   });

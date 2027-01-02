@@ -30,6 +30,9 @@ import {
   type TeachersSuiteWorkspaceBootstrap
 } from '../services/teachersSuiteClient';
 import { CANONICAL_LANDING_URLS, setActiveApplication } from '../services/domainRouter';
+import type { LegalDocumentRecord } from '../../packages/shared-types/src/legalPrivacyConsent';
+import { legalPrivacyClient } from '../services/legalPrivacyClient';
+import { AuthPageLegalLinksBar, LegalDocumentViewerModal } from './LegalDocumentViewerModal';
 
 export type IndependentTeachersSuiteAuthMode = 'login' | 'register' | 'recovery';
 
@@ -120,6 +123,11 @@ export const IndependentTeachersSuiteAuthPage: React.FC<IndependentTeachersSuite
   const [regWorkspaceName, setRegWorkspaceName] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [acceptedMandatoryTerms, setAcceptedMandatoryTerms] = useState(false);
+  const [optionalConsentSelections, setOptionalConsentSelections] = useState<Record<string, boolean>>({});
+  const [authLegalDocs, setAuthLegalDocs] = useState<LegalDocumentRecord[]>([]);
+  const [optionalConsentDocs, setOptionalConsentDocs] = useState<LegalDocumentRecord[]>([]);
+  const [previewLegalDoc, setPreviewLegalDoc] = useState<LegalDocumentRecord | null>(null);
 
   // Account recovery state (revokes all prior sessions on completion)
   const [recoveryStep, setRecoveryStep] = useState<'initiate' | 'complete'>('initiate');
@@ -148,6 +156,16 @@ export const IndependentTeachersSuiteAuthPage: React.FC<IndependentTeachersSuite
         }
       } catch {
         // Fallback plans remain available if price-book discovery is temporarily offline
+      }
+
+      try {
+        const tsDocs = await legalPrivacyClient.listTeachersSuiteDocuments({ authPageOnly: false });
+        if (active) {
+          setAuthLegalDocs(tsDocs.filter(d => d.showOnAuthPages));
+          setOptionalConsentDocs(tsDocs.filter(d => d.isOptionalConsent));
+        }
+      } catch {
+        // Non-blocking if legal catalog is temporarily unavailable
       }
 
       try {
@@ -283,6 +301,19 @@ export const IndependentTeachersSuiteAuthPage: React.FC<IndependentTeachersSuite
       setErrorMsg('Password confirmation does not match.');
       return;
     }
+    if (!acceptedMandatoryTerms) {
+      setErrorMsg(
+        'You must review and accept the Teachers Suite Terms of Use, Privacy Policy, and Educator Account Agreement before creating an account.'
+      );
+      return;
+    }
+
+    const acceptedDocumentIds = authLegalDocs
+      .filter(d => d.requiredOnRegistration)
+      .map(d => d.documentId);
+    const optionalConsentDocumentIds = optionalConsentDocs
+      .filter(d => Boolean(optionalConsentSelections[d.documentId]))
+      .map(d => d.documentId);
 
     setBusy(true);
     try {
@@ -291,7 +322,12 @@ export const IndependentTeachersSuiteAuthPage: React.FC<IndependentTeachersSuite
         email: cleanEmail,
         password: regPassword,
         phoneNumber: regPhone.trim() || undefined,
-        displayName: regWorkspaceName.trim() || `${cleanName}'s Teaching Studio`
+        displayName: regWorkspaceName.trim() || `${cleanName}'s Teaching Studio`,
+        enforceLegalAcceptance: true,
+        legalAcceptances: {
+          acceptedDocumentIds,
+          optionalConsentDocumentIds
+        }
       });
       setRegPassword('');
       setRegConfirmPassword('');
@@ -961,6 +997,72 @@ export const IndependentTeachersSuiteAuthPage: React.FC<IndependentTeachersSuite
                       </div>
                     </div>
 
+                    {/* Mandatory Contractual Acceptance & Unbundled Optional Consents */}
+                    <div className="space-y-3 rounded-xl border border-white/10 bg-[#04141d]/90 p-3.5 text-xs text-slate-300">
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          required
+                          checked={acceptedMandatoryTerms}
+                          onChange={e => setAcceptedMandatoryTerms(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-slate-500 bg-[#0b1f2e] text-[#1fe374] focus:ring-[#1fe374]"
+                        />
+                        <span className="leading-relaxed">
+                          <strong className="text-white">Required:</strong> I have read and accept the Independent Teachers Suite{' '}
+                          {authLegalDocs
+                            .filter(d => d.requiredOnRegistration)
+                            .map((doc, idx, arr) => (
+                              <React.Fragment key={doc.documentId}>
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewLegalDoc(doc)}
+                                  className="font-semibold text-[#1fe374] underline underline-offset-2 hover:text-emerald-200"
+                                >
+                                  {doc.shortLabel}
+                                </button>
+                                {idx < arr.length - 1 ? ', ' : ''}
+                              </React.Fragment>
+                            ))}
+                          {authLegalDocs.filter(d => d.requiredOnRegistration).length === 0 &&
+                            'Terms of Use, Privacy Policy, and Individual Educator Service Agreement'}
+                          . This personal account is governed independently of any school instance.
+                        </span>
+                      </label>
+
+                      {optionalConsentDocs.length > 0 && (
+                        <div className="space-y-2 border-t border-white/10 pt-2.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                            Optional Preferences (Not required to register; withdraw anytime)
+                          </p>
+                          {optionalConsentDocs.map(doc => (
+                            <label key={doc.documentId} className="flex items-start gap-2.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(optionalConsentSelections[doc.documentId])}
+                                onChange={e =>
+                                  setOptionalConsentSelections(prev => ({
+                                    ...prev,
+                                    [doc.documentId]: e.target.checked
+                                  }))
+                                }
+                                className="mt-0.5 h-4 w-4 rounded border-slate-500 bg-[#0b1f2e] text-[#1fe374] focus:ring-[#1fe374]"
+                              />
+                              <span className="leading-relaxed text-slate-300">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewLegalDoc(doc)}
+                                  className="font-medium text-slate-100 underline decoration-slate-500 underline-offset-2 hover:text-white"
+                                >
+                                  {doc.title}
+                                </button>{' '}
+                                <span className="text-slate-400">(Optional)</span>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
                     <button
                       type="submit"
                       disabled={busy}
@@ -1123,11 +1225,22 @@ export const IndependentTeachersSuiteAuthPage: React.FC<IndependentTeachersSuite
                     Switch to School Portal Sign In
                   </button>
                 </div>
+
+                <AuthPageLegalLinksBar
+                  domain="teachers_suite"
+                  documents={authLegalDocs}
+                  contextLabel="Independent Teachers Suite Legal & Data Privacy (Personal Account — Isolated from School Instances)"
+                  tone="dark"
+                />
               </div>
             )}
           </div>
         </section>
       </main>
+      <LegalDocumentViewerModal
+        document={previewLegalDoc}
+        onClose={() => setPreviewLegalDoc(null)}
+      />
     </div>
   );
 };

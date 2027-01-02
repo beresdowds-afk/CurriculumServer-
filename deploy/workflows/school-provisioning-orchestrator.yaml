@@ -2,14 +2,32 @@
 # Google Cloud Workflows — School Provisioning Orchestrator
 # ==============================================================================
 # Architectural Boundary:
-#   - Thin state-machine coordinator executed by dedicated least-privilege SA:
-#       school-provisioning-workflow@curious-subject-477114-e4.iam.gserviceaccount.com
+#   - Thin state-machine coordinator executed by the single canonical established
+#     orchestration service account:
+#       provisioning-orchestrator@curious-subject-477114-e4.iam.gserviceaccount.com
 #   - Receives server-authorized per-workload request envelopes from the
 #     authenticated backend gate verifier (`/api/v1/internal/provisioning/verify-gates`).
 #     NEVER accepts raw caller-supplied job JSON.
 #   - Passes server-authorized payloads via Cloud Run Jobs v1
 #     `overrides.containerOverrides[0].env` alongside `JOB_CORRELATION_ID` and
 #     `PROVISIONING_REQUEST_ID`.
+#   - Asynchronous Execution Completion Verification (Workstream E1):
+#       * NEVER marks a stage `COMPLETED` upon asynchronous `:run` launch!
+#       * Validates the returned Cloud Run execution resource name (fails closed
+#         on missing/malformed launch response).
+#       * Records `LAUNCHED` checkpoint with executionId + correlationId.
+#       * Polls `googleapis.run.v1.namespaces.executions.get` in a bounded loop
+#         until a verified terminal outcome is observed:
+#           - `Completed == "True"` with `succeededCount >= 1`, `failedCount == 0`,
+#             `cancelledCount == 0` -> records `COMPLETED` checkpoint & advances.
+#           - `cancelledCount > 0` or `Cancelled == "True"` or
+#             `reason == "ExecutionCancelled"` -> records `CANCELLED` checkpoint
+#             and aborts downstream steps.
+#           - `failedCount > 0` or `Completed == "False"` -> records `FAILED`
+#             checkpoint and aborts downstream steps.
+#           - Bounded poll timeout exceeded without terminal status -> records
+#             `TIMED_OUT` checkpoint (NEVER `COMPLETED`) and aborts.
+#       * Fails closed if checkpoint persistence fails (HTTP != 200 or success != true).
 #   - Strict Scope Separation:
 #       * Standalone school provisioning (`standalone_level_1` / `standalone_level_2`):
 #           1) curriculum-project-factory   (with mandatory human approval + PIAM)
@@ -21,8 +39,6 @@
 #           1) curriculum-infrastructure-deployer (ONLY when explicitly authorized
 #              as `shared_platform` by server-verified gates + automated PIAM)
 #           2) Optional curriculum-domain-manager (when domain step is authorized)
-#   - Records durable execution IDs and checkpoints per stage; fails closed
-#     immediately on any stage failure without advancing.
 # ==============================================================================
 
 main:
@@ -32,11 +48,14 @@ main:
         assign:
           - project_id: "curious-subject-477114-e4"
           - region: "europe-west1"
+          - canonical_workflow_sa: "provisioning-orchestrator@curious-subject-477114-e4.iam.gserviceaccount.com"
           - provisioning_request_id: ${args.provisioningRequestId}
           - tenant_id: ${args.tenantId}
           - school_id: ${args.schoolId}
           - correlation_id: ${default(map.get(args, "correlationId"), sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID"))}
           - backend_api_base: ${args.backendApiBase}
+          - poll_interval_seconds: ${default(map.get(args, "pollIntervalSeconds"), 15)}
+          - max_poll_attempts: ${default(map.get(args, "maxPollAttempts"), 120)}
           - project_factory_execution_id: ""
           - infra_deployer_execution_id: ""
           - domain_manager_execution_id: ""
@@ -60,6 +79,7 @@ main:
             tenantId: ${tenant_id}
             schoolId: ${school_id}
             correlationId: ${correlation_id}
+            workflowServiceAccount: ${canonical_workflow_sa}
         result: gate_verification
 
     - assert_gates_approved:
@@ -129,124 +149,50 @@ main:
     # STAGE 1A (Standalone School ONLY): curriculum-project-factory
     # --------------------------------------------------------------------------
     - run_project_factory_job:
-        try:
-          steps:
-            - invoke_project_factory:
-                call: googleapis.run.v1.namespaces.jobs.run
-                args:
-                  name: ${"namespaces/" + project_id + "/jobs/curriculum-project-factory"}
-                  location: ${region}
-                  body:
-                    overrides:
-                      containerOverrides:
-                        - env:
-                            - name: "PROJECT_FACTORY_REQUEST_JSON"
-                              value: ${project_factory_payload_json}
-                            - name: "JOB_CORRELATION_ID"
-                              value: ${correlation_id}
-                            - name: "PROVISIONING_REQUEST_ID"
-                              value: ${provisioning_request_id}
-                result: project_factory_run
-            - record_project_factory_checkpoint:
-                assign:
-                  - project_factory_execution_id: ${default(map.get(project_factory_run.metadata, "name"), "")}
-            - persist_project_factory_checkpoint:
-                call: http.post
-                args:
-                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
-                  auth:
-                    type: OIDC
-                    audience: ${backend_api_base}
-                  body:
-                    provisioningRequestId: ${provisioning_request_id}
-                    correlationId: ${correlation_id}
-                    stage: "PROJECT_FACTORY"
-                    workload: "curriculum-project-factory"
-                    executionId: ${project_factory_execution_id}
-                    status: "COMPLETED"
-                result: pf_checkpoint_ack
-        except:
-          as: pf_err
-          steps:
-            - record_project_factory_failure:
-                call: http.post
-                args:
-                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
-                  auth:
-                    type: OIDC
-                    audience: ${backend_api_base}
-                  body:
-                    provisioningRequestId: ${provisioning_request_id}
-                    correlationId: ${correlation_id}
-                    stage: "PROJECT_FACTORY"
-                    workload: "curriculum-project-factory"
-                    status: "FAILED"
-                    error: ${pf_err}
-                result: pf_fail_ack
-            - abort_after_project_factory_failure:
-                raise: ${pf_err}
+        call: run_and_verify_cloud_run_job
+        args:
+          project_id: ${project_id}
+          region: ${region}
+          backend_api_base: ${backend_api_base}
+          provisioning_request_id: ${provisioning_request_id}
+          correlation_id: ${correlation_id}
+          stage: "PROJECT_FACTORY"
+          job_name: "curriculum-project-factory"
+          payload_env_name: "PROJECT_FACTORY_REQUEST_JSON"
+          payload_json: ${project_factory_payload_json}
+          poll_interval_seconds: ${poll_interval_seconds}
+          max_poll_attempts: ${max_poll_attempts}
+        result: pf_verified
+        next: assign_project_factory_execution_id
+
+    - assign_project_factory_execution_id:
+        assign:
+          - project_factory_execution_id: ${pf_verified.executionId}
         next: maybe_run_domain_manager_job
 
     # --------------------------------------------------------------------------
     # STAGE 1B (Shared-Platform Infrastructure ONLY): curriculum-infrastructure-deployer
     # --------------------------------------------------------------------------
     - run_infrastructure_deployer_job:
-        try:
-          steps:
-            - invoke_infra_deployer:
-                call: googleapis.run.v1.namespaces.jobs.run
-                args:
-                  name: ${"namespaces/" + project_id + "/jobs/curriculum-infrastructure-deployer"}
-                  location: ${region}
-                  body:
-                    overrides:
-                      containerOverrides:
-                        - env:
-                            - name: "INFRASTRUCTURE_DEPLOYER_REQUEST_JSON"
-                              value: ${infra_deployer_payload_json}
-                            - name: "JOB_CORRELATION_ID"
-                              value: ${correlation_id}
-                            - name: "PROVISIONING_REQUEST_ID"
-                              value: ${provisioning_request_id}
-                result: infra_deploy_run
-            - record_infra_deployer_checkpoint:
-                assign:
-                  - infra_deployer_execution_id: ${default(map.get(infra_deploy_run.metadata, "name"), "")}
-            - persist_infra_deployer_checkpoint:
-                call: http.post
-                args:
-                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
-                  auth:
-                    type: OIDC
-                    audience: ${backend_api_base}
-                  body:
-                    provisioningRequestId: ${provisioning_request_id}
-                    correlationId: ${correlation_id}
-                    stage: "INFRASTRUCTURE_DEPLOYER"
-                    workload: "curriculum-infrastructure-deployer"
-                    executionId: ${infra_deployer_execution_id}
-                    status: "COMPLETED"
-                result: infra_checkpoint_ack
-        except:
-          as: infra_err
-          steps:
-            - record_infra_deployer_failure:
-                call: http.post
-                args:
-                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
-                  auth:
-                    type: OIDC
-                    audience: ${backend_api_base}
-                  body:
-                    provisioningRequestId: ${provisioning_request_id}
-                    correlationId: ${correlation_id}
-                    stage: "INFRASTRUCTURE_DEPLOYER"
-                    workload: "curriculum-infrastructure-deployer"
-                    status: "FAILED"
-                    error: ${infra_err}
-                result: infra_fail_ack
-            - abort_after_infra_failure:
-                raise: ${infra_err}
+        call: run_and_verify_cloud_run_job
+        args:
+          project_id: ${project_id}
+          region: ${region}
+          backend_api_base: ${backend_api_base}
+          provisioning_request_id: ${provisioning_request_id}
+          correlation_id: ${correlation_id}
+          stage: "INFRASTRUCTURE_DEPLOYER"
+          job_name: "curriculum-infrastructure-deployer"
+          payload_env_name: "INFRASTRUCTURE_DEPLOYER_REQUEST_JSON"
+          payload_json: ${infra_deployer_payload_json}
+          poll_interval_seconds: ${poll_interval_seconds}
+          max_poll_attempts: ${max_poll_attempts}
+        result: infra_verified
+        next: assign_infra_deployer_execution_id
+
+    - assign_infra_deployer_execution_id:
+        assign:
+          - infra_deployer_execution_id: ${infra_verified.executionId}
         next: maybe_run_domain_manager_job
 
     # --------------------------------------------------------------------------
@@ -259,70 +205,337 @@ main:
         next: return_summary
 
     - run_domain_manager_job:
-        try:
-          steps:
-            - invoke_domain_manager:
-                call: googleapis.run.v1.namespaces.jobs.run
-                args:
-                  name: ${"namespaces/" + project_id + "/jobs/curriculum-domain-manager"}
-                  location: ${region}
-                  body:
-                    overrides:
-                      containerOverrides:
-                        - env:
-                            - name: "DOMAIN_MANAGER_REQUEST_JSON"
-                              value: ${domain_manager_payload_json}
-                            - name: "JOB_CORRELATION_ID"
-                              value: ${correlation_id}
-                            - name: "PROVISIONING_REQUEST_ID"
-                              value: ${provisioning_request_id}
-                result: domain_manager_run
-            - record_domain_manager_checkpoint:
-                assign:
-                  - domain_manager_execution_id: ${default(map.get(domain_manager_run.metadata, "name"), "")}
-            - persist_domain_manager_checkpoint:
-                call: http.post
-                args:
-                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
-                  auth:
-                    type: OIDC
-                    audience: ${backend_api_base}
-                  body:
-                    provisioningRequestId: ${provisioning_request_id}
-                    correlationId: ${correlation_id}
-                    stage: "DOMAIN_MANAGER"
-                    workload: "curriculum-domain-manager"
-                    executionId: ${domain_manager_execution_id}
-                    status: "COMPLETED"
-                result: dm_checkpoint_ack
-        except:
-          as: dm_err
-          steps:
-            - record_domain_manager_failure:
-                call: http.post
-                args:
-                  url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
-                  auth:
-                    type: OIDC
-                    audience: ${backend_api_base}
-                  body:
-                    provisioningRequestId: ${provisioning_request_id}
-                    correlationId: ${correlation_id}
-                    stage: "DOMAIN_MANAGER"
-                    workload: "curriculum-domain-manager"
-                    status: "FAILED"
-                    error: ${dm_err}
-                result: dm_fail_ack
-            - abort_after_domain_failure:
-                raise: ${dm_err}
+        call: run_and_verify_cloud_run_job
+        args:
+          project_id: ${project_id}
+          region: ${region}
+          backend_api_base: ${backend_api_base}
+          provisioning_request_id: ${provisioning_request_id}
+          correlation_id: ${correlation_id}
+          stage: "DOMAIN_MANAGER"
+          job_name: "curriculum-domain-manager"
+          payload_env_name: "DOMAIN_MANAGER_REQUEST_JSON"
+          payload_json: ${domain_manager_payload_json}
+          poll_interval_seconds: ${poll_interval_seconds}
+          max_poll_attempts: ${max_poll_attempts}
+        result: dm_verified
+        next: assign_domain_manager_execution_id
+
+    - assign_domain_manager_execution_id:
+        assign:
+          - domain_manager_execution_id: ${dm_verified.executionId}
         next: return_summary
 
     - return_summary:
         return:
-          status: "ORCHESTRATED_AND_CHECKPOINTED"
+          status: "ORCHESTRATED_AND_VERIFIED"
+          workflowServiceAccount: ${canonical_workflow_sa}
           provisioningRequestId: ${provisioning_request_id}
           correlationId: ${correlation_id}
           architectureScope: ${architecture_scope}
           projectFactoryExecutionId: ${project_factory_execution_id}
           infrastructureDeployerExecutionId: ${infra_deployer_execution_id}
           domainManagerExecutionId: ${domain_manager_execution_id}
+
+# ==============================================================================
+# Shared Subworkflow — Launch, Poll, and Verify Cloud Run Job Execution Outcome
+# ==============================================================================
+run_and_verify_cloud_run_job:
+  params:
+    - project_id
+    - region
+    - backend_api_base
+    - provisioning_request_id
+    - correlation_id
+    - stage
+    - job_name
+    - payload_env_name
+    - payload_json
+    - poll_interval_seconds
+    - max_poll_attempts
+  steps:
+    - init_job_runner:
+        assign:
+          - execution_id: ""
+          - poll_attempt: 0
+          - terminal_status: ""
+          - terminal_reason: ""
+
+    - execute_and_poll_job:
+        try:
+          steps:
+            - invoke_cloud_run_job:
+                call: googleapis.run.v1.namespaces.jobs.run
+                args:
+                  name: ${"namespaces/" + project_id + "/jobs/" + job_name}
+                  location: ${region}
+                  body:
+                    overrides:
+                      containerOverrides:
+                        - env:
+                            - name: ${payload_env_name}
+                              value: ${payload_json}
+                            - name: "JOB_CORRELATION_ID"
+                              value: ${correlation_id}
+                            - name: "PROVISIONING_REQUEST_ID"
+                              value: ${provisioning_request_id}
+                result: job_launch_response
+
+            - extract_execution_name:
+                assign:
+                  - launch_metadata: ${default(map.get(job_launch_response, "metadata"), {})}
+                  - execution_id: ${default(map.get(launch_metadata, "name"), "")}
+
+            - assert_execution_name_present:
+                switch:
+                  - condition: ${execution_id == null or execution_id == ""}
+                    raise:
+                      code: "JOB_EXECUTION_NAME_MISSING"
+                      message: ${"Cloud Run Jobs run response for " + job_name + " did not include metadata.name execution identifier."}
+
+            # Record LAUNCHED checkpoint ONLY (NEVER mark COMPLETED upon async launch)
+            - persist_launched_checkpoint:
+                call: record_stage_checkpoint
+                args:
+                  backend_api_base: ${backend_api_base}
+                  provisioning_request_id: ${provisioning_request_id}
+                  correlation_id: ${correlation_id}
+                  stage: ${stage}
+                  workload: ${job_name}
+                  execution_id: ${execution_id}
+                  status: "LAUNCHED"
+                  reason: ${"Cloud Run Job execution launched; polling for verified terminal completion."}
+
+            # Bounded Cloud Run Executions polling loop
+            - poll_execution_loop:
+                switch:
+                  - condition: ${poll_attempt >= max_poll_attempts}
+                    next: handle_poll_timeout
+                next: wait_before_poll
+
+            - wait_before_poll:
+                call: sys.sleep
+                args:
+                  seconds: ${poll_interval_seconds}
+
+            - fetch_execution_status:
+                call: googleapis.run.v1.namespaces.executions.get
+                args:
+                  name: ${"namespaces/" + project_id + "/executions/" + execution_id}
+                  location: ${region}
+                result: exec_snapshot
+
+            - validate_execution_snapshot:
+                switch:
+                  - condition: ${exec_snapshot == null or not ("status" in exec_snapshot) or exec_snapshot.status == null}
+                    raise:
+                      code: "EXECUTION_STATUS_MALFORMED"
+                      message: ${"Malformed Cloud Run execution status payload returned for " + execution_id}
+
+            - evaluate_execution_conditions:
+                assign:
+                  - exec_status_obj: ${exec_snapshot.status}
+                  - conditions: ${default(map.get(exec_status_obj, "conditions"), [])}
+                  - succeeded_count: ${default(map.get(exec_status_obj, "succeededCount"), 0)}
+                  - failed_count: ${default(map.get(exec_status_obj, "failedCount"), 0)}
+                  - cancelled_count: ${default(map.get(exec_status_obj, "cancelledCount"), 0)}
+                  - completed_status: ""
+                  - completed_reason: ""
+                  - completed_message: ""
+                  - cancelled_condition_status: ""
+
+            - inspect_conditions_loop:
+                for:
+                  value: cond
+                  in: ${conditions}
+                  steps:
+                    - check_condition_type:
+                        switch:
+                          - condition: ${default(map.get(cond, "type"), "") == "Completed"}
+                            assign:
+                              - completed_status: ${default(map.get(cond, "status"), "")}
+                              - completed_reason: ${default(map.get(cond, "reason"), "")}
+                              - completed_message: ${default(map.get(cond, "message"), "")}
+                          - condition: ${default(map.get(cond, "type"), "") == "Cancelled"}
+                            assign:
+                              - cancelled_condition_status: ${default(map.get(cond, "status"), "")}
+
+            - route_execution_outcome:
+                switch:
+                  # 1. Cancelled execution -> record CANCELLED and fail closed
+                  - condition: ${cancelled_count > 0 or cancelled_condition_status == "True" or completed_reason == "ExecutionCancelled"}
+                    assign:
+                      - terminal_status: "CANCELLED"
+                      - terminal_reason: ${"Cloud Run Job execution " + execution_id + " was cancelled (" + completed_message + ")."}
+                    next: handle_terminal_cancelled
+
+                  # 2. Failed execution -> record FAILED and fail closed
+                  - condition: ${failed_count > 0 or completed_status == "False"}
+                    assign:
+                      - terminal_status: "FAILED"
+                      - terminal_reason: ${"Cloud Run Job execution " + execution_id + " failed (failedCount=" + string(failed_count) + ", reason=" + completed_reason + ", message=" + completed_message + ")."}
+                    next: handle_terminal_failed
+
+                  # 3. Verified terminal success -> record COMPLETED ONLY here!
+                  - condition: ${completed_status == "True" and failed_count == 0 and cancelled_count == 0 and succeeded_count >= 1}
+                    assign:
+                      - terminal_status: "COMPLETED"
+                      - terminal_reason: ${"Cloud Run Job execution " + execution_id + " completed with verified succeededCount=" + string(succeeded_count) + "."}
+                    next: persist_completed_checkpoint
+
+                # Still running -> increment bounded poll counter and continue
+                next: increment_poll_attempt
+
+            - increment_poll_attempt:
+                assign:
+                  - poll_attempt: ${poll_attempt + 1}
+                next: poll_execution_loop
+
+            - persist_completed_checkpoint:
+                call: record_stage_checkpoint
+                args:
+                  backend_api_base: ${backend_api_base}
+                  provisioning_request_id: ${provisioning_request_id}
+                  correlation_id: ${correlation_id}
+                  stage: ${stage}
+                  workload: ${job_name}
+                  execution_id: ${execution_id}
+                  status: "COMPLETED"
+                  reason: ${terminal_reason}
+                next: return_verified_execution
+
+            - handle_terminal_cancelled:
+                call: record_stage_checkpoint
+                args:
+                  backend_api_base: ${backend_api_base}
+                  provisioning_request_id: ${provisioning_request_id}
+                  correlation_id: ${correlation_id}
+                  stage: ${stage}
+                  workload: ${job_name}
+                  execution_id: ${execution_id}
+                  status: "CANCELLED"
+                  reason: ${terminal_reason}
+                next: raise_cancelled
+
+            - raise_cancelled:
+                raise:
+                  code: "JOB_EXECUTION_CANCELLED"
+                  message: ${terminal_reason}
+
+            - handle_terminal_failed:
+                call: record_stage_checkpoint
+                args:
+                  backend_api_base: ${backend_api_base}
+                  provisioning_request_id: ${provisioning_request_id}
+                  correlation_id: ${correlation_id}
+                  stage: ${stage}
+                  workload: ${job_name}
+                  execution_id: ${execution_id}
+                  status: "FAILED"
+                  reason: ${terminal_reason}
+                next: raise_failed
+
+            - raise_failed:
+                raise:
+                  code: "JOB_EXECUTION_FAILED"
+                  message: ${terminal_reason}
+
+            - handle_poll_timeout:
+                assign:
+                  - terminal_status: "TIMED_OUT"
+                  - terminal_reason: ${"Bounded poll timeout exceeded (" + string(max_poll_attempts) + " attempts) while waiting for Cloud Run Job execution " + execution_id + "; terminal outcome unknown and requires reconciliation."}
+                next: persist_timeout_checkpoint
+
+            - persist_timeout_checkpoint:
+                call: record_stage_checkpoint
+                args:
+                  backend_api_base: ${backend_api_base}
+                  provisioning_request_id: ${provisioning_request_id}
+                  correlation_id: ${correlation_id}
+                  stage: ${stage}
+                  workload: ${job_name}
+                  execution_id: ${execution_id}
+                  status: "TIMED_OUT"
+                  reason: ${terminal_reason}
+                next: raise_timeout
+
+            - raise_timeout:
+                raise:
+                  code: "JOB_EXECUTION_POLL_TIMEOUT"
+                  message: ${terminal_reason}
+
+            - return_verified_execution:
+                return:
+                  executionId: ${execution_id}
+                  status: "COMPLETED"
+        except:
+          as: job_err
+          steps:
+            - check_if_terminal_checkpoint_already_recorded:
+                switch:
+                  - condition: ${terminal_status == "FAILED" or terminal_status == "CANCELLED" or terminal_status == "TIMED_OUT"}
+                    next: rethrow_job_error
+                next: record_unexpected_job_failure
+
+            - record_unexpected_job_failure:
+                try:
+                  call: record_stage_checkpoint
+                  args:
+                    backend_api_base: ${backend_api_base}
+                    provisioning_request_id: ${provisioning_request_id}
+                    correlation_id: ${correlation_id}
+                    stage: ${stage}
+                    workload: ${job_name}
+                    execution_id: ${execution_id}
+                    status: "FAILED"
+                    reason: ${default(map.get(job_err, "message"), "Unexpected Cloud Run Job orchestration error.")}
+                except:
+                  as: checkpoint_err
+                  steps:
+                    - propagate_checkpoint_and_job_error:
+                        raise:
+                          code: "CHECKPOINT_PERSISTENCE_FAILED"
+                          message: ${"Stage " + stage + " failed and failure checkpoint could not be persisted."}
+                next: rethrow_job_error
+
+            - rethrow_job_error:
+                raise: ${job_err}
+
+# ==============================================================================
+# Shared Subworkflow — Fail-Closed Checkpoint Persistence
+# ==============================================================================
+record_stage_checkpoint:
+  params:
+    - backend_api_base
+    - provisioning_request_id
+    - correlation_id
+    - stage
+    - workload
+    - execution_id
+    - status
+    - reason
+  steps:
+    - post_checkpoint:
+        call: http.post
+        args:
+          url: ${backend_api_base + "/api/v1/internal/provisioning/record-checkpoint"}
+          auth:
+            type: OIDC
+            audience: ${backend_api_base}
+          body:
+            provisioningRequestId: ${provisioning_request_id}
+            correlationId: ${correlation_id}
+            stage: ${stage}
+            workload: ${workload}
+            executionId: ${execution_id}
+            status: ${status}
+            reason: ${reason}
+        result: checkpoint_response
+
+    - verify_checkpoint_ack:
+        switch:
+          - condition: ${checkpoint_response == null or default(map.get(checkpoint_response, "code"), 0) != 200 or default(map.get(default(map.get(checkpoint_response, "body"), {}), "success"), false) != true}
+            raise:
+              code: "CHECKPOINT_PERSISTENCE_FAILED"
+              message: ${"Failed to persist checkpoint for stage=" + stage + ", status=" + status + "."}
+        return: ${checkpoint_response.body}

@@ -318,7 +318,7 @@ export class FeatureProvisioningOrchestrator {
     if (retiredFinanceIds.length > 0) {
       throw new ProvisioningOrchestrationError(
         'COMPATIBILITY_ERROR',
-        `Retired legacy School Finance identifier(s) [${retiredFinanceIds.join(', ')}] cannot be independently provisioned. Use canonical F20 'school_finance' (school-finance-v1@2.1.0), or run LegacyF11ToF20MigrationService for pre-existing instances.`,
+        `Retired legacy School Finance identifier(s) [${retiredFinanceIds.join(', ')}] cannot be independently provisioned. Use canonical F11 'school_finance' (school-finance-v1@2.1.0), or run LegacyF11ToF20MigrationService for pre-existing instances.`,
         422,
         { retiredFeatureIds: retiredFinanceIds, canonicalReplacement: 'school_finance' }
       );
@@ -649,8 +649,8 @@ export class FeatureProvisioningOrchestrator {
         resourceType = 'cloud_run_service';
         resourceIdentifier = `cf-${step.featureId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`;
       } else {
-        // Application-level school features (including F20 school_finance) execute inside
-        // the unified backend and tenant PostgreSQL schema — NEVER as a separate Cloud Run service.
+        // Application-level school features (including F11 school_finance and F20 school_legacy_data_migration)
+        // execute inside the unified backend and tenant PostgreSQL schema — NEVER as a separate Cloud Run service.
         provider = 'postgresql';
         resourceType = 'postgresql_schema';
         resourceIdentifier = `tenant-${run.tenantId}-feature-${step.featureId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`;

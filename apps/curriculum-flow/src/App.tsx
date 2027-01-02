@@ -41,6 +41,8 @@ import { BursaryMultiSplitWorkspace } from '../../../src/components/BursaryMulti
 import { ParentWardSecurityWorkspace } from '../../../src/components/ParentWardSecurityWorkspace';
 import { PrincipalFeatureGovernanceTab } from '../../../src/components/PrincipalFeatureGovernanceTab';
 import { SchoolLandingGovernanceTab } from '../../../src/components/SchoolLandingGovernanceTab';
+import { LegalAndPrivacyPortalPanel } from '../../../src/components/LegalAndPrivacyPortalPanel';
+import { LegacyDataMigrationCentre } from '../../../src/components/LegacyDataMigrationCentre';
 import { getLocalProprietorDoublesAsPrincipal } from '../../../src/services/homepageClient';
 import { reusableFeaturesClient, type InstanceFeatureRecord, type ReusableFeatureId } from '../../../src/services/reusableFeaturesClient';
 
@@ -1155,6 +1157,13 @@ const handleHash = () => {
               />
             )}
 
+            {activeTab === 'legacy_data_migration' && (
+              <LegacyDataMigrationCentre
+                schoolName={authenticatedSchool?.displayName || schoolBrand.schoolName}
+                currentUserRole={currentUser.role}
+              />
+            )}
+
             {activeTab === 'teacher_dashboard' && (
               <TeacherDashboardTab
                 currentUser={currentUser}
@@ -1279,6 +1288,22 @@ const handleHash = () => {
 
             {activeTab === 'quality_assurance' && (
               <QualityAssuranceTab />
+            )}
+
+            {activeTab === 'legal_privacy' && (
+              <LegalAndPrivacyPortalPanel
+                domain="school_instance"
+                schoolId={
+                  schoolId ||
+                  authenticatedSchool?.tenantId ||
+                  unifiedApiClient.getActiveTenantId() ||
+                  instanceId ||
+                  getResolvedInstanceParam() ||
+                  undefined
+                }
+                schoolName={schoolBrand.schoolName}
+                userRoleLabel={currentUser.role.replace(/_/g, ' ')}
+              />
             )}
           </div>
         </main>

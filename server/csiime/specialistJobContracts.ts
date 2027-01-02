@@ -21,6 +21,8 @@ export type SpecialistJobKind =
 
 export const AUTHORITATIVE_PROVISIONING_PROJECT_ID = 'curious-subject-477114-e4';
 export const AUTHORITATIVE_PROVISIONING_REGION = 'europe-west1';
+export const CANONICAL_WORKFLOW_ORCHESTRATOR_SERVICE_ACCOUNT =
+  'provisioning-orchestrator@curious-subject-477114-e4.iam.gserviceaccount.com';
 
 const FORBIDDEN_DEFAULT_SA_PATTERNS: readonly RegExp[] = [
   /compute@developer\.gserviceaccount\.com$/i,
@@ -48,8 +50,8 @@ export const PROVISIONING_LEAST_PRIVILEGE_IAM_MATRIX: readonly ProvisioningIamMa
   },
   {
     roleTitle: 'Workflow Execution Identity',
-    serviceAccountEmail: 'school-provisioning-workflow@curious-subject-477114-e4.iam.gserviceaccount.com',
-    responsibility: 'Coordinates sequential execution of the 3 specialist Cloud Run Jobs without holding raw GCP infra write privileges.',
+    serviceAccountEmail: CANONICAL_WORKFLOW_ORCHESTRATOR_SERVICE_ACCOUNT,
+    responsibility: 'Coordinates sequential execution and terminal completion polling of the 3 specialist Cloud Run Jobs without holding raw GCP infra write privileges.',
     allowedPermissions: ['run.jobs.run', 'run.executions.get', 'logging.logEntries.create'],
     forbiddenPermissions: ['roles/owner', 'roles/editor', 'cloudsql.instances.create', 'dns.changes.create']
   },

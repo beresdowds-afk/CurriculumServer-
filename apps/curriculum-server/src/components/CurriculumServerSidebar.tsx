@@ -48,6 +48,7 @@ export type ServerNavTab =
   | 'ai_textbook_governance'
   | 'school_ownership_registry'
   | 'iam_governance'
+  | 'legal_privacy'
   | 'export_governance'
   | 'version_rollout'
   | 'pilot_validation'
@@ -108,6 +109,7 @@ export const CurriculumServerSidebar: React.FC<CurriculumServerSidebarProps> = (
         { id: 'ai_textbook_governance' as ServerNavTab, label: 'AI Textbook Governance', icon: BookOpen, badge: 'QA' },
         { id: 'school_ownership_registry' as ServerNavTab, label: 'School Ownership Authority', icon: ShieldCheck, badge: 'IAM' },
         { id: 'iam_governance' as ServerNavTab, label: 'Super Admin IAM', icon: ShieldCheck },
+        { id: 'legal_privacy' as ServerNavTab, label: 'Legal & Data Privacy', icon: ShieldCheck, badge: 'F0' },
         { id: 'export_governance' as ServerNavTab, label: 'Backups & DR Vault', icon: Archive },
         { id: 'version_rollout' as ServerNavTab, label: 'Canary & App Releases', icon: History },
         { id: 'pilot_validation' as ServerNavTab, label: 'Phase 12 Pilot Validation', icon: Award },

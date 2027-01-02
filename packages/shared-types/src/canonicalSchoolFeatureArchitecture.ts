@@ -44,11 +44,12 @@ export const CANONICAL_SCHOOL_FEATURE_IDS = [
   'secure_cbt',                    // F8
   'adaptive_learning_remedial',    // F9
   'academic_records_reporting',    // F10
-  'school_finance',                // F20 (replaces retired legacy F11)
+  'school_finance',                // F11 (Canonical School Finance, Bursary and Accounting)
   'parent_guardian_engagement',    // F12
   'school_communications',         // F13
   'gate_security_pickup',          // F14
   'campus_logistics',              // F15
+  'school_legacy_data_migration',  // F20 (Canonical School Legacy Data Migration & Historical Records Onboarding Engine)
   'staff_payroll_management'       // F21
 ] as const;
 
@@ -67,6 +68,7 @@ export const CANONICAL_FEATURE_CODES = [
   'F8',
   'F9',
   'F10',
+  'F11',
   'F12',
   'F13',
   'F14',
@@ -78,13 +80,16 @@ export const CANONICAL_FEATURE_CODES = [
 export type CanonicalFeatureCode = (typeof CANONICAL_FEATURE_CODES)[number];
 
 /**
- * Explicitly retired legacy F11 school finance identifiers.
+ * Explicitly retired legacy School Finance identifiers (including obsolete F20 finance alias).
  * Retained ONLY for backward-compatibility resolution and controlled migration of
- * historical school installations into canonical F20 (school_finance);
+ * historical school installations into canonical F11 (school_finance);
  * strictly prohibited from independent selection or provisioning.
+ * Note: 'F11' is the canonical School Finance code and 'F20' resolves exclusively to
+ * canonical F20 (school_legacy_data_migration / SLDM-HROE).
  */
-export const RETIRED_SCHOOL_FINANCE_CODES = ['F11'] as const;
+export const RETIRED_SCHOOL_FINANCE_CODES = ['F20_FINANCE_LEGACY'] as const;
 export const RETIRED_SCHOOL_FINANCE_FEATURE_IDS = [
+  'F20_FINANCE_LEGACY',
   'feat_bursary_billing',
   'bursary_psp_multi_split',
   'bursary_finance',
@@ -560,8 +565,8 @@ export interface ProvisioningCompositionRequest {
   entitledSuites?: readonly CanonicalFeatureSuiteId[];
   /**
    * When true, any canonical feature lacking formal human 'production_approved' sign-off
-   * (such as F20 school_finance prior to human sign-off) fails composition explicitly rather
-   * than being silently omitted or accepted with pending-approval disclosure.
+   * (such as F11 school_finance or F20 school_legacy_data_migration prior to human sign-off)
+   * fails composition explicitly rather than being silently omitted or accepted with pending-approval disclosure.
    */
   requireProductionApproval?: boolean;
 }

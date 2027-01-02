@@ -77,6 +77,7 @@ export interface ExecutedDnsOperation {
 export interface DnsExecutionReport {
   readonly executionId: string;
   readonly domainName: string;
+  readonly dnsZoneDomain: string;
   readonly provider: RegistrarProviderId;
   readonly desiredRecords: readonly DesiredDnsRecord[];
   readonly desiredState: DnsDesiredState;
@@ -96,6 +97,7 @@ export interface DnsExecutionReport {
 
 export interface ExecuteDnsProvisioningInput {
   readonly domainName: string;
+  readonly dnsZoneDomain?: string;
   readonly provider: RegistrarProviderId;
   readonly desiredRecords: readonly DesiredDnsRecord[];
   readonly expectedCnameTargets: readonly string[];
@@ -104,6 +106,110 @@ export interface ExecuteDnsProvisioningInput {
   readonly ownershipTxtValue?: string;
   readonly correlationId?: string;
   readonly verifyPublicPropagation?: boolean;
+}
+
+const MULTI_LABEL_PUBLIC_SUFFIXES = new Set<string>([
+  'com.ng',
+  'edu.ng',
+  'sch.ng',
+  'org.ng',
+  'net.ng',
+  'gov.ng',
+  'mil.ng',
+  'name.ng',
+  'i.ng',
+  'co.uk',
+  'ac.uk',
+  'org.uk',
+  'gov.uk',
+  'sch.uk',
+  'com.gh',
+  'edu.gh',
+  'org.gh',
+  'gov.gh',
+  'co.ke',
+  'ac.ke',
+  'or.ke',
+  'sc.ke',
+  'co.za',
+  'ac.za',
+  'org.za',
+  'gov.za',
+  'com.au',
+  'edu.au',
+  'org.au',
+  'co.in',
+  'ac.in',
+  'edu.in',
+  'co.tz',
+  'ac.tz',
+  'co.ug',
+  'ac.ug'
+]);
+
+export interface ResolvedDnsZoneContext {
+  readonly hostname: string;
+  readonly zoneDomain: string;
+  readonly isApexHostname: boolean;
+  readonly relativeRecordLabel: string;
+}
+
+/**
+ * Resolves the authoritative registered apex DNS zone for a school hostname (whether apex
+ * domain, school subdomain like `portal.kingsacademy.edu.ng`, or platform school subdomain
+ * like `kings.curriculumflow.com.ng`).
+ *
+ * When an explicit `explicitZoneDomain` is supplied, validates strictly that `hostname`
+ * falls within `explicitZoneDomain` (fail-closed against cross-zone spoofing).
+ */
+export function resolveAuthoritativeDnsZone(
+  rawHostname: string,
+  explicitZoneDomain?: string | null
+): ResolvedDnsZoneContext {
+  const hostname = normalizeHost(rawHostname);
+  const labels = hostname.split('.').filter(Boolean);
+  if (labels.length < 2) {
+    throw new Error(`Invalid DNS hostname '${rawHostname}': must contain at least two labels.`);
+  }
+
+  let zoneDomain: string;
+  if (explicitZoneDomain && explicitZoneDomain.trim()) {
+    const cleanZone = normalizeHost(explicitZoneDomain);
+    if (hostname !== cleanZone && !hostname.endsWith(`.${cleanZone}`)) {
+      throw new Error(
+        `DNS_ZONE_MISMATCH: Explicit DNS zone '${cleanZone}' is not authoritative for hostname '${hostname}'.`
+      );
+    }
+    zoneDomain = cleanZone;
+  } else {
+    const lastTwo = labels.slice(-2).join('.');
+    if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo) && labels.length >= 3) {
+      zoneDomain = labels.slice(-3).join('.');
+    } else {
+      zoneDomain = lastTwo;
+    }
+  }
+
+  const isApexHostname = hostname === zoneDomain;
+  const relativeRecordLabel = isApexHostname
+    ? '@'
+    : hostname.slice(0, hostname.length - zoneDomain.length - 1);
+
+  return {
+    hostname,
+    zoneDomain,
+    isApexHostname,
+    relativeRecordLabel
+  };
+}
+
+function canonicalizeRecordHostInZone(rawHost: string, zoneDomain?: string): string {
+  const clean = normalizeHost(rawHost);
+  if (!zoneDomain) return clean;
+  const cleanZone = normalizeHost(zoneDomain);
+  if (clean === '@' || clean === '') return cleanZone;
+  if (clean === cleanZone || clean.endsWith(`.${cleanZone}`)) return clean;
+  return `${clean}.${cleanZone}`;
 }
 
 function normalizeHost(host: string): string {
@@ -132,16 +238,17 @@ function buildRecordIdempotencyKey(domain: string, record: DesiredDnsRecord): st
  */
 export function detectDnsRecordConflicts(
   desiredRecords: readonly DesiredDnsRecord[],
-  existingZoneRecords: readonly ProviderDnsRecord[]
+  existingZoneRecords: readonly ProviderDnsRecord[],
+  zoneDomain?: string
 ): DnsRecordConflict[] {
   const conflicts: DnsRecordConflict[] = [];
 
   for (const desired of desiredRecords) {
-    const desiredHost = normalizeHost(desired.hostName);
+    const desiredHost = canonicalizeRecordHostInZone(desired.hostName, zoneDomain);
     const desiredVal = normalizeRecordValue(desired.recordType, desired.recordValue);
 
     for (const existing of existingZoneRecords) {
-      const existingHost = normalizeHost(existing.hostName);
+      const existingHost = canonicalizeRecordHostInZone(existing.hostName, zoneDomain);
       if (existingHost !== desiredHost) continue;
 
       const existingVal = normalizeRecordValue(existing.recordType, existing.recordValue);
@@ -248,6 +355,8 @@ export class DnsExecutionService {
     const executedAt = new Date().toISOString();
     const normalized = normalizeAndValidateHostname(input.domainName, { allowCanonicalPlatformDomain: false });
     const domainName = normalized.asciiHostname;
+    const zoneContext = resolveAuthoritativeDnsZone(domainName, input.dnsZoneDomain);
+    const dnsZoneDomain = zoneContext.zoneDomain;
 
     // 1. Validate desired records & ingress destination target before touching any provider
     const validation = this.validateDesiredRecords(input);
@@ -255,6 +364,7 @@ export class DnsExecutionService {
       return {
         executionId,
         domainName,
+        dnsZoneDomain,
         provider: input.provider,
         desiredRecords: input.desiredRecords,
         desiredState: 'invalid_target',
@@ -298,15 +408,16 @@ export class DnsExecutionService {
       retryable = false;
     } else {
       try {
-        // 2a. Inspect existing provider zone records first
-        const existingRecords = adapter.listDnsRecords ? await adapter.listDnsRecords(domainName) : [];
+        // 2a. Inspect existing provider zone records first (against authoritative apex zone, NOT school subdomain)
+        const existingRecords = adapter.listDnsRecords ? await adapter.listDnsRecords(dnsZoneDomain) : [];
 
         // 2b. Detect conflicting existing records; NEVER overwrite conflicts or unrelated records
-        conflicts = detectDnsRecordConflicts(input.desiredRecords, existingRecords);
+        conflicts = detectDnsRecordConflicts(input.desiredRecords, existingRecords, dnsZoneDomain);
         if (conflicts.length > 0) {
           return {
             executionId,
             domainName,
+            dnsZoneDomain,
             provider: input.provider,
             desiredRecords: input.desiredRecords,
             desiredState: 'valid',
@@ -325,11 +436,11 @@ export class DnsExecutionService {
           };
         }
 
-        // 2c. Execute idempotent creates/no-ops for each desired record
+        // 2c. Execute idempotent creates/no-ops for each desired record within the authoritative zone
         for (const desired of input.desiredRecords) {
-          const idempotencyKey = buildRecordIdempotencyKey(domainName, desired);
+          const idempotencyKey = buildRecordIdempotencyKey(dnsZoneDomain, desired);
           const result = await adapter.upsertDnsRecord({
-            domainName,
+            domainName: dnsZoneDomain,
             hostName: desired.hostName,
             recordType: desired.recordType,
             recordValue: desired.recordValue,
@@ -350,12 +461,13 @@ export class DnsExecutionService {
 
         // 2d. Re-read provider zone to confirm records actually exist in provider state
         if (adapter.listDnsRecords) {
-          const readback = await adapter.listDnsRecords(domainName);
+          const readback = await adapter.listDnsRecords(dnsZoneDomain);
           for (let i = 0; i < executedOperations.length; i += 1) {
             const op = executedOperations[i];
+            const opCanonicalHost = canonicalizeRecordHostInZone(op.hostName, dnsZoneDomain);
             const found = readback.some(
               r =>
-                normalizeHost(r.hostName) === normalizeHost(op.hostName) &&
+                canonicalizeRecordHostInZone(r.hostName, dnsZoneDomain) === opCanonicalHost &&
                 r.recordType === op.recordType &&
                 normalizeRecordValue(r.recordType, r.recordValue) === normalizeRecordValue(op.recordType, op.recordValue)
             );
@@ -423,6 +535,7 @@ export class DnsExecutionService {
     return {
       executionId,
       domainName,
+      dnsZoneDomain,
       provider: input.provider,
       desiredRecords: input.desiredRecords,
       desiredState: 'valid',

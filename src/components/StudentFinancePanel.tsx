@@ -44,7 +44,7 @@ export interface StudentFinancePaymentDto {
 export interface StudentSelfFinanceSummaryDto {
   suite: 'student_facing';
   canonicalFeatureId: 'school_finance';
-  canonicalFeatureCode: 'F20';
+  canonicalFeatureCode: 'F11' | 'F20';
   schoolId: string;
   studentId: string;
   totals: {
@@ -89,7 +89,7 @@ export const StudentFinancePanel: React.FC<StudentFinancePanelProps> = ({ school
       setError(
         err && typeof err === 'object' && 'error' in err && typeof err.error === 'string'
           ? err.error
-          : 'Unable to load your student fee obligations from School Finance (F20).'
+          : 'Unable to load your student fee obligations from School Finance (F11).'
       );
     } finally {
       setLoading(false);
@@ -107,7 +107,7 @@ export const StudentFinancePanel: React.FC<StudentFinancePanelProps> = ({ school
     >
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div>
-          <h3 className="text-base font-bold text-slate-900">My School Fees &amp; Receipts (F20)</h3>
+          <h3 className="text-base font-bold text-slate-900">My School Fees &amp; Receipts (F11)</h3>
           <p className="text-xs text-slate-500">
             Strictly scoped to your authenticated student identity. School fee records are separate from Curriculum Server platform billing.
           </p>

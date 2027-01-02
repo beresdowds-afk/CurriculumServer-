@@ -60,6 +60,9 @@ const CAPABILITY_BY_FEATURE: Readonly<Record<RemediatedFeatureId, string[]>> = {
     'school_finance_accounting',
     'school_payment_provider_credentials'
   ],
+  school_legacy_data_migration: [
+    'legacy_data_migration_engine'
+  ],
   feat_logistics_gate_security: ['campus_logistics', 'independent_logistics_extensions'],
   feat_logistics_elibrary: ['campus_logistics', 'independent_logistics_extensions'],
   feat_logistics_boarding_house: ['campus_logistics', 'independent_logistics_extensions'],
@@ -257,10 +260,10 @@ export async function evaluateAuthoritativeFeatureReadiness(
   const environment = options.environment || (env.NODE_ENV === 'production' ? 'production' : 'ci');
 
   if (isRetiredLegacyFinanceFeatureId(featureId)) {
-    const reason = `Legacy feature '${featureId}' is retired and consolidated into canonical F20 'school_finance' (school-finance-v1@2.1.0). Independent provisioning is prohibited; use LegacyF11ToF20MigrationService for pre-existing instances.`;
+    const reason = `Legacy feature '${featureId}' is retired and consolidated into canonical F11 'school_finance' (school-finance-v1@2.1.0). Independent provisioning is prohibited; use LegacyF11ToF20MigrationService for pre-existing instances.`;
     return {
       featureId,
-      name: `${featureId} (RETIRED -> F20 school_finance)`,
+      name: `${featureId} (RETIRED -> F11 school_finance)`,
       ownership: 'curriculum_flow',
       templateId: null,
       templateVersion: null,
@@ -520,7 +523,7 @@ export async function evaluateAuthoritativeFeatureReadiness(
         capability: ext.integrationId,
         available: false,
         reason: isPerSchoolPaymentRuntime
-          ? 'Per-school SCME credentials and verified payment runtime status are required for online checkout; core F20 manual accounting remains operational.'
+          ? 'Per-school SCME credentials and verified payment runtime status are required for online checkout; core F11 manual accounting remains operational.'
           : ext.failClosedBehavior
       });
     } else {

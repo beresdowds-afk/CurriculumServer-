@@ -904,6 +904,68 @@ function evaluateLiveGate(
   };
 }
 
+export interface PublicPromptArtifactAuditResult {
+  readonly passed: boolean;
+  readonly offendingFiles: readonly string[];
+}
+
+const INTERNAL_PROMPT_FILENAME_PATTERN =
+  /^(Paste_.*|.*(?:implementation[-_ ]?prompt|remediation[-_ ]?directive|internal[-_ ]?prompt).*)$/i;
+
+const INTERNAL_PROMPT_CONTENT_SIGNATURES = [
+  /AI STUDIO IMPLEMENTATION PROMPT/i,
+  /OUTSTANDING REMEDIATION IMPLEMENTATION DIRECTIVE/i,
+  /INTERNAL ENGINEERING PROMPT/i,
+  /IMPLEMENTATION DIRECTIVE:\s*CURRICULUM SERVER/i
+];
+
+/**
+ * Recursively audits `public/` to block internal AI Studio prompt files or operational
+ * engineering directives from being bundled or exposed as public web assets (Workstream F).
+ */
+export function auditPublicInternalPromptArtifacts(
+  workspaceRoot: string
+): PublicPromptArtifactAuditResult {
+  const publicDir = path.join(workspaceRoot, 'public');
+  if (!fs.existsSync(publicDir)) {
+    return { passed: true, offendingFiles: [] };
+  }
+
+  const offending: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+        continue;
+      }
+      const relPath = path.relative(workspaceRoot, fullPath).replace(/\\/g, '/');
+      if (INTERNAL_PROMPT_FILENAME_PATTERN.test(entry.name)) {
+        offending.push(relPath);
+        continue;
+      }
+      const ext = path.extname(entry.name).toLowerCase();
+      const isTextOrExtensionless = ext === '' || ext === '.txt' || ext === '.md';
+      if (relPath.startsWith('public/assets/aistudio/') && isTextOrExtensionless) {
+        try {
+          const head = fs.readFileSync(fullPath, 'utf8').slice(0, 4096);
+          if (INTERNAL_PROMPT_CONTENT_SIGNATURES.some((re) => re.test(head))) {
+            offending.push(relPath);
+          }
+        } catch {
+          // ignore unreadable binary files
+        }
+      }
+    }
+  };
+  walk(publicDir);
+
+  return {
+    passed: offending.length === 0,
+    offendingFiles: offending.sort()
+  };
+}
+
 export function evaluateProductionReadinessGate(options?: {
   readonly workspaceRoot?: string;
   /** Live gate verification inputs (requires cryptographically authenticated evidence) */
@@ -970,19 +1032,21 @@ export function evaluateProductionReadinessGate(options?: {
   // 1. REPOSITORY GATES (REPO-01 .. REPO-10)
   // ===========================================================================
 
-  // REPO-01: Source integrity & zero GitHub Actions workflows
+  // REPO-01: Source integrity, zero GitHub Actions workflows & zero internal prompt artifacts under public/
   const workflowsDir = path.join(workspaceRoot, '.github/workflows');
   const workflowFiles = fs.existsSync(workflowsDir)
     ? fs.readdirSync(workflowsDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
     : [];
+  const publicPromptAudit = auditPublicInternalPromptArtifacts(workspaceRoot);
   const repo01Pass =
     workflowFiles.length === 0 &&
+    publicPromptAudit.passed &&
     fs.existsSync(path.join(workspaceRoot, 'package.json')) &&
     fs.existsSync(path.join(workspaceRoot, 'server.ts'));
   checks.push({
     id: 'REPO-01',
     domain: 'REPOSITORY',
-    title: 'Source repository integrity & zero GitHub Actions workflow files',
+    title: 'Source repository integrity, zero GitHub Actions workflows & public prompt asset hygiene',
     status: repo01Pass && !forgedRepoPromotionIds.includes('REPO-01') ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
     evidenceClassification:
       repo01Pass && !forgedRepoPromotionIds.includes('REPO-01') ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
@@ -990,7 +1054,11 @@ export function evaluateProductionReadinessGate(options?: {
     owner: 'DevSecOps',
     evidence: [
       `.github/workflows YAML count: ${workflowFiles.length}`,
+      `Public internal prompt artifacts under public/: ${publicPromptAudit.offendingFiles.length}`,
       'package.json and server.ts structurally present on disk (STRUCTURALLY_VALIDATED; not live execution)',
+      ...(publicPromptAudit.offendingFiles.length > 0
+        ? [`BLOCKED public internal prompt artifacts detected: ${publicPromptAudit.offendingFiles.slice(0, 10).join(', ')}`]
+        : []),
       ...(forgedRepoPromotionIds.includes('REPO-01')
         ? ['REJECTED attempt to promote structural repository gate REPO-01 to LIVE_VERIFIED via liveEvidence']
         : [])
@@ -999,7 +1067,14 @@ export function evaluateProductionReadinessGate(options?: {
       ? forgedRepoPromotionIds.includes('REPO-01')
         ? 'Structural repository gates cannot be promoted to LIVE_VERIFIED.'
         : null
-      : 'Remove any .github/workflows YAML files and ensure core repository entrypoints exist.'
+      : [
+          workflowFiles.length > 0 ? 'Remove any .github/workflows YAML files.' : null,
+          !publicPromptAudit.passed
+            ? `Remove internal AI Studio prompt artifacts from public/ (${publicPromptAudit.offendingFiles.length} found).`
+            : null
+        ]
+          .filter(Boolean)
+          .join(' ') || 'Ensure core repository entrypoints exist.'
   });
 
   // REPO-02: Build, typecheck, lint & verification scripts defined (structurally) + execution status
@@ -1046,37 +1121,105 @@ export function evaluateProductionReadinessGate(options?: {
         : null
   });
 
-  // REPO-03: Canonical migration registry (001-108) & manifest integrity
+  // REPO-03: Canonical migration registry & disk manifest integrity (derived dynamically from registry)
   const migrationsDir = path.join(workspaceRoot, 'src/db/migrations');
   const missingMigrations = CANONICAL_MIGRATION_REGISTRY.filter(
     (entry) => !fs.existsSync(path.join(migrationsDir, entry.filename))
   );
   const diskSqlFiles = fs.existsSync(migrationsDir)
-    ? fs.readdirSync(migrationsDir).filter((f) => /^\d{3}_.*\.sql$/.test(f))
+    ? fs.readdirSync(migrationsDir).filter((f) => /^\d{3}_.*\.sql$/.test(f)).sort()
     : [];
   const registeredFilenames = new Set(CANONICAL_MIGRATION_REGISTRY.map((e) => e.filename));
   const unregisteredDiskMigrations = diskSqlFiles.filter((f) => !registeredFilenames.has(f));
+
+  const seenVersions = new Set<number>();
+  const duplicateVersions: number[] = [];
+  const orderingGaps: string[] = [];
+  const invalidMetadata: string[] = [];
+  for (let idx = 0; idx < CANONICAL_MIGRATION_REGISTRY.length; idx += 1) {
+    const entry = CANONICAL_MIGRATION_REGISTRY[idx];
+    if (seenVersions.has(entry.version)) {
+      duplicateVersions.push(entry.version);
+    }
+    seenVersions.add(entry.version);
+    const expectedVersion = idx + 1;
+    if (entry.version !== expectedVersion) {
+      orderingGaps.push(`index ${idx}: expected ${expectedVersion}, got ${entry.version}`);
+    }
+    const expectedPrefix = `${String(entry.version).padStart(3, '0')}_`;
+    if (!entry.filename.startsWith(expectedPrefix) || !entry.filename.endsWith('.sql')) {
+      invalidMetadata.push(`version ${entry.version}: invalid filename '${entry.filename}'`);
+    }
+    if (!entry.purpose || !entry.ownerDomain || !entry.scope || !entry.databaseTarget) {
+      invalidMetadata.push(`version ${entry.version}: incomplete registry metadata`);
+    }
+  }
+  const highestRegisteredVersion = CANONICAL_MIGRATION_REGISTRY.length;
+  const expectedVersionSuffix = `-m${highestRegisteredVersion}`;
+  const registryVersionMatchesHighest = CANONICAL_MIGRATION_REGISTRY_VERSION.endsWith(expectedVersionSuffix);
+
+  // Verify Migration 110 & forward-only Migration 119 reconciliation invariants statically
+  const staticGovernanceViolations: string[] = [];
+  const m119Entry = CANONICAL_MIGRATION_REGISTRY.find((e) => e.version === 119);
+  if (!m119Entry) {
+    staticGovernanceViolations.push('Missing forward-only corrective Migration 119 in CANONICAL_MIGRATION_REGISTRY');
+  } else {
+    const m119Sql = readFileIfExists(path.join(migrationsDir, m119Entry.filename)) ?? '';
+    if (!/record_lifecycle_state/i.test(m119Sql) || !/suspended_by_actor_id/i.test(m119Sql)) {
+      staticGovernanceViolations.push('Migration 119 missing record_lifecycle_state or suspended_by_actor_id reconciliation');
+    }
+    if (!/is_verified_control_plane_context\s*\(\s*\)/i.test(m119Sql) || !/REVOKE\s+ALL\s+ON\s+TABLE\s+production\.custom_domain_job_checkpoints\s+FROM\s+PUBLIC/i.test(m119Sql)) {
+      staticGovernanceViolations.push('Migration 119 missing verified RLS / REVOKE ALL FROM PUBLIC remediation for custom_domain_job_checkpoints');
+    }
+  }
+
   const repo03Pass =
-    CANONICAL_MIGRATION_REGISTRY_VERSION === '2026.12.29-m109' &&
-    CANONICAL_MIGRATION_REGISTRY.length === 109 &&
+    highestRegisteredVersion > 0 &&
+    registryVersionMatchesHighest &&
+    diskSqlFiles.length === highestRegisteredVersion &&
     missingMigrations.length === 0 &&
     unregisteredDiskMigrations.length === 0 &&
+    duplicateVersions.length === 0 &&
+    orderingGaps.length === 0 &&
+    invalidMetadata.length === 0 &&
+    staticGovernanceViolations.length === 0 &&
     !forgedRepoPromotionIds.includes('REPO-03');
+  const highestPadded = String(highestRegisteredVersion).padStart(3, '0');
   checks.push({
     id: 'REPO-03',
     domain: 'REPOSITORY',
-    title: 'Canonical PostgreSQL migration registry (001–109) structural integrity',
+    title: `Canonical PostgreSQL migration registry (001–${highestPadded}) structural integrity`,
     status: repo03Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
     evidenceClassification: repo03Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
     owner: 'Database Engineering',
     evidence: [
-      `Registry version: ${CANONICAL_MIGRATION_REGISTRY_VERSION}`,
-      `Canonical migrations present on disk: ${CANONICAL_MIGRATION_REGISTRY.length - missingMigrations.length}/109 (unregistered disk files: ${unregisteredDiskMigrations.length}; STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`
+      `Registry version: ${CANONICAL_MIGRATION_REGISTRY_VERSION} (expected suffix: ${expectedVersionSuffix})`,
+      `Canonical migrations present on disk: ${highestRegisteredVersion - missingMigrations.length}/${highestRegisteredVersion} (disk SQL files: ${diskSqlFiles.length}; unregistered disk files: ${unregisteredDiskMigrations.length}; duplicates: ${duplicateVersions.length}; ordering gaps: ${orderingGaps.length}; STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`,
+      ...(invalidMetadata.length > 0 ? [`Invalid metadata: ${invalidMetadata.join('; ')}`] : []),
+      ...(staticGovernanceViolations.length > 0 ? [`Static governance violations: ${staticGovernanceViolations.join('; ')}`] : [])
     ],
     remediation: repo03Pass
       ? null
-      : `Restore missing migration files (${missingMigrations.map((m) => m.filename).join(', ') || 'none'}) and register any unregistered disk files (${unregisteredDiskMigrations.join(', ') || 'none'}).`
+      : [
+          missingMigrations.length > 0
+            ? `Restore missing migration files (${missingMigrations.map((m) => m.filename).join(', ')})`
+            : null,
+          unregisteredDiskMigrations.length > 0
+            ? `Register unregistered disk files (${unregisteredDiskMigrations.join(', ')})`
+            : null,
+          !registryVersionMatchesHighest
+            ? `Update CANONICAL_MIGRATION_REGISTRY_VERSION to end with '${expectedVersionSuffix}'`
+            : null,
+          duplicateVersions.length > 0 ? `Remove duplicate versions (${duplicateVersions.join(', ')})` : null,
+          orderingGaps.length > 0 ? `Fix ordering gaps (${orderingGaps.join('; ')})` : null,
+          invalidMetadata.length > 0 ? `Fix invalid metadata (${invalidMetadata.join('; ')})` : null,
+          staticGovernanceViolations.length > 0
+            ? `Resolve static governance violations (${staticGovernanceViolations.join('; ')})`
+            : null
+        ]
+          .filter(Boolean)
+          .join('; ')
   });
 
   // REPO-04: Shell script governance 24/24 SHA-256 baseline integrity

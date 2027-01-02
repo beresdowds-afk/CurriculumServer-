@@ -49,7 +49,7 @@ export interface CanonicalMigrationEntry {
   readonly postgresql17Compatible: boolean;
 }
 
-export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.29-m109';
+export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2027.01.02-m121';
 
 export interface StandaloneScmeMigrationManifestEntry {
   readonly version: number;
@@ -1769,6 +1769,21 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     postgresql17Compatible: true
   },
   {
+    version: 110,
+    filename: '110_tenant_safe_domain_lifecycle_hardening.sql',
+    purpose: 'Tenant-safe domain lifecycle persistence and schema hardening: additive columns on production.custom_domain_bindings, DB-level owner immutability trigger, idempotent DNS record & audit indexes, and custom_domain_job_checkpoints table (reconciled forward-only by Migration 119)',
+    scope: 'control_plane_governance',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'domain_lifecycle_governance',
+    features: [],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [48, 89],
+    postgresql17Compatible: true
+  },
+  {
     version: 111,
     filename: '111_csiime_cloud_build_dispatch_metadata_and_atomic_transitions.sql',
     purpose: 'CS-IIME Stage 1 durable Cloud Build dispatch metadata columns (operation name, build ID, log URL, project, region, trigger, correlation, submission ambiguity) and supporting indexes on control_plane.cs_iime_github_workflow_runs',
@@ -1871,6 +1886,66 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     childCapabilities: [],
     centralServices: [],
     dependsOnVersions: [5, 8, 9, 52],
+    postgresql17Compatible: true
+  },
+  {
+    version: 118,
+    filename: '118_csibpr_school_billing_payments_runtime.sql',
+    purpose: 'Curriculum Server School Instance Billing & Payments Runtime (CSIBPR): school_finance.csibpr_* tables for F21.1 school service invoices, payment collection/disbursement/refund transactions, verified idempotent webhook events, provider/internal reconciliation entries, retryable F20 accounting outbox, and immutable audit trail with Forced RLS',
+    scope: 'feature_specific',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'csibpr_school_billing_payments_runtime',
+    features: [],
+    childCapabilities: [],
+    centralServices: ['central_payment_connectivity'],
+    dependsOnVersions: [5, 10, 49, 109, 117],
+    postgresql17Compatible: true
+  },
+  {
+    version: 119,
+    filename: '119_domain_lifecycle_schema_and_rls_reconciliation.sql',
+    purpose: 'Forward-only reconciliation of Migration 089/110 domain lifecycle schema incompatibilities (separate DNS execution_state vs record_lifecycle_state, suspended_by_actor_id & placement_ref_id non-UUID compatibility) and verified Forced-RLS policy replacement on production.custom_domain_job_checkpoints',
+    scope: 'control_plane_governance',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: false,
+    ownerDomain: 'domain_lifecycle_governance',
+    features: [],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [48, 89, 92, 110],
+    postgresql17Compatible: true
+  },
+  {
+    version: 120,
+    filename: '120_f0_ldpcm_unified_legal_privacy_and_consent.sql',
+    purpose: 'F0-LDPCM Upgrade: Unified Legal Documentation, Data Privacy, User Agreements and Consent Management across Platform (control_plane.f0_legal_*) and Provisioned School Instances (production.school_legal_*) with Forced RLS, published-document immutability, and append-only acceptance/consent ledgers',
+    scope: 'platform_foundation_baseline',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: true,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'f0_legal_privacy_and_consent',
+    features: ['school_instance_iam'],
+    childCapabilities: [],
+    centralServices: ['central_iam'],
+    dependsOnVersions: [5, 7, 10, 92],
+    postgresql17Compatible: true
+  },
+  {
+    version: 121,
+    filename: '121_f20_school_legacy_data_migration_and_f11_finance_reconciliation.sql',
+    purpose: 'F20 School Legacy Data Migration & Historical Records Onboarding Engine (SLDM-HROE): 11 Forced-RLS production.legacy_migration_* tables, immutable evidence/approval/link/audit triggers, 12 legacy_migration.* RBAC permission seeds, and non-destructive school_finance.f20_finance_code_retirement_audit restoring canonical F11 School Finance',
+    scope: 'feature_specific',
+    databaseTarget: 'school_tenant_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'school_legacy_data_migration',
+    features: ['school_legacy_data_migration', 'school_finance'],
+    childCapabilities: [],
+    centralServices: ['central_ai_gateway', 'central_storage'],
+    dependsOnVersions: [5, 7, 8, 9, 34, 92, 113],
     postgresql17Compatible: true
   }
 ];

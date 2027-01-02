@@ -56,6 +56,7 @@ export type ReadinessDimensionId = (typeof READINESS_DIMENSIONS)[number];
 
 export const REMEDIATED_FEATURE_IDS = [
   'school_finance',
+  'school_legacy_data_migration',
   'feat_logistics_gate_security',
   'feat_logistics_elibrary',
   'feat_logistics_boarding_house',
@@ -71,15 +72,16 @@ export const REMEDIATED_FEATURE_IDS = [
 export type RemediatedFeatureId = (typeof REMEDIATED_FEATURE_IDS)[number];
 
 /**
- * Retired legacy F11 school finance identifiers preserved ONLY for controlled
- * compatibility resolution and migration of historical records to F20 (school_finance).
+ * Retired legacy school finance aliases preserved ONLY for controlled compatibility
+ * resolution and migration of historical records to canonical F11 (school_finance).
  * Never independently selectable or provisionable.
+ * Note: 'F11' is canonical School Finance; 'F20' is canonical School Legacy Data Migration.
  */
 export const RETIRED_PROVISIONING_FEATURE_ALIASES: Readonly<Record<string, RemediatedFeatureId>> = Object.freeze({
   feat_bursary_billing: 'school_finance',
   bursary_psp_multi_split: 'school_finance',
   bursary_finance: 'school_finance',
-  F11: 'school_finance'
+  F20_FINANCE_LEGACY: 'school_finance'
 });
 
 export function isRetiredLegacyFinanceFeatureId(featureId: string): boolean {

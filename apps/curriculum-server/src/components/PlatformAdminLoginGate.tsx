@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   AlertTriangle,
@@ -14,6 +14,9 @@ import {
   unifiedApiClient,
   type PlatformAdminAuthSessionResponse
 } from '../../../../src/services/unifiedApiClient';
+import type { LegalDocumentRecord } from '../../../../packages/shared-types/src/legalPrivacyConsent';
+import { legalPrivacyClient } from '../../../../src/services/legalPrivacyClient';
+import { AuthPageLegalLinksBar } from '../../../../src/components/LegalDocumentViewerModal';
 
 export interface PlatformAdminLoginGateProps {
   initialErrorCode?: string | null;
@@ -123,6 +126,22 @@ export const PlatformAdminLoginGate: React.FC<PlatformAdminLoginGateProps> = ({
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
   const [isSubmittingRecovery, setIsSubmittingRecovery] = useState(false);
+  const [platformLegalDocs, setPlatformLegalDocs] = useState<LegalDocumentRecord[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void legalPrivacyClient
+      .listPlatformDocuments({ authPageOnly: true })
+      .then(docs => {
+        if (active) setPlatformLegalDocs(docs);
+      })
+      .catch(() => {
+        // Non-blocking
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const mappedError = errorCode ? ERROR_MESSAGES[errorCode] : null;
 
@@ -349,8 +368,16 @@ export const PlatformAdminLoginGate: React.FC<PlatformAdminLoginGateProps> = ({
         </div>
       </div>
 
-      <div className="max-w-md w-full mx-auto text-center text-[11px] text-slate-500">
-        Curriculum Server Administration Plane — Isolated from school-instance authentication
+      <div className="max-w-md w-full mx-auto text-center text-[11px] text-slate-500 space-y-2">
+        <div>Curriculum Server Administration Plane — Isolated from school-instance authentication</div>
+        {platformLegalDocs.length > 0 && (
+          <AuthPageLegalLinksBar
+            domain="platform"
+            documents={platformLegalDocs}
+            contextLabel="Curriculum Server Platform Legal & Privacy Notices"
+            tone="dark"
+          />
+        )}
       </div>
     </div>
   );

@@ -8,7 +8,7 @@
  *
  * Security invariants (Remediation B & C):
  *  - Strictly protected by `authorizationMiddleware.internalService` (Google OIDC identity
- *    token verification for `school-provisioning-workflow@curious-subject-477114-e4.iam.gserviceaccount.com`
+ *    token verification for `provisioning-orchestrator@curious-subject-477114-e4.iam.gserviceaccount.com`
  *    or authorized internal control-plane caller).
  *  - NEVER accepts raw caller-supplied job JSON or unverified authorization flags from the
  *    HTTP request body; all gate records, requesting principal claims, MFA assurance, and
@@ -78,7 +78,7 @@ export interface ProvisioningOrchestrationCheckpointRecord {
   readonly stage: 'GATE_VERIFICATION' | 'PROJECT_FACTORY' | 'INFRASTRUCTURE_DEPLOYER' | 'DOMAIN_MANAGER';
   readonly workload: string | null;
   readonly executionId: string | null;
-  readonly status: 'COMPLETED' | 'FAILED' | 'BLOCKED';
+  readonly status: 'LAUNCHED' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'TIMED_OUT' | 'BLOCKED';
   readonly reason: string | null;
   readonly recordedBy: string;
   readonly recordedAt: string;
@@ -481,7 +481,7 @@ export function createInternalProvisioningOrchestrationRouter(
       'INFRASTRUCTURE_DEPLOYER',
       'DOMAIN_MANAGER'
     ]);
-    const validStatuses = new Set(['COMPLETED', 'FAILED', 'BLOCKED']);
+    const validStatuses = new Set(['LAUNCHED', 'COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'BLOCKED']);
 
     if (!provisioningRequestId || !correlationId || !validStages.has(stage) || !validStatuses.has(status)) {
       res.status(400).json({
@@ -506,14 +506,24 @@ export function createInternalProvisioningOrchestrationRouter(
 
     await options.store.saveCheckpoint(checkpoint);
     const ledger = getLedger();
+    const auditVerificationOutcome: 'passed' | 'failed' =
+      status === 'COMPLETED' || status === 'LAUNCHED' ? 'passed' : 'failed';
+    const auditOutcome: 'succeeded' | 'failed' | 'blocked' | 'reconciliation_required' =
+      status === 'COMPLETED' || status === 'LAUNCHED'
+        ? 'succeeded'
+        : status === 'TIMED_OUT'
+          ? 'reconciliation_required'
+          : status === 'BLOCKED'
+            ? 'blocked'
+            : 'failed';
     await ledger.appendAuditEvent({
       executionId: executionId || provisioningRequestId,
       targetProjectId: AUTHORITATIVE_SHARED_PLATFORM_PROJECT_ID,
       requestedBy: callerIdentity,
       executionIdentity: callerIdentity,
       action: `INTERNAL_PROVISIONING_CHECKPOINT_${stage}`,
-      verificationOutcome: status === 'COMPLETED' ? 'passed' : 'failed',
-      outcome: status === 'COMPLETED' ? 'succeeded' : status === 'BLOCKED' ? 'blocked' : 'failed',
+      verificationOutcome: auditVerificationOutcome,
+      outcome: auditOutcome,
       details: {
         provisioningRequestId,
         correlationId,

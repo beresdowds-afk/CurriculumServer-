@@ -1,0 +1,109 @@
+# STATUS: REUSABLE PER-SCHOOL TEMPLATE — DO NOT APPLY AS-IS WITHOUT TENANT BINDING
+# Logical Workload: school-instance-billing-payments-runtime (CSIBPR)
+# Build Source:     apps/school-instance-billing-payments-runtime/Dockerfile (`npm run build:csibpr`)
+#
+# ARCHITECTURAL & SECURITY INVARIANTS:
+#   1. ONE SCHOOL INSTANCE = ONE DEDICATED CLOUD RUN SERVICE (`csibpr-<SCHOOL_SLUG>`).
+#   2. Deploy with a dedicated per-school runtime service account (`<SCHOOL_RUNTIME_SA_EMAIL>`).
+#      NEVER share a service account across schools and NEVER use backend-runtime,
+#      payment-prov-job-runtime, billing-payments-runtime, or deployer SAs.
+#   3. NEVER inject `PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY` into this service.
+#   4. Provider credentials live exclusively in Google Secret Manager under
+#      `projects/<PROJECT_ID>/secrets/curriculum-payment-<SCHOOL_TENANT_UUID>-*`
+#      and are leased strictly server-side per operation.
+#   5. Database boundary:
+#      - Default schools: `CSIBPR_DATABASE_ARCHITECTURE=central_supabase_rls` (Supavisor :6543 + FORCE RLS)
+#      - Standalone schools: `CSIBPR_DATABASE_ARCHITECTURE=standalone_cloud_sql` (Dedicated Cloud SQL)
+#      - SCME DB (`curriculum_scme`) and platform SaaS billing (`billing.*`) are NEVER accessed.
+#   6. Pin an immutable `@sha256:` image digest produced by Google Cloud Build before deployment.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: csibpr-<SCHOOL_SLUG>
+  labels:
+    app: curriculum-flow-school-instance
+    component: school-instance-billing-payments-runtime
+    school-instance: <SCHOOL_INSTANCE_ID>
+    managed-by: cs-iime
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/description: "Dedicated CSIBPR billing & payments runtime for school <SCHOOL_SLUG>"
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "10"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/cpu-throttling: "true"
+    spec:
+      serviceAccountName: <SCHOOL_RUNTIME_SA_EMAIL>
+      containerConcurrency: 40
+      timeoutSeconds: 60
+      containers:
+        - image: europe-west1-docker.pkg.dev/<PROJECT_ID>/curriculum-registry/csibpr@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+          ports:
+            - name: http1
+              containerPort: 8080
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: CSIBPR_AUTOSTART
+              value: "true"
+            - name: GCP_PROJECT_ID
+              value: <PROJECT_ID>
+            - name: GCP_REGION
+              value: europe-west1
+            - name: SCHOOL_TENANT_ID
+              value: <SCHOOL_TENANT_UUID>
+            - name: SCHOOL_ID
+              value: <SCHOOL_UUID>
+            - name: SCHOOL_INSTANCE_ID
+              value: <SCHOOL_INSTANCE_ID>
+            - name: SCHOOL_SLUG
+              value: <SCHOOL_SLUG>
+            - name: SCHOOL_RUNTIME_SA_EMAIL
+              value: <SCHOOL_RUNTIME_SA_EMAIL>
+            - name: CSIBPR_DATABASE_ARCHITECTURE
+              value: central_supabase_rls
+            - name: CSIBPR_PROVIDER_ENVIRONMENT
+              value: live
+            - name: CSIBPR_SERVICE_AUDIENCE
+              value: https://csibpr-<SCHOOL_SLUG>-<HASH>.europe-west1.run.app
+            - name: CSIBPR_ALLOWED_SERVICE_CALLERS
+              value: backend-runtime@<PROJECT_ID>.iam.gserviceaccount.com
+            - name: CSIBPR_PRIMARY_PROVIDER
+              value: paystack
+            - name: CSIBPR_PROVIDER_SECRET_REFS_JSON
+              value: "{}"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: csibpr-db-url-<SCHOOL_SLUG>
+                  key: latest
+            - name: CONTROL_PLANE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: csibpr-context-signing-<SCHOOL_SLUG>
+                  key: latest
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 15

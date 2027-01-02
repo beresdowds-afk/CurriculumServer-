@@ -51,7 +51,8 @@ export class DomainOwnershipConflictError extends Error {
       | 'DOMAIN_OWNERSHIP_CONFLICT'
       | 'DOMAIN_SCHOOL_OWNERSHIP_CONFLICT'
       | 'DOMAIN_RECLAIM_COOLDOWN_ACTIVE'
-      | 'DOMAIN_RECLAIM_AUTHORIZATION_REQUIRED',
+      | 'DOMAIN_RECLAIM_AUTHORIZATION_REQUIRED'
+      | 'ROUTE_OWNERSHIP_CONFLICT',
     message: string,
     public readonly details?: Readonly<Record<string, unknown>>
   ) {
@@ -100,12 +101,41 @@ export interface DomainDurableAuditInput {
   readonly details?: Record<string, unknown>;
 }
 
+export interface AuthoritativeWorkloadPlacementRecord {
+  readonly placementId: string;
+  readonly tenantId: string;
+  readonly schoolId: string | null;
+  readonly applicationInstanceId: string;
+  readonly deploymentModel: ManagedDomainState['deploymentModel'];
+  readonly targetProjectId: string;
+  readonly targetServiceName: string;
+  readonly targetServiceUrl: string;
+  readonly status: 'active' | 'provisioning' | 'suspended' | 'decommissioned';
+}
+
+export interface SyncedTenantWorkloadRouteRecord {
+  readonly hostname: string;
+  readonly routeType: 'platform_subdomain' | 'custom_school_domain';
+  readonly tenantId: string;
+  readonly schoolId: string | null;
+  readonly applicationInstanceId: string;
+  readonly placementId: string;
+  readonly targetProjectId: string;
+  readonly targetServiceName: string;
+  readonly targetServiceUrl: string;
+  readonly verificationStatus: 'unverified' | 'verified' | 'failed';
+  readonly tlsStatus: 'pending' | 'verified' | 'failed';
+  readonly active: boolean;
+  readonly updatedAt: string;
+}
+
 export interface DomainSaveOptions {
   readonly actorId?: string;
   readonly authorizationDecision?: string;
   readonly correlationId?: string;
   readonly principal?: VerifiedTenantPrincipal;
   readonly allowExplicitReclaim?: boolean;
+  readonly authoritativePlacement?: AuthoritativeWorkloadPlacementRecord | null;
   readonly nowMs?: number;
 }
 
@@ -129,6 +159,21 @@ export interface DomainLifecyclePersistenceRepository {
   ): Promise<ManagedDomainState | null>;
 
   listActiveDomains(principal?: VerifiedTenantPrincipal): Promise<ManagedDomainState[]>;
+
+  resolveAuthoritativePlacement?(
+    input: {
+      readonly tenantId: string;
+      readonly schoolId?: string | null;
+      readonly applicationInstanceId?: string | null;
+      readonly placementId?: string | null;
+    },
+    principal?: VerifiedTenantPrincipal
+  ): Promise<AuthoritativeWorkloadPlacementRecord | null>;
+
+  getSyncedTenantWorkloadRoute?(
+    hostname: string,
+    principal?: VerifiedTenantPrincipal
+  ): Promise<SyncedTenantWorkloadRouteRecord | null>;
 
   appendAuditEvent(
     event: DomainDurableAuditInput,
@@ -299,7 +344,11 @@ function mapRowToManagedDomainState(
     applicationInstanceId: row.application_instance_id
       ? String(row.application_instance_id)
       : `app-${String(row.tenant_id)}`,
-    placementId: row.placement_id ? String(row.placement_id) : `plc-${String(row.tenant_id)}`,
+    placementId: row.placement_ref_id
+      ? String(row.placement_ref_id)
+      : row.placement_id
+        ? String(row.placement_id)
+        : `plc-${String(row.tenant_id)}`,
     hostname: String(row.domain_name).toLowerCase(),
     routeType:
       String(row.domain_type || 'custom_domain') === 'tenant_subdomain' ||
@@ -326,7 +375,11 @@ function mapRowToManagedDomainState(
     tlsExpiresAt: row.tls_expires_at ? new Date(String(row.tls_expires_at)).toISOString() : null,
     lastVerificationEvidence: verificationEvidence,
     workflowDnsRecords,
-    suspendedBy: row.suspended_by ? String(row.suspended_by) : null,
+    suspendedBy: row.suspended_by_actor_id
+      ? String(row.suspended_by_actor_id)
+      : row.suspended_by
+        ? String(row.suspended_by)
+        : null,
     suspendedReason: row.suspended_reason ? String(row.suspended_reason) : null,
     suspendedAt: row.suspended_at ? new Date(String(row.suspended_at)).toISOString() : null,
     releasedAt: row.released_at ? new Date(String(row.released_at)).toISOString() : null,
@@ -421,6 +474,12 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
       state.status === 'verified_active' || state.lastVerificationEvidence?.destinationVerified
     );
     const renewalStatus = mapCertificateRenewalStatus(state.tlsStatus);
+    const suspendedByRaw = state.suspendedBy ? state.suspendedBy.trim() : null;
+    const suspendedByUuid = suspendedByRaw && UUID_REGEX.test(suspendedByRaw) ? suspendedByRaw : null;
+    const placementRefId = state.placementId ? state.placementId.trim() : null;
+    const placementUuid = placementRefId && UUID_REGEX.test(placementRefId) ? placementRefId : null;
+    const schoolUuid =
+      state.schoolId && UUID_REGEX.test(state.schoolId.trim()) ? state.schoolId.trim() : null;
 
     let targetBindingId = state.bindingId;
 
@@ -433,39 +492,42 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
          SET
            application_instance_id = $3,
            placement_id = $4,
-           domain_type = $5,
-           registrar_provider = $6,
-           dns_zone_domain = $7,
-           deployment_model = $8,
-           target_service_name = $9,
-           target_service_url = $10,
-           ownership_txt_name = $11,
-           ownership_txt_value = $12,
-           ownership_verified = $13,
-           dns_propagated = $14,
-           binding_status = $15,
-           tls_status = $16,
-           tls_expires_at = $17,
-           verification_evidence = $18::jsonb,
-           verification_evidence_hash = $19,
-           last_verified_by = $20,
-           destination_verified = $21,
-           https_health_verified = $22,
-           suspended_by = $23,
-           suspended_reason = $24,
-           suspended_at = $25,
-           released_at = $26,
-           reclaim_eligible_after = $27,
-           certificate_renewal_status = $28,
-           certificate_renewal_checked_at = $29,
-           updated_at = $30
+           placement_ref_id = $5,
+           domain_type = $6,
+           registrar_provider = $7,
+           dns_zone_domain = $8,
+           deployment_model = $9,
+           target_service_name = $10,
+           target_service_url = $11,
+           ownership_txt_name = $12,
+           ownership_txt_value = $13,
+           ownership_verified = $14,
+           dns_propagated = $15,
+           binding_status = $16,
+           tls_status = $17,
+           tls_expires_at = $18,
+           verification_evidence = $19::jsonb,
+           verification_evidence_hash = $20,
+           last_verified_by = $21,
+           destination_verified = $22,
+           https_health_verified = $23,
+           suspended_by = $24,
+           suspended_by_actor_id = $25,
+           suspended_reason = $26,
+           suspended_at = $27,
+           released_at = $28,
+           reclaim_eligible_after = $29,
+           certificate_renewal_status = $30,
+           certificate_renewal_checked_at = $31,
+           updated_at = $32
          WHERE id = $1
            AND tenant_id = $2`,
         [
           targetBindingId,
           state.tenantId,
           state.applicationInstanceId,
-          state.placementId,
+          placementUuid,
+          placementRefId,
           state.routeType,
           state.registrarProvider,
           state.dnsZoneDomain ?? null,
@@ -484,7 +546,8 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
           options?.actorId ?? 'curriculum-domain-manager',
           Boolean(state.lastVerificationEvidence?.destinationVerified),
           Boolean(state.lastVerificationEvidence?.httpsHealthVerified),
-          state.suspendedBy,
+          suspendedByUuid,
+          suspendedByRaw,
           state.suspendedReason,
           state.suspendedAt,
           state.releasedAt,
@@ -510,6 +573,7 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
            school_id,
            application_instance_id,
            placement_id,
+           placement_ref_id,
            domain_name,
            domain_type,
            registrar_provider,
@@ -530,6 +594,7 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
            destination_verified,
            https_health_verified,
            suspended_by,
+           suspended_by_actor_id,
            suspended_reason,
            suspended_at,
            released_at,
@@ -539,14 +604,15 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
            updated_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-           $17, $18, $19, $20::jsonb, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32
+           $17, $18, $19, $20, $21, $22::jsonb, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34
          )`,
         [
           targetBindingId,
           state.tenantId,
-          state.schoolId,
+          schoolUuid,
           state.applicationInstanceId,
-          state.placementId,
+          placementUuid,
+          placementRefId,
           cleanHost,
           state.routeType,
           state.registrarProvider,
@@ -566,7 +632,8 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
           options?.actorId ?? 'curriculum-domain-manager',
           Boolean(state.lastVerificationEvidence?.destinationVerified),
           Boolean(state.lastVerificationEvidence?.httpsHealthVerified),
-          state.suspendedBy,
+          suspendedByUuid,
+          suspendedByRaw,
           state.suspendedReason,
           state.suspendedAt,
           state.releasedAt,
@@ -578,7 +645,18 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
       );
     }
 
-    // Sync workflow-owned DNS records idempotently using reconciled schema column `domain_binding_id`
+    // Sync workflow-owned DNS records idempotently using reconciled Migration 089 + 119 columns:
+    // - `execution_state` preserves Migration 089's canonical DNS provider execution enum ('executed' | 'not_started')
+    // - `record_lifecycle_state` tracks Migration 119's DNS record lifecycle ('pending' | 'active' | 'verified' | 'deleted')
+    const canonicalExecutionState =
+      state.status === 'pending_verification' && !ownershipVerified ? 'not_started' : 'executed';
+    const recordLifecycleState =
+      state.status === 'released'
+        ? 'deleted'
+        : ownershipVerified || dnsPropagated
+          ? 'verified'
+          : 'active';
+
     for (const rec of state.workflowDnsRecords) {
       await client.query(
         `INSERT INTO production.custom_domain_dns_records (
@@ -591,14 +669,16 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
            provider_record_id,
            workflow_owned,
            execution_state,
+           record_lifecycle_state,
            verified,
            updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (tenant_id, domain_binding_id, host_name, record_type) DO UPDATE SET
            record_value = EXCLUDED.record_value,
            provider_record_id = EXCLUDED.provider_record_id,
            workflow_owned = EXCLUDED.workflow_owned,
            execution_state = EXCLUDED.execution_state,
+           record_lifecycle_state = EXCLUDED.record_lifecycle_state,
            verified = EXCLUDED.verified,
            updated_at = EXCLUDED.updated_at`,
         [
@@ -610,9 +690,168 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
           rec.recordValue,
           rec.providerRecordId ?? null,
           rec.workflowOwned,
-          state.status === 'released' ? 'deleted' : 'verified',
+          canonicalExecutionState,
+          recordLifecycleState,
           state.status !== 'released',
           nowIso
+        ]
+      );
+    }
+
+    // Transactionally synchronize verified/suspended/released domain routing into
+    // `control_plane.cs_iime_tenant_workload_routes` (strictly blocking unverified or conflicting domains).
+    await this.syncTenantWorkloadRouteInClient(client, state, options, nowIso);
+  }
+
+  private async syncTenantWorkloadRouteInClient(
+    client: DatabaseClient,
+    state: ManagedDomainState,
+    options: DomainSaveOptions | undefined,
+    nowIso: string
+  ): Promise<void> {
+    const cleanHost = state.hostname.trim().toLowerCase();
+
+    // Suspend / release / failed: deactivate any existing route owned by this tenant
+    if (state.status === 'suspended' || state.status === 'released' || state.status === 'failed') {
+      await client.query(
+        `UPDATE control_plane.cs_iime_tenant_workload_routes
+         SET active = FALSE,
+             updated_at = $3
+         WHERE lower(hostname) = $1
+           AND tenant_id = $2`,
+        [cleanHost, state.tenantId, nowIso]
+      );
+      return;
+    }
+
+    // Unverified domains MUST NEVER activate or write a verified route into CS-IIME routes
+    const eligibleVerified =
+      state.status === 'verified_active' &&
+      Boolean(state.lastVerificationEvidence?.eligibleForActivation);
+    if (!eligibleVerified) {
+      return;
+    }
+
+    const placement = options?.authoritativePlacement ?? null;
+    if (!placement) {
+      return;
+    }
+    if (placement.tenantId.trim() !== state.tenantId.trim()) {
+      throw new DomainOwnershipConflictError(
+        'ROUTE_OWNERSHIP_CONFLICT',
+        `Authoritative placement '${placement.placementId}' belongs to tenant '${placement.tenantId}', not '${state.tenantId}'.`,
+        { hostname: cleanHost, placementId: placement.placementId }
+      );
+    }
+    if (placement.status !== 'active') {
+      throw new DomainOwnershipConflictError(
+        'ROUTE_OWNERSHIP_CONFLICT',
+        `Authoritative placement '${placement.placementId}' is not active (status='${placement.status}'); refusing route activation for '${cleanHost}'.`,
+        { hostname: cleanHost, placementId: placement.placementId, status: placement.status }
+      );
+    }
+
+    // Row-lock any existing route on this hostname to block cross-tenant or cross-instance hijacking
+    const existingRouteRes = await client.query<Record<string, unknown>>(
+      `SELECT route_id, tenant_id, application_instance_id
+       FROM control_plane.cs_iime_tenant_workload_routes
+       WHERE lower(hostname) = $1
+       FOR UPDATE`,
+      [cleanHost]
+    );
+    const existingRoute = existingRouteRes.rows[0] ?? null;
+    if (
+      existingRoute &&
+      (String(existingRoute.tenant_id) !== state.tenantId ||
+        String(existingRoute.application_instance_id) !== placement.applicationInstanceId)
+    ) {
+      throw new DomainOwnershipConflictError(
+        'ROUTE_OWNERSHIP_CONFLICT',
+        `CS-IIME route for hostname '${cleanHost}' is owned by tenant '${String(existingRoute.tenant_id)}' / instance '${String(existingRoute.application_instance_id)}' and cannot be overwritten.`,
+        { hostname: cleanHost, existingTenantId: existingRoute.tenant_id, attemptedTenantId: state.tenantId }
+      );
+    }
+
+    const routeType = state.routeType === 'tenant_subdomain' ? 'platform_subdomain' : 'custom_school_domain';
+    const tlsVerified = state.tlsStatus === 'active' || state.tlsStatus === 'expiring_soon';
+    const routeTlsStatus = tlsVerified ? 'verified' : 'pending';
+    const routeActive = tlsVerified;
+    const schoolUuid =
+      (placement.schoolId ?? state.schoolId) && UUID_REGEX.test(String(placement.schoolId ?? state.schoolId).trim())
+        ? String(placement.schoolId ?? state.schoolId).trim()
+        : null;
+
+    if (existingRoute) {
+      await client.query(
+        `UPDATE control_plane.cs_iime_tenant_workload_routes
+         SET placement_id = $3,
+             target_service_name = $4,
+             target_service_url = $5,
+             target_project_id = $6,
+             route_type = $7,
+             verification_status = 'verified',
+             tls_status = $8,
+             active = $9,
+             verified_at = $10,
+             certificate_expires_at = $11,
+             verification_evidence = $12::jsonb,
+             updated_at = $10
+         WHERE route_id = $1
+           AND tenant_id = $2`,
+        [
+          String(existingRoute.route_id),
+          state.tenantId,
+          placement.placementId,
+          placement.targetServiceName,
+          placement.targetServiceUrl,
+          placement.targetProjectId,
+          routeType,
+          routeTlsStatus,
+          routeActive,
+          nowIso,
+          state.tlsExpiresAt,
+          state.lastVerificationEvidence ? JSON.stringify(state.lastVerificationEvidence) : null
+        ]
+      );
+    } else {
+      await client.query(
+        `INSERT INTO control_plane.cs_iime_tenant_workload_routes (
+           route_id,
+           tenant_id,
+           school_id,
+           application_instance_id,
+           hostname,
+           route_type,
+           placement_id,
+           target_service_name,
+           target_service_url,
+           target_project_id,
+           tls_status,
+           verification_status,
+           active,
+           verified_at,
+           certificate_expires_at,
+           verification_evidence,
+           updated_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'verified', $12, $13, $14, $15::jsonb, $13
+         )`,
+        [
+          randomUUID(),
+          state.tenantId,
+          schoolUuid,
+          placement.applicationInstanceId,
+          cleanHost,
+          routeType,
+          placement.placementId,
+          placement.targetServiceName,
+          placement.targetServiceUrl,
+          placement.targetProjectId,
+          routeTlsStatus,
+          routeActive,
+          nowIso,
+          state.tlsExpiresAt,
+          state.lastVerificationEvidence ? JSON.stringify(state.lastVerificationEvidence) : null
         ]
       );
     }
@@ -792,6 +1031,95 @@ export class PostgresDomainLifecycleRepository implements DomainLifecyclePersist
     });
   }
 
+  async resolveAuthoritativePlacement(
+    input: {
+      readonly tenantId: string;
+      readonly schoolId?: string | null;
+      readonly applicationInstanceId?: string | null;
+      readonly placementId?: string | null;
+    },
+    principal?: VerifiedTenantPrincipal
+  ): Promise<AuthoritativeWorkloadPlacementRecord | null> {
+    const resolved = this.requirePrincipal(principal);
+    return withControlPlaneTransaction(this.pool, resolved, async (client) => {
+      const clauses: string[] = ['tenant_id = $1', `status = 'active'`];
+      const params: unknown[] = [input.tenantId.trim()];
+
+      if (input.placementId && input.placementId.trim()) {
+        params.push(input.placementId.trim());
+        clauses.push(`placement_id = $${params.length}`);
+      }
+      if (input.applicationInstanceId && input.applicationInstanceId.trim()) {
+        params.push(input.applicationInstanceId.trim());
+        clauses.push(`application_instance_id = $${params.length}`);
+      }
+      if (input.schoolId && input.schoolId.trim() && UUID_REGEX.test(input.schoolId.trim())) {
+        params.push(input.schoolId.trim());
+        clauses.push(`(school_id = $${params.length} OR school_id IS NULL)`);
+      }
+
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT placement_id, tenant_id, school_id, application_instance_id,
+                infrastructure_architecture, project_id, target_service_name,
+                target_service_url, status
+         FROM control_plane.cs_iime_workload_placements
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY updated_at DESC
+         LIMIT 1`,
+        params
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        placementId: String(row.placement_id),
+        tenantId: String(row.tenant_id),
+        schoolId: row.school_id ? String(row.school_id) : null,
+        applicationInstanceId: String(row.application_instance_id),
+        deploymentModel: String(row.infrastructure_architecture || 'shared_multitenant') as ManagedDomainState['deploymentModel'],
+        targetProjectId: String(row.project_id || ''),
+        targetServiceName: String(row.target_service_name || ''),
+        targetServiceUrl: String(row.target_service_url || ''),
+        status: String(row.status || 'active') as AuthoritativeWorkloadPlacementRecord['status']
+      };
+    });
+  }
+
+  async getSyncedTenantWorkloadRoute(
+    hostname: string,
+    principal?: VerifiedTenantPrincipal
+  ): Promise<SyncedTenantWorkloadRouteRecord | null> {
+    const resolved = this.requirePrincipal(principal);
+    const cleanHost = hostname.trim().toLowerCase();
+    return withControlPlaneTransaction(this.pool, resolved, async (client) => {
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT hostname, route_type, tenant_id, school_id, application_instance_id,
+                placement_id, target_project_id, target_service_name, target_service_url,
+                verification_status, tls_status, active, updated_at
+         FROM control_plane.cs_iime_tenant_workload_routes
+         WHERE lower(hostname) = $1
+         LIMIT 1`,
+        [cleanHost]
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        hostname: String(row.hostname).toLowerCase(),
+        routeType: String(row.route_type) as SyncedTenantWorkloadRouteRecord['routeType'],
+        tenantId: String(row.tenant_id),
+        schoolId: row.school_id ? String(row.school_id) : null,
+        applicationInstanceId: String(row.application_instance_id),
+        placementId: String(row.placement_id),
+        targetProjectId: String(row.target_project_id),
+        targetServiceName: String(row.target_service_name),
+        targetServiceUrl: String(row.target_service_url),
+        verificationStatus: String(row.verification_status) as SyncedTenantWorkloadRouteRecord['verificationStatus'],
+        tlsStatus: String(row.tls_status) as SyncedTenantWorkloadRouteRecord['tlsStatus'],
+        active: Boolean(row.active),
+        updatedAt: row.updated_at ? new Date(String(row.updated_at)).toISOString() : new Date().toISOString()
+      };
+    });
+  }
+
   async appendAuditEvent(
     event: DomainDurableAuditInput,
     principal?: VerifiedTenantPrincipal
@@ -882,8 +1210,15 @@ export class InMemoryDomainLifecycleRepository implements DomainLifecyclePersist
   private readonly auditByHostname = new Map<string, DomainDurableAuditInput[]>();
   private readonly auditDedupeKeys = new Set<string>();
   private readonly checkpointsByIdempotencyKey = new Map<string, DomainExecutionCheckpointRecord>();
+  private readonly placementsById = new Map<string, AuthoritativeWorkloadPlacementRecord>();
+  private readonly syncedRoutesByHostname = new Map<string, SyncedTenantWorkloadRouteRecord>();
   private readonly hostLocks = new Map<string, Promise<void>>();
   private nextWriteFailureError: Error | null = null;
+
+  /** Registers an authoritative control-plane workload placement for deterministic unit tests. */
+  registerAuthoritativePlacement(placement: AuthoritativeWorkloadPlacementRecord): void {
+    this.placementsById.set(placement.placementId, structuredClone(placement));
+  }
 
   /** Test helper to simulate transactional DB write failure and verify zero partial ownership mutation. */
   injectNextWriteFailure(err: Error): void {
@@ -950,6 +1285,78 @@ export class InMemoryDomainLifecycleRepository implements DomainLifecyclePersist
     this.auditByHostname.set(clean, list);
   }
 
+  private applyInMemoryRouteSync(state: ManagedDomainState, options?: DomainSaveOptions): void {
+    const clean = state.hostname.trim().toLowerCase();
+    const nowIso = new Date(options?.nowMs ?? Date.now()).toISOString();
+
+    if (state.status === 'suspended' || state.status === 'released' || state.status === 'failed') {
+      const existingRoute = this.syncedRoutesByHostname.get(clean);
+      if (existingRoute && existingRoute.tenantId === state.tenantId) {
+        this.syncedRoutesByHostname.set(clean, {
+          ...existingRoute,
+          active: false,
+          updatedAt: nowIso
+        });
+      }
+      return;
+    }
+
+    const eligibleVerified =
+      state.status === 'verified_active' &&
+      Boolean(state.lastVerificationEvidence?.eligibleForActivation);
+    if (!eligibleVerified) {
+      return;
+    }
+
+    const placement = options?.authoritativePlacement ?? null;
+    if (!placement) return;
+
+    if (placement.tenantId.trim() !== state.tenantId.trim()) {
+      throw new DomainOwnershipConflictError(
+        'ROUTE_OWNERSHIP_CONFLICT',
+        `Authoritative placement '${placement.placementId}' belongs to tenant '${placement.tenantId}', not '${state.tenantId}'.`,
+        { hostname: clean, placementId: placement.placementId }
+      );
+    }
+    if (placement.status !== 'active') {
+      throw new DomainOwnershipConflictError(
+        'ROUTE_OWNERSHIP_CONFLICT',
+        `Authoritative placement '${placement.placementId}' is not active (status='${placement.status}'); refusing route activation for '${clean}'.`,
+        { hostname: clean, placementId: placement.placementId }
+      );
+    }
+
+    const existingRoute = this.syncedRoutesByHostname.get(clean);
+    if (
+      existingRoute &&
+      (existingRoute.tenantId !== state.tenantId ||
+        existingRoute.applicationInstanceId !== placement.applicationInstanceId)
+    ) {
+      throw new DomainOwnershipConflictError(
+        'ROUTE_OWNERSHIP_CONFLICT',
+        `CS-IIME route for hostname '${clean}' is owned by tenant '${existingRoute.tenantId}' / instance '${existingRoute.applicationInstanceId}' and cannot be overwritten.`,
+        { hostname: clean, existingTenantId: existingRoute.tenantId, attemptedTenantId: state.tenantId }
+      );
+    }
+
+    const tlsVerified = state.tlsStatus === 'active' || state.tlsStatus === 'expiring_soon';
+    this.syncedRoutesByHostname.set(clean, {
+      hostname: clean,
+      routeType: state.routeType === 'tenant_subdomain' ? 'platform_subdomain' : 'custom_school_domain',
+      tenantId: state.tenantId,
+      schoolId: placement.schoolId ?? state.schoolId,
+      applicationInstanceId: placement.applicationInstanceId,
+      placementId: placement.placementId,
+      targetProjectId: placement.targetProjectId,
+      targetServiceName: placement.targetServiceName,
+      targetServiceUrl: placement.targetServiceUrl,
+      verificationStatus: 'verified',
+      tlsStatus: tlsVerified ? 'verified' : 'pending',
+      active: tlsVerified,
+      updatedAt: nowIso
+    });
+  }
+
   async saveDomainState(state: ManagedDomainState, options?: DomainSaveOptions): Promise<void> {
     await this.withHostLock(state.hostname, async () => {
       if (this.nextWriteFailureError) {
@@ -957,7 +1364,21 @@ export class InMemoryDomainLifecycleRepository implements DomainLifecyclePersist
         this.nextWriteFailureError = null;
         throw err;
       }
-      this.applyTenantSafeStateWrite(state, options);
+      const clean = state.hostname.trim().toLowerCase();
+      const prevState = this.statesByHostname.get(clean) ? structuredClone(this.statesByHostname.get(clean)!) : null;
+      const prevRoute = this.syncedRoutesByHostname.get(clean)
+        ? structuredClone(this.syncedRoutesByHostname.get(clean)!)
+        : null;
+      try {
+        this.applyTenantSafeStateWrite(state, options);
+        this.applyInMemoryRouteSync(state, options);
+      } catch (err) {
+        if (prevState) this.statesByHostname.set(clean, prevState);
+        else this.statesByHostname.delete(clean);
+        if (prevRoute) this.syncedRoutesByHostname.set(clean, prevRoute);
+        else this.syncedRoutesByHostname.delete(clean);
+        throw err;
+      }
     });
   }
 
@@ -972,6 +1393,9 @@ export class InMemoryDomainLifecycleRepository implements DomainLifecyclePersist
       const prevSnapshot = this.statesByHostname.get(clean)
         ? structuredClone(this.statesByHostname.get(clean)!)
         : null;
+      const prevRoute = this.syncedRoutesByHostname.get(clean)
+        ? structuredClone(this.syncedRoutesByHostname.get(clean)!)
+        : null;
       const prevAudits = structuredClone(this.auditByHostname.get(clean) ?? []);
       const prevCheckpoint = input.checkpoint
         ? this.checkpointsByIdempotencyKey.get(input.checkpoint.idempotencyKey)
@@ -980,8 +1404,9 @@ export class InMemoryDomainLifecycleRepository implements DomainLifecyclePersist
         : null;
 
       try {
-        // Validate & stage state write
+        // Validate & stage state write + transactional route sync
         this.applyTenantSafeStateWrite(input.state, input.options);
+        this.applyInMemoryRouteSync(input.state, input.options);
         if (this.nextWriteFailureError) {
           const err = this.nextWriteFailureError;
           this.nextWriteFailureError = null;
@@ -995,11 +1420,16 @@ export class InMemoryDomainLifecycleRepository implements DomainLifecyclePersist
           );
         }
       } catch (err) {
-        // Atomic rollback on failure: leave ZERO partial ownership, audit, or checkpoint mutations!
+        // Atomic rollback on failure: leave ZERO partial ownership, route, audit, or checkpoint mutations!
         if (prevSnapshot) {
           this.statesByHostname.set(clean, prevSnapshot);
         } else {
           this.statesByHostname.delete(clean);
+        }
+        if (prevRoute) {
+          this.syncedRoutesByHostname.set(clean, prevRoute);
+        } else {
+          this.syncedRoutesByHostname.delete(clean);
         }
         this.auditByHostname.set(clean, prevAudits);
         if (input.checkpoint) {
@@ -1012,6 +1442,29 @@ export class InMemoryDomainLifecycleRepository implements DomainLifecyclePersist
         throw err;
       }
     });
+  }
+
+  async resolveAuthoritativePlacement(input: {
+    readonly tenantId: string;
+    readonly schoolId?: string | null;
+    readonly applicationInstanceId?: string | null;
+    readonly placementId?: string | null;
+  }): Promise<AuthoritativeWorkloadPlacementRecord | null> {
+    const cleanTenant = input.tenantId.trim();
+    const candidates = [...this.placementsById.values()].filter((p) => {
+      if (p.tenantId.trim() !== cleanTenant) return false;
+      if (p.status !== 'active') return false;
+      if (input.placementId && p.placementId !== input.placementId.trim()) return false;
+      if (input.applicationInstanceId && p.applicationInstanceId !== input.applicationInstanceId.trim()) return false;
+      if (input.schoolId && p.schoolId && p.schoolId !== input.schoolId.trim()) return false;
+      return true;
+    });
+    return candidates[0] ? structuredClone(candidates[0]) : null;
+  }
+
+  async getSyncedTenantWorkloadRoute(hostname: string): Promise<SyncedTenantWorkloadRouteRecord | null> {
+    const found = this.syncedRoutesByHostname.get(hostname.trim().toLowerCase());
+    return found ? structuredClone(found) : null;
   }
 
   async getDomainStateByHostname(hostname: string): Promise<ManagedDomainState | null> {

@@ -39,6 +39,7 @@ import {
 } from '../../../server/cstame/repository';
 import {
   DnsExecutionService,
+  resolveAuthoritativeDnsZone,
   type DesiredDnsRecord,
   type DnsExecutionReport
 } from '../../../server/domains/dnsExecutionService';
@@ -54,6 +55,7 @@ import {
 import {
   DomainOwnershipConflictError,
   PostgresDomainLifecycleRepository,
+  type AuthoritativeWorkloadPlacementRecord,
   type DomainLifecyclePersistenceRepository
 } from '../../../server/domains/domainLifecycleRepository';
 import {
@@ -107,6 +109,8 @@ export interface DomainManagerJobRequest {
   readonly correlationId?: string;
   readonly tenantId: string;
   readonly schoolId?: string;
+  readonly applicationInstanceId?: string;
+  readonly placementId?: string;
   readonly authorizationDecision?: string;
   readonly piamDecisionId?: string | null;
   readonly piamEvidenceReference?: string | null;
@@ -121,6 +125,7 @@ export interface DomainManagerJobRequest {
   readonly allowExplicitReclaim?: boolean;
   // execute_dns_provisioning
   readonly domainName?: string;
+  readonly dnsZoneDomain?: string;
   readonly provider?: RegistrarProviderId;
   readonly managedZone?: string;
   readonly desiredRecords?: readonly DesiredDnsRecord[];
@@ -263,6 +268,19 @@ export function validateDomainManagerRequest(
     throw new InfraJobRuntimeError('JOB_REQUEST_INVALID', 'Domain Manager request requires tenantId.', 2);
   }
 
+  // Reject untrusted caller-supplied routing targets (targetServiceUrl/targetServiceName/targetProjectId/deploymentModel
+  // MUST ALWAYS be derived from authoritative control-plane placement records, never caller input!)
+  const rawReq = req as unknown as Record<string, unknown>;
+  for (const forbiddenField of ['targetServiceUrl', 'targetServiceName', 'targetProjectId', 'deploymentModel']) {
+    if (rawReq[forbiddenField] !== undefined && rawReq[forbiddenField] !== null) {
+      throw new InfraJobRuntimeError(
+        'JOB_AUTHORIZATION_DENIED',
+        `UNTRUSTED_PLACEMENT_OVERRIDE_BLOCKED: Caller cannot supply '${forbiddenField}'; workload placement and route target must come from authoritative control-plane records.`,
+        3
+      );
+    }
+  }
+
   switch (req.operation) {
     case 'execute_dns_provisioning': {
       if (!req.domainName?.trim()) {
@@ -307,7 +325,8 @@ export function validateDomainManagerRequest(
 
 function buildSeededDomainStateFromDns(
   req: DomainManagerJobRequest,
-  report: DnsExecutionReport
+  report: DnsExecutionReport,
+  placement: AuthoritativeWorkloadPlacementRecord | null
 ): ManagedDomainState {
   const cleanHost = (req.domainName ?? req.hostname ?? '').trim().toLowerCase();
   const txtName = req.ownershipTxtName?.trim() || `_curriculumserver-verify.${cleanHost}`;
@@ -316,19 +335,21 @@ function buildSeededDomainStateFromDns(
     report.publicDnsObservedState === 'propagated' &&
     report.destinationVerificationState === 'verified';
   const evidence = report.publicVerificationEvidence ?? null;
+  const resolvedZone = report.dnsZoneDomain || resolveAuthoritativeDnsZone(cleanHost, req.dnsZoneDomain).zoneDomain;
+  const isPlatformSubdomain = cleanHost.endsWith('.curriculumflow.com.ng');
   return {
     bindingId: randomUUID(),
     tenantId: req.tenantId.trim(),
-    schoolId: req.schoolId?.trim() || req.tenantId.trim(),
-    applicationInstanceId: `app-${req.tenantId.trim()}`,
-    placementId: `plc-${req.tenantId.trim()}`,
+    schoolId: placement?.schoolId ?? req.schoolId?.trim() ?? req.tenantId.trim(),
+    applicationInstanceId: placement?.applicationInstanceId ?? req.applicationInstanceId?.trim() ?? `app-${req.tenantId.trim()}`,
+    placementId: placement?.placementId ?? req.placementId?.trim() ?? `plc-${req.tenantId.trim()}`,
     hostname: cleanHost,
-    routeType: 'custom_domain',
+    routeType: isPlatformSubdomain ? 'tenant_subdomain' : 'custom_domain',
     registrarProvider: req.provider ?? 'external_dns',
-    dnsZoneDomain: req.managedZone?.trim() || cleanHost,
-    deploymentModel: 'shared_multitenant',
-    targetServiceName: 'curriculum-flow',
-    targetServiceUrl: `https://${cleanHost}`,
+    dnsZoneDomain: resolvedZone,
+    deploymentModel: placement?.deploymentModel ?? 'shared_multitenant',
+    targetServiceName: placement?.targetServiceName ?? 'curriculum-flow',
+    targetServiceUrl: placement?.targetServiceUrl ?? `https://${cleanHost}`,
     ownershipTxtName: txtName,
     ownershipTxtValue: txtValue,
     status: dnsVerified ? 'verified_active' : 'pending_verification',
@@ -523,6 +544,32 @@ export async function executeDomainManagerJob(
       return existing;
     };
 
+    const resolvePlacementForTenant = async (
+      existingDomain: ManagedDomainState | null
+    ): Promise<AuthoritativeWorkloadPlacementRecord | null> => {
+      if (!domainRepo.resolveAuthoritativePlacement) {
+        return null;
+      }
+      const placement = await domainRepo.resolveAuthoritativePlacement(
+        {
+          tenantId: req.tenantId.trim(),
+          schoolId: req.schoolId ?? existingDomain?.schoolId ?? null,
+          applicationInstanceId: req.applicationInstanceId ?? existingDomain?.applicationInstanceId ?? null,
+          placementId: req.placementId ?? null
+        },
+        principal
+      );
+      if (!placement && (config.isProduction || req.placementId)) {
+        throw new InfraJobRuntimeError(
+          'JOB_AUTHORIZATION_DENIED',
+          `AUTHORITATIVE_PLACEMENT_NOT_FOUND: No active authoritative workload placement found in control_plane.cs_iime_workload_placements for tenant '${req.tenantId}'` +
+            `${req.placementId ? ` (requested placementId='${req.placementId}')` : ''}. Refusing to default to hardcoded shared_multitenant placement.`,
+          3
+        );
+      }
+      return placement;
+    };
+
     const persistDomainOutcomeAtomically = async (input: {
       state: ManagedDomainState;
       auditAction: string;
@@ -531,6 +578,7 @@ export async function executeDomainManagerJob(
       auditDetails?: Record<string, unknown>;
       checkpointStage: 'COMPLETED' | 'FAILED';
       checkpointSummary: Record<string, unknown>;
+      authoritativePlacement?: AuthoritativeWorkloadPlacementRecord | null;
     }): Promise<void> => {
       const occurredAt = new Date().toISOString();
       const auditEvent = {
@@ -565,7 +613,8 @@ export async function executeDomainManagerJob(
         authorizationDecision,
         correlationId,
         principal,
-        allowExplicitReclaim: Boolean(req.allowExplicitReclaim)
+        allowExplicitReclaim: Boolean(req.allowExplicitReclaim),
+        authoritativePlacement: input.authoritativePlacement ?? null
       };
 
       try {
@@ -592,10 +641,12 @@ export async function executeDomainManagerJob(
     if (req.operation === 'execute_dns_provisioning') {
       // Enforce authoritative tenant/school ownership BEFORE mutating external DNS!
       const existingBeforeDns = await assertPreMutationOwnership(targetHostname);
+      const authoritativePlacement = await resolvePlacementForTenant(existingBeforeDns);
 
       const dnsService = new DnsExecutionService(adapters, { verificationService: verifier });
       const report = await dnsService.executeDnsProvisioning({
         domainName: req.domainName!.trim().toLowerCase(),
+        dnsZoneDomain: req.dnsZoneDomain,
         provider: req.provider!,
         desiredRecords: req.desiredRecords!,
         expectedCnameTargets: req.expectedCnameTargets ?? ['ghs.googlehosted.com', 'curriculumflow.com.ng'],
@@ -610,11 +661,17 @@ export async function executeDomainManagerJob(
         report.destinationVerificationState === 'verified';
       const evidence = report.publicVerificationEvidence ?? null;
 
-      // Persist durable domain registration + DNS execution records + audit event atomically
+      // Persist durable domain registration + DNS execution records + audit event + route sync atomically
       const persistedState: ManagedDomainState =
         existingBeforeDns && existingBeforeDns.status !== 'released'
           ? {
               ...existingBeforeDns,
+              dnsZoneDomain: report.dnsZoneDomain,
+              applicationInstanceId: authoritativePlacement?.applicationInstanceId ?? existingBeforeDns.applicationInstanceId,
+              placementId: authoritativePlacement?.placementId ?? existingBeforeDns.placementId,
+              deploymentModel: authoritativePlacement?.deploymentModel ?? existingBeforeDns.deploymentModel,
+              targetServiceName: authoritativePlacement?.targetServiceName ?? existingBeforeDns.targetServiceName,
+              targetServiceUrl: authoritativePlacement?.targetServiceUrl ?? existingBeforeDns.targetServiceUrl,
               status: dnsVerified ? 'verified_active' : existingBeforeDns.status,
               tlsStatus: evidence?.tlsVerified ? 'active' : existingBeforeDns.tlsStatus,
               tlsExpiresAt: evidence?.tls.validTo ?? existingBeforeDns.tlsExpiresAt,
@@ -626,7 +683,7 @@ export async function executeDomainManagerJob(
                 workflowOwned: true
               }))
             }
-          : buildSeededDomainStateFromDns(req, report);
+          : buildSeededDomainStateFromDns(req, report, authoritativePlacement);
 
       const dnsFailed =
         report.providerExecutionState === 'conflict_blocked' ||
@@ -636,9 +693,12 @@ export async function executeDomainManagerJob(
         state: persistedState,
         auditAction: 'dns_provisioning_executed',
         auditActorId: actorId,
-        auditReason: `DNS provisioning completed (provider=${report.providerExecutionState}, publicDns=${report.publicDnsObservedState}).`,
+        auditReason: `DNS provisioning completed (provider=${report.providerExecutionState}, zone=${report.dnsZoneDomain}, publicDns=${report.publicDnsObservedState}).`,
         auditDetails: {
           provider: req.provider,
+          dnsZoneDomain: report.dnsZoneDomain,
+          deploymentModel: persistedState.deploymentModel,
+          targetServiceName: persistedState.targetServiceName,
           providerExecutionState: report.providerExecutionState,
           publicDnsObservedState: report.publicDnsObservedState,
           destinationVerificationState: report.destinationVerificationState,
@@ -651,7 +711,8 @@ export async function executeDomainManagerJob(
           destinationVerificationState: report.destinationVerificationState,
           errorCode: report.errorCode ?? null,
           conflictCount: report.conflicts.length
-        }
+        },
+        authoritativePlacement
       });
 
       if (dnsFailed) {
@@ -683,6 +744,7 @@ export async function executeDomainManagerJob(
     if (req.operation === 'verify_domain') {
       // Enforce authoritative tenant/school ownership BEFORE verification write!
       const existingBeforeVerify = await assertPreMutationOwnership(targetHostname);
+      const authoritativePlacement = await resolvePlacementForTenant(existingBeforeVerify);
 
       const evidence = await verifier.verifyDomain({
         hostname: req.hostname!.trim().toLowerCase(),
@@ -695,10 +757,21 @@ export async function executeDomainManagerJob(
       });
 
       const isVerified = Boolean(evidence.eligibleForActivation);
+      const resolvedZone = resolveAuthoritativeDnsZone(
+        targetHostname,
+        req.dnsZoneDomain ?? existingBeforeVerify?.dnsZoneDomain
+      ).zoneDomain;
+      const isPlatformSubdomain = targetHostname.endsWith('.curriculumflow.com.ng');
       const updatedState: ManagedDomainState =
         existingBeforeVerify && existingBeforeVerify.status !== 'released'
           ? {
               ...existingBeforeVerify,
+              dnsZoneDomain: resolvedZone,
+              applicationInstanceId: authoritativePlacement?.applicationInstanceId ?? existingBeforeVerify.applicationInstanceId,
+              placementId: authoritativePlacement?.placementId ?? existingBeforeVerify.placementId,
+              deploymentModel: authoritativePlacement?.deploymentModel ?? existingBeforeVerify.deploymentModel,
+              targetServiceName: authoritativePlacement?.targetServiceName ?? existingBeforeVerify.targetServiceName,
+              targetServiceUrl: authoritativePlacement?.targetServiceUrl ?? existingBeforeVerify.targetServiceUrl,
               status: isVerified ? 'verified_active' : existingBeforeVerify.status,
               tlsStatus: evidence.tlsVerified ? 'active' : existingBeforeVerify.tlsStatus,
               tlsExpiresAt: evidence.tls.validTo ?? existingBeforeVerify.tlsExpiresAt,
@@ -707,15 +780,22 @@ export async function executeDomainManagerJob(
           : {
               bindingId: randomUUID(),
               tenantId: req.tenantId.trim(),
-              schoolId: req.schoolId?.trim() || req.tenantId.trim(),
-              applicationInstanceId: `app-${req.tenantId.trim()}`,
-              placementId: `plc-${req.tenantId.trim()}`,
+              schoolId: authoritativePlacement?.schoolId ?? req.schoolId?.trim() ?? req.tenantId.trim(),
+              applicationInstanceId:
+                authoritativePlacement?.applicationInstanceId ??
+                req.applicationInstanceId?.trim() ??
+                `app-${req.tenantId.trim()}`,
+              placementId:
+                authoritativePlacement?.placementId ??
+                req.placementId?.trim() ??
+                `plc-${req.tenantId.trim()}`,
               hostname: targetHostname,
-              routeType: 'custom_domain',
+              dnsZoneDomain: resolvedZone,
+              routeType: isPlatformSubdomain ? 'tenant_subdomain' : 'custom_domain',
               registrarProvider: req.provider ?? 'external_dns',
-              deploymentModel: 'shared_multitenant',
-              targetServiceName: 'curriculum-flow',
-              targetServiceUrl: `https://${targetHostname}`,
+              deploymentModel: authoritativePlacement?.deploymentModel ?? 'shared_multitenant',
+              targetServiceName: authoritativePlacement?.targetServiceName ?? 'curriculum-flow',
+              targetServiceUrl: authoritativePlacement?.targetServiceUrl ?? `https://${targetHostname}`,
               ownershipTxtName: req.ownershipTxtName ?? `_curriculumserver-verify.${targetHostname}`,
               ownershipTxtValue: req.ownershipTxtValue ?? '',
               status: isVerified ? 'verified_active' : 'pending_verification',
@@ -740,12 +820,16 @@ export async function executeDomainManagerJob(
           : `Domain verification failed: ${evidence.failureCodes.join(', ')}`,
         auditDetails: {
           evidenceHash: evidence.evidenceHash,
-          failureCodes: evidence.failureCodes
+          failureCodes: evidence.failureCodes,
+          deploymentModel: updatedState.deploymentModel,
+          targetServiceName: updatedState.targetServiceName,
+          routeSynced: Boolean(isVerified && authoritativePlacement)
         },
         checkpointStage: isVerified ? 'COMPLETED' : 'FAILED',
         checkpointSummary: isVerified
-          ? { evidenceHash: evidence.evidenceHash }
-          : { failureCodes: evidence.failureCodes }
+          ? { evidenceHash: evidence.evidenceHash, targetServiceName: updatedState.targetServiceName }
+          : { failureCodes: evidence.failureCodes },
+        authoritativePlacement
       });
 
       if (!isVerified) {

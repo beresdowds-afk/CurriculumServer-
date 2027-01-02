@@ -2884,6 +2884,84 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'redacted_unified_identity_audit_and_alerts'
     ],
     state: 'ready'
+  },
+  {
+    id: 'legacy_data_migration_engine',
+    description: 'F20 School Legacy Data Migration & Historical Records Onboarding Engine (SLDM-HROE): school-local multiformat source document onboarding, Vertex AI advisory extraction, field mapping profiles, formal validation, duplicate reconciliation, Principal/Proprietor approval governance, controlled idempotent historical imports into F1/F2/F3/F4/F10/F11, and immutable audit traceability.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/legacy-migration/overview',
+          '/legacy-migration/projects',
+          '/legacy-migration/mapping-profiles',
+          '/legacy-migration/settings',
+          '/legacy-migration/audit-logs'
+        )
+      },
+      {
+        method: 'POST',
+        path: exact(
+          '/legacy-migration/projects',
+          '/legacy-migration/mapping-profiles'
+        )
+      },
+      {
+        method: 'PATCH',
+        path: exact('/legacy-migration/settings')
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/legacy-migration/projects/${uuid}(?:/(?:documents|extraction-jobs|staging-records|validation-report|preview|approvals|batches|record-links|reconciliation|audit-logs))?$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(`^/legacy-migration/projects/${uuid}/(?:documents|extract|apply-mapping|validate|preview|submit-approval|approve|reject|execute|retry-batch)$`, 'i')
+      },
+      {
+        method: 'PATCH',
+        path: new RegExp(`^/legacy-migration/projects/${uuid}/staging-records/${uuid}$`, 'i')
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/legacy-migration/projects/${uuid}/documents/${uuid}/content$`, 'i')
+      }
+    ],
+    requiredRepositories: [
+      'PostgresLegacyMigrationRepository',
+      'LegacyMigrationService',
+      'VertexAiMultimodalExtractionProvider',
+      'DomainMigrationAdapterRegistry'
+    ],
+    requiredMigrations: [8, 10, 34, 121],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'tenant_school_legacy_migration_rbac_and_sod',
+      permissions: [
+        'legacy_migration.read',
+        'legacy_migration.project.create',
+        'legacy_migration.upload',
+        'legacy_migration.extract',
+        'legacy_migration.mapping.manage',
+        'legacy_migration.validation.manage',
+        'legacy_migration.preview',
+        'legacy_migration.submit',
+        'legacy_migration.approve',
+        'legacy_migration.execute',
+        'legacy_migration.audit.read',
+        'legacy_migration.sources.manage'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/legacyMigration/f20LegacyMigrationComprehensive.test.ts'],
+    readinessEvidence: [
+      'migration_121_forced_rls_and_immutable_evidence_audit_triggers',
+      'principal_proprietor_vs_ict_separation_of_duties_enforced',
+      'vertex_ai_advisory_only_extraction_with_provenance',
+      'idempotent_historical_domain_import_adapters',
+      'f11_school_finance_canonical_code_reconciled'
+    ],
+    state: 'ready'
   }
 ];
 

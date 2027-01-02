@@ -4,6 +4,7 @@ import type {
   RemediatedFeatureId
 } from '../../packages/shared-types/src/provisioningReadiness';
 import { HR_MANAGEMENT_FEATURE_TEMPLATE } from './hrManagementFeatureTemplate';
+import { SCHOOL_LEGACY_DATA_MIGRATION_TEMPLATE } from './legacyDataMigrationFeatureTemplate';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -456,7 +457,7 @@ export const PAYMENT_PROVIDER_CONNECTIVITY_TEMPLATE: ProvisionableFeatureTemplat
 };
 
 // ============================================================================
-// 4. FEATURE 20 — SCHOOL FINANCE (Curriculum Flow)
+// 4. FEATURE 11 — SCHOOL FINANCE, BURSARY AND ACCOUNTING (Curriculum Flow)
 // ============================================================================
 export interface SchoolFinanceFullSettings {
   currency: 'NGN' | 'USD' | 'GBP' | 'GHS' | 'KES';
@@ -525,11 +526,11 @@ export const SCHOOL_FINANCE_REMEDIATED_TEMPLATE: ProvisionableFeatureTemplate<Sc
   templateId: 'school-finance-v1',
   templateVersion: '2.1.0',
   featureId: 'school_finance',
-  featureNumber: 20,
-  name: 'F20 — School Finance',
+  featureNumber: 11,
+  name: 'F11 — School Finance, Bursary and Accounting',
   ownership: 'curriculum_flow',
   applicationId: 'app_curriculum_flow',
-  description: 'Authoritative consolidated F20 School Finance feature (retires legacy F11 feat_bursary_billing): immutable fee policies, student invoicing, optional multi-beneficiary PSP split collection, SCME-governed school PSP credential management, proprietor-governed settlement accounts, Chart of Accounts, consolidated double-entry general ledger, expenses, payroll, disbursements, financial statements, and School Admin / Management / Student / Guardian suite integration.',
+  description: 'Authoritative canonical F11 School Finance, Bursary and Accounting feature (retires obsolete F20 finance label and legacy feat_bursary_billing alias): immutable fee policies, student invoicing, optional multi-beneficiary PSP split collection, SCME-governed school PSP credential management, proprietor-governed settlement accounts, Chart of Accounts, consolidated double-entry general ledger, expenses, payroll, disbursements, financial statements, and School Admin / Management / Student / Guardian suite integration.',
   status: 'published',
   provisionable: true,
   requiresHumanApprovalForProvisioning: false,
@@ -569,7 +570,7 @@ export const SCHOOL_FINANCE_REMEDIATED_TEMPLATE: ProvisionableFeatureTemplate<Sc
     'school_finance.payment_runtime_checkpoints',
     'school_finance.payment_runtime_audit_events'
   ],
-  requiredMigrations: [20, 29, 30, 36, 37, 45, 49, 64, 109, 113],
+  requiredMigrations: [20, 29, 30, 36, 37, 45, 49, 64, 109, 113, 121],
   requiredStorageCapabilities: ['optional_financial_receipt_archival', 'scme_governed_secret_manager_school_credentials'],
   authRequirements: {
     authentication: 'tenant_user_session',
@@ -1366,6 +1367,7 @@ export const REMEDIATED_FEATURE_TEMPLATE_REGISTRY: Readonly<Record<RemediatedFea
   feat_custom_domain_whitelabel: CUSTOM_DOMAIN_WHITELABEL_TEMPLATE,
   feat_payment_provider_connectivity: PAYMENT_PROVIDER_CONNECTIVITY_TEMPLATE,
   school_finance: SCHOOL_FINANCE_REMEDIATED_TEMPLATE,
+  school_legacy_data_migration: SCHOOL_LEGACY_DATA_MIGRATION_TEMPLATE,
   feat_logistics_gate_security: GATE_SECURITY_TEMPLATE,
   feat_logistics_elibrary: DIGITAL_LIBRARY_TEMPLATE,
   feat_logistics_boarding_house: BOARDING_HOUSE_TEMPLATE,
@@ -1384,19 +1386,40 @@ export function getRemediatedFeatureTemplate(featureId: string): ProvisionableFe
 
 /**
  * Controlled legacy compatibility resolver used ONLY for migrating historical
- * F11 (`feat_bursary_billing` / `bursary_psp_multi_split`) installations into
- * canonical F20 (`school_finance`). Never used to independently provision F11.
+ * school finance aliases (`feat_bursary_billing`, `bursary_psp_multi_split`,
+ * `bursary_finance`, `F20_FINANCE_LEGACY`) into canonical F11 (`school_finance`).
+ * Note: 'F11' is canonical School Finance; 'F20' resolves exclusively to
+ * canonical F20 (`school_legacy_data_migration`).
  */
 export function resolveRemediatedFeatureTemplateForMigration(featureId: string): {
   template: ProvisionableFeatureTemplate<unknown> | undefined;
   canonicalFeatureId: string;
   migratedFromRetiredAlias: boolean;
 } {
-  if (featureId === 'feat_bursary_billing' || featureId === 'bursary_psp_multi_split' || featureId === 'F11' || featureId === 'bursary_finance') {
+  if (
+    featureId === 'feat_bursary_billing' ||
+    featureId === 'bursary_psp_multi_split' ||
+    featureId === 'bursary_finance' ||
+    featureId === 'F20_FINANCE_LEGACY'
+  ) {
     return {
       template: SCHOOL_FINANCE_REMEDIATED_TEMPLATE,
       canonicalFeatureId: 'school_finance',
       migratedFromRetiredAlias: true
+    };
+  }
+  if (featureId === 'F11') {
+    return {
+      template: SCHOOL_FINANCE_REMEDIATED_TEMPLATE,
+      canonicalFeatureId: 'school_finance',
+      migratedFromRetiredAlias: false
+    };
+  }
+  if (featureId === 'F20') {
+    return {
+      template: SCHOOL_LEGACY_DATA_MIGRATION_TEMPLATE,
+      canonicalFeatureId: 'school_legacy_data_migration',
+      migratedFromRetiredAlias: false
     };
   }
   return {
@@ -1410,15 +1433,21 @@ export function validateRemediatedFeatureConfiguration(
   featureId: string,
   settings: unknown
 ): FeatureTemplateValidationResult<unknown> {
-  if (featureId === 'feat_bursary_billing' || featureId === 'F11' || featureId === 'bursary_finance') {
+  if (featureId === 'feat_bursary_billing' || featureId === 'bursary_finance' || featureId === 'F20_FINANCE_LEGACY') {
     return {
       valid: false,
       errors: [
-        `Legacy F11 identifier '${featureId}' is retired and cannot be configured independently. Use canonical F20 ('school_finance', template 'school-finance-v1@2.1.0').`
+        `Legacy School Finance alias '${featureId}' is retired and cannot be configured independently. Use canonical F11 ('school_finance', template 'school-finance-v1@2.1.0').`
       ]
     };
   }
-  const template = getRemediatedFeatureTemplate(featureId);
+  const resolvedFeatureId =
+    featureId === 'F11'
+      ? 'school_finance'
+      : featureId === 'F20'
+        ? 'school_legacy_data_migration'
+        : featureId;
+  const template = getRemediatedFeatureTemplate(resolvedFeatureId);
   if (!template) {
     return { valid: false, errors: [`No remediated feature template registered for '${featureId}'.`] };
   }

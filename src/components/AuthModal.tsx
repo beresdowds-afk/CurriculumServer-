@@ -18,6 +18,9 @@ import {
   Smartphone,
   Globe
 } from 'lucide-react';
+import type { LegalDocumentRecord } from '../../packages/shared-types/src/legalPrivacyConsent';
+import { legalPrivacyClient } from '../services/legalPrivacyClient';
+import { AuthPageLegalLinksBar } from './LegalDocumentViewerModal';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -94,12 +97,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [legalDocs, setLegalDocs] = useState<LegalDocumentRecord[]>([]);
 
   useEffect(() => {
     setMode(normalizeInitialMode(initialMode));
     setErrorMsg(null);
     setSuccessMsg(null);
   }, [initialMode, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    void legalPrivacyClient
+      .listPlatformDocuments({ authPageOnly: true })
+      .then(docs => {
+        if (active) setLegalDocs(docs);
+      })
+      .catch(() => {
+        // Non-blocking fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval> | undefined;
@@ -968,14 +988,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-          <div className="flex items-center gap-1.5">
-            <Building2 className="w-3.5 h-3.5 text-purple-400" />
-            <span>School Instance Auth • Server-Enforced Session Layer</span>
+        <div className="px-6 py-3 bg-slate-950 border-t border-slate-800 space-y-2 text-[11px] text-slate-400">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <Building2 className="w-3.5 h-3.5 text-purple-400" />
+              <span>School Instance Auth • Server-Enforced Session Layer</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-500">Zero-Trust Verified</span>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500">Zero-Trust Verified</span>
-          </div>
+          {legalDocs.length > 0 && (
+            <AuthPageLegalLinksBar
+              domain="platform"
+              documents={legalDocs}
+              contextLabel="Curriculum Server Platform Legal & Privacy Notices"
+              tone="dark"
+            />
+          )}
         </div>
       </div>
     </div>

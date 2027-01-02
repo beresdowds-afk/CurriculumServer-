@@ -39,6 +39,7 @@ import type {
 } from '../provisioning/schoolProvisioningLifecycle';
 import {
   DnsExecutionService,
+  resolveAuthoritativeDnsZone,
   type DesiredDnsRecord
 } from './dnsExecutionService';
 import {
@@ -305,8 +306,9 @@ export class DomainLifecycleService {
             skippedNonWorkflowRecordsCount += 1;
             continue;
           }
+          const resolvedZone = resolveAuthoritativeDnsZone(clean, current.dnsZoneDomain).zoneDomain;
           const res = await adapter.deleteDnsRecord({
-            domainName: current.dnsZoneDomain ?? clean,
+            domainName: resolvedZone,
             hostName: rec.hostName,
             recordType: rec.recordType,
             recordValue: rec.recordValue,
@@ -614,6 +616,7 @@ export class DomainLifecycleService {
 export interface SchoolDomainProvisioningConfig {
   readonly domainType: 'platform_subdomain' | 'custom_school_domain';
   readonly requestedHostnameOrSlug: string;
+  readonly dnsZoneDomain?: string;
   readonly registrarProvider: RegistrarProviderId;
   readonly placementId: string;
   readonly deploymentModel: CsTameDeploymentModel;
@@ -679,9 +682,11 @@ export function createSchoolDomainProvisioningAdapter(deps: {
             }
           ];
 
-    // 1. Execute DNS records via authoritative DNS execution service
+    // 1. Execute DNS records via authoritative DNS execution service (explicitly resolving apex zone vs school subdomain)
+    const resolvedZone = resolveAuthoritativeDnsZone(hostname, cfg.dnsZoneDomain).zoneDomain;
     const dnsReport = await deps.dnsExecutionService.executeDnsProvisioning({
       domainName: hostname,
+      dnsZoneDomain: resolvedZone,
       provider: cfg.registrarProvider,
       desiredRecords,
       expectedCnameTargets: cfg.expectedCnameTargets,
@@ -752,6 +757,7 @@ export function createSchoolDomainProvisioningAdapter(deps: {
           applicationInstanceId: operation.applicationInstanceId,
           placementId: cfg.placementId,
           hostname,
+          dnsZoneDomain: dnsReport.dnsZoneDomain,
           routeType,
           registrarProvider: cfg.registrarProvider,
           deploymentModel: cfg.deploymentModel,

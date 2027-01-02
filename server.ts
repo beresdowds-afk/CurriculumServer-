@@ -84,6 +84,20 @@ import {
 } from './server/scme';
 import { createTeachersSuiteRouter, createTeachersSuiteRuntime } from './server/teachersSuite/teachersSuiteRoutes';
 import { PostgresTrcnDurableRepository } from './server/teachersSuite/trcnDurableRepository';
+import {
+  createUnifiedLegalPrivacyRuntime,
+  type UnifiedLegalPrivacyRuntime
+} from './server/legal/legalDomainAdapters';
+import {
+  PostgresPlatformLegalRepository,
+  PostgresSchoolInstanceLegalRepository,
+  PostgresTeachersSuiteLegalRepository
+} from './server/legal/legalRepository';
+import {
+  createUnifiedLegalRouter,
+  PostgresGuardianAuthorityVerifier
+} from './server/legal/legalRoutes';
+import { provisionSchoolLegalPackageHook } from './server/legal/schoolProvisioningLegalHook';
 import { createF19Router, createF19Runtime } from './server/f19Assignments/f19Routes';
 import {
   createAsamRouter,
@@ -128,6 +142,7 @@ import {
 import { createProductionPrivilegedMfaVerifier } from './server/security/privilegedMfaAssurance';
 import { AuthorizationRepository } from './server/authorization/authorizationRepository';
 import { createSchoolFinanceRouter } from './server/db/schoolFinanceRoutes';
+import { createLegacyMigrationRouter } from './server/legacyMigration/legacyMigrationRoutes';
 import { createSchoolPaymentCredentialsRouter } from './server/schoolPaymentRuntime/schoolPaymentCredentialsRoutes';
 import {
   PostgresScmeSchoolPaymentCredentialRepository,
@@ -225,6 +240,7 @@ import { createSchoolFinanceAccountingRouter } from './server/schoolFinance/rout
 import { createF20SuitePortalRouter } from './server/schoolFinance/suitePortalRoutes';
 import { createStaffPayrollRouter } from './server/payroll/routes';
 import { createProductionStaffPayrollService } from './server/payroll/payrollProductionRuntime';
+import { createCsibprBackendProxyRouter } from './server/csibpr/csibprBackendProxy';
 import { createIndependentLogisticsRouter } from './server/logistics/independentRoutes';
 import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
@@ -5292,6 +5308,34 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
     }
 
     const data = toSchoolProvisioningConfirmation(record);
+
+    // F0-LDPCM Section 5.4: Automatically generate customized school legal-documentation
+    // package using verified provisioning fields (never fabricating missing fields, never
+    // marking unreviewed templates as approved, never blocking infrastructure provisioning).
+    let legalDocumentationReadiness: unknown = null;
+    try {
+      const legalProvisionResult = await provisionSchoolLegalPackageHook(
+        getUnifiedLegalRuntime().schoolAdapter,
+        {
+          request,
+          confirmation: data,
+          actor: {
+            actorId: initiatedBy,
+            actorRole: 'platform_admin',
+            isPlatformLegalAdmin: true
+          },
+          principal
+        }
+      );
+      legalDocumentationReadiness = legalProvisionResult.readiness;
+    } catch {
+      legalDocumentationReadiness = {
+        readinessStatus: 'generated_pending_institutional_review',
+        infrastructureProvisioningBlocked: false,
+        legalComplianceCertified: false
+      };
+    }
+
     if (postgresRuntime.configured && !record.idempotentReplay) {
       const alertPhone = typeof process.env.PLATFORM_ALERT_PHONE === 'string' ? process.env.PLATFORM_ALERT_PHONE.trim() : '';
       const alertEmail = typeof process.env.PLATFORM_ALERT_EMAIL === 'string' ? process.env.PLATFORM_ALERT_EMAIL.trim() : initiatedBy;
@@ -5308,7 +5352,10 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
     }
     res.status(record.idempotentReplay ? 200 : 201).json({
       success: true,
-      data,
+      data: {
+        ...data,
+        legalDocumentationReadiness
+      },
       correlationId,
       timestamp: new Date().toISOString()
     });
@@ -7618,6 +7665,47 @@ app.use(
       return cachedProductionPayrollService;
     },
     authorizationMiddleware
+  })
+);
+
+app.use(
+  '/api/v1',
+  createCsibprBackendProxyRouter({
+    getPool: () => postgresRuntime.getPool(),
+    authorizationMiddleware,
+    resolveSchoolForTenant: async req => {
+      try {
+        const school = await getSchoolProvisioningRepository().getSchool(requireTrustedTenantContext(req));
+        if (!school) return null;
+        return {
+          schoolId: school.id,
+          schoolInstanceId: `inst-${school.id}`,
+          schoolSlug: (school.schoolName || school.id).toLowerCase().replace(/[^a-z0-9-]+/g, '-')
+        };
+      } catch {
+        return null;
+      }
+    }
+  })
+);
+
+app.use(
+  '/api/v1/legacy-migration',
+  createLegacyMigrationRouter({
+    getPool: () => (postgresRuntime.configured ? postgresRuntime.getPool() : null),
+    authorizationMiddleware,
+    resolveSchoolScope: async req => {
+      try {
+        const school = await getSchoolProvisioningRepository().getSchool(requireTrustedTenantContext(req));
+        if (!school) return null;
+        return {
+          schoolId: school.id,
+          applicationInstanceId: `inst-${school.id}`
+        };
+      } catch {
+        return null;
+      }
+    }
   })
 );
 
@@ -10327,6 +10415,28 @@ app.use(
   })
 );
 
+let cachedUnifiedLegalRuntime: UnifiedLegalPrivacyRuntime | null = null;
+function getUnifiedLegalRuntime(): UnifiedLegalPrivacyRuntime {
+  if (!cachedUnifiedLegalRuntime) {
+    if (postgresRuntime.configured) {
+      const pool = postgresRuntime.getPool();
+      cachedUnifiedLegalRuntime = createUnifiedLegalPrivacyRuntime({
+        platformRepository: new PostgresPlatformLegalRepository(pool),
+        schoolRepository: new PostgresSchoolInstanceLegalRepository(pool),
+        teachersSuiteRepository: new PostgresTeachersSuiteLegalRepository(pool),
+        guardianVerifier: new PostgresGuardianAuthorityVerifier(pool)
+      });
+    } else {
+      cachedUnifiedLegalRuntime = createUnifiedLegalPrivacyRuntime();
+    }
+    void cachedUnifiedLegalRuntime.platformAdapter.bootstrapBaselinePlatformPackage().catch(() => {});
+    void cachedUnifiedLegalRuntime.teachersSuiteAdapter.bootstrapBaselineTeachersSuitePackage().catch(() => {});
+  }
+  return cachedUnifiedLegalRuntime;
+}
+
+const unifiedLegalRuntime = getUnifiedLegalRuntime();
+
 const teachersSuiteRuntime = createTeachersSuiteRuntime({
   csIamService: sharedCsIamService,
   trcnRepository: postgresRuntime.configured
@@ -10336,7 +10446,46 @@ const teachersSuiteRuntime = createTeachersSuiteRuntime({
 app.use(
   '/api/v1',
   createTeachersSuiteRouter(teachersSuiteRuntime, {
-    authorizationMiddleware
+    authorizationMiddleware,
+    legalRuntime: unifiedLegalRuntime
+  })
+);
+app.use(
+  '/api/v1/legal',
+  createUnifiedLegalRouter({
+    legalRuntime: unifiedLegalRuntime,
+    authorizationMiddleware,
+    f0TeacherIdentity: teachersSuiteRuntime.f0Identity,
+    resolveVerifiedPublicSchool: async ({ schoolSlug, schoolId }) => {
+      if (!postgresRuntime.configured) return null;
+      const pool = postgresRuntime.getPool();
+      const lookup = schoolId || schoolSlug;
+      if (!lookup) return null;
+      try {
+        const res = await pool.query<{
+          id: string;
+          tenant_id: string;
+          name: string;
+          instance_id: string;
+        }>(
+          `SELECT s.id, s.tenant_id, s.name, COALESCE(i.id::text, s.id::text) AS instance_id
+           FROM production.schools s
+           LEFT JOIN production.application_instances i ON i.tenant_id = s.tenant_id
+           WHERE s.id::text = $1 OR LOWER(s.school_slug) = LOWER($1)
+           LIMIT 1`,
+          [lookup]
+        );
+        if (res.rows.length === 0) return null;
+        return {
+          tenantId: res.rows[0].tenant_id,
+          schoolId: res.rows[0].id,
+          schoolName: res.rows[0].name,
+          applicationInstanceId: res.rows[0].instance_id
+        };
+      } catch {
+        return null;
+      }
+    }
   })
 );
 

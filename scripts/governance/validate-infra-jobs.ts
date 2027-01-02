@@ -473,13 +473,28 @@ export function validateInfraJobsRepository(options?: {
     }
   }
 
-  // 7. Validate orchestrator contract
+  // 7. Validate orchestrator contract (async completion polling + canonical workflow SA)
   const orchestratorContent = readFile('deploy/workflows/school-provisioning-orchestrator.yaml');
   if (orchestratorContent) {
     const activeOrch = stripYamlComments(orchestratorContent);
     if (!activeOrch.includes('containerOverrides') || !activeOrch.includes('PROJECT_FACTORY_REQUEST_JSON') || !activeOrch.includes('DOMAIN_MANAGER_REQUEST_JSON')) {
       errors.push(
         'deploy/workflows/school-provisioning-orchestrator.yaml: must pass server-authorized PROJECT_FACTORY_REQUEST_JSON and DOMAIN_MANAGER_REQUEST_JSON via Cloud Run overrides.containerOverrides.'
+      );
+    }
+    if (!activeOrch.includes('googleapis.run.v1.namespaces.executions.get') || !activeOrch.includes('max_poll_attempts')) {
+      errors.push(
+        'deploy/workflows/school-provisioning-orchestrator.yaml: must poll Cloud Run Job executions via googleapis.run.v1.namespaces.executions.get with bounded max_poll_attempts before recording COMPLETED.'
+      );
+    }
+    if (orchestratorContent.includes('school-provisioning-workflow@')) {
+      errors.push(
+        'deploy/workflows/school-provisioning-orchestrator.yaml: drifted service account school-provisioning-workflow@ must be reconciled to provisioning-orchestrator@curious-subject-477114-e4.iam.gserviceaccount.com.'
+      );
+    }
+    if (!activeOrch.includes('provisioning-orchestrator@curious-subject-477114-e4.iam.gserviceaccount.com')) {
+      errors.push(
+        'deploy/workflows/school-provisioning-orchestrator.yaml: must bind canonical workflow SA provisioning-orchestrator@curious-subject-477114-e4.iam.gserviceaccount.com.'
       );
     }
   }

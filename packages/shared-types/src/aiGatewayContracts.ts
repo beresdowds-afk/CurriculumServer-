@@ -30,6 +30,8 @@ export type AiCapabilityId =
   | 'SCHOOL_CBT_GENERATION'
   | 'SCHOOL_QUESTION_BANK_GENERATION'
   | 'SCHOOL_ASSESSMENT_GENERATION'
+  // F20 School Legacy Data Migration (strictly advisory extraction into staging)
+  | 'LEGACY_DATA_EXTRACTION'
   // Provisioning Agent (read-only recommendations)
   | 'SCHOOL_REQUIREMENTS_ANALYSIS'
   | 'ARCHITECTURE_RECOMMENDATION'
@@ -56,7 +58,8 @@ export type AiTaskType =
   | 'f19_subjective_grading_assist'
   | 'educational_translation'
   | 'educational_transliteration'
-  | 'provisioning_recommend';
+  | 'provisioning_recommend'
+  | 'legacy_document_extraction';
 
 export type AiProviderId = 'GOOGLE_GEMINI';
 

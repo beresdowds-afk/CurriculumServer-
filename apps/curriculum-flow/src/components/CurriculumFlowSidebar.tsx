@@ -20,7 +20,8 @@ import {
   UserCheck,
   KeyRound,
   MessageSquare,
-  Globe
+  Globe,
+  Database
 } from 'lucide-react';
 import { UserRole } from '@/src/types';
 import { evaluateSchoolHomepageAccess } from '@/src/utils/homepageAccessPolicy';
@@ -56,6 +57,8 @@ export type FlowNavTab =
   | 'feature_governance'
   | 'landing_page_manager'
   | 'quality_assurance'
+  | 'legal_privacy'
+  | 'legacy_data_migration'
   | 'user_profiles';
 
 interface CurriculumFlowSidebarProps {
@@ -230,6 +233,30 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
                 {!isCollapsed && <span>Landing Page &amp; Footer</span>}
               </button>
             )}
+            <button
+              onClick={() => onSelectTab('legacy_data_migration')}
+              title={isCollapsed ? "Legacy Data Migration (F20)" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'legacy_data_migration'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              {!isCollapsed && <span>Legacy Data Migration (F20)</span>}
+            </button>
+            <button
+              onClick={() => onSelectTab('legacy_data_migration')}
+              title={isCollapsed ? "Legacy Data Migration (F20)" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'legacy_data_migration'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              {!isCollapsed && <span>Legacy Data Migration (F20)</span>}
+            </button>
           </div>
         )}
 
@@ -573,6 +600,27 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
             </button>
           </div>
         )}
+
+        {/* Legal, Data Privacy & Consents — Universal for Every School Role */}
+        <div className="space-y-1 border-t border-slate-200 dark:border-slate-800 pt-3">
+          {!isCollapsed && (
+            <div className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+              Legal &amp; Data Privacy
+            </div>
+          )}
+          <button
+            onClick={() => onSelectTab('legal_privacy')}
+            title={isCollapsed ? 'Legal & Privacy Center' : undefined}
+            className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+              activeTab === 'legal_privacy'
+                ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+            {!isCollapsed && <span>Legal &amp; Privacy Center</span>}
+          </button>
+        </div>
       </div>
 
       {/* School Term Footer */}

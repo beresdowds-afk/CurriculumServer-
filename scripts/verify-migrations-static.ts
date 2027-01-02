@@ -80,15 +80,23 @@ async function main() {
   }
 
   const migrations = await discoverMigrations(migrationsDir);
-  const requiredVersions = [
-    1, 25, 34, 51, 52, 53, 56, 57, 58, 60, 61, 62, 63, 64, 67, 72,
-    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 96,
-    97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109
-  ];
+  const requiredVersions = CANONICAL_MIGRATION_REGISTRY.map(entry => entry.version);
   const versionSet = new Set(migrations.map(m => m.version));
   const missing = requiredVersions.filter(v => !versionSet.has(v));
   if (missing.length > 0) {
     console.error(`Static migration validation failed: missing required migration version(s): ${missing.join(', ')}`);
+    process.exit(1);
+  }
+  const registeredFilenames = new Set(CANONICAL_MIGRATION_REGISTRY.map(entry => entry.filename));
+  const unregisteredDisk = migrations.filter(m => !registeredFilenames.has(m.name));
+  if (unregisteredDisk.length > 0) {
+    console.error(`Static migration validation failed: unregistered disk migration(s): ${unregisteredDisk.map(m => m.name).join(', ')}`);
+    process.exit(1);
+  }
+  if (!CANONICAL_MIGRATION_REGISTRY_VERSION.endsWith(`-m${CANONICAL_MIGRATION_REGISTRY.length}`)) {
+    console.error(
+      `Static migration validation failed: CANONICAL_MIGRATION_REGISTRY_VERSION '${CANONICAL_MIGRATION_REGISTRY_VERSION}' does not match highest registered migration '-m${CANONICAL_MIGRATION_REGISTRY.length}'`
+    );
     process.exit(1);
   }
 
@@ -185,16 +193,20 @@ async function main() {
       errors.push(`${m.name} binds production.prevent_tenant_id_change() instead of production.prevent_tenant_column_change()`);
     }
 
-    // Ban raw unverified GUC predicates in migrations >= 53 (except frozen 057 and 080, remediated forward-only in 092)
+    // Ban raw unverified GUC predicates in migrations >= 53 (except frozen 057/080 remediated in 092 and frozen 110 remediated in 119)
     if (m.version >= 53) {
       const hasLegacyRawGuc =
-        /current_setting\s*\(\s*''?app\.(?:current_tenant_id|control_plane_mode)''?/i.test(executableSql) ||
+        /current_setting\s*\(\s*''?app\.(?:current_tenant_id|control_plane_mode|control_plane_authorized)''?/i.test(executableSql) ||
         /current_setting\s*\(\s*''?app\.authorization_context''?\s*,\s*true\s*\)\s+IS\s+NOT\s+NULL/i.test(executableSql) ||
         /tenant_id\s*=\s*NULLIF\s*\(\s*current_setting\s*\(\s*''?app\.tenant_id''?/i.test(executableSql);
       if (hasLegacyRawGuc) {
         if (m.version === 57 || m.version === 80) {
           workspaceSyncAndFrozenWarnings.push(
             `${m.name}: byte-frozen migration contains legacy raw GUC policy (remediated forward-only in 092)`
+          );
+        } else if (m.version === 110) {
+          workspaceSyncAndFrozenWarnings.push(
+            `${m.name}: byte-frozen migration contains legacy raw GUC policy on custom_domain_job_checkpoints (remediated forward-only in 119)`
           );
         } else {
           errors.push(`${m.name} uses raw unverified session GUC predicates in RLS policies instead of verified authorization helpers`);
@@ -797,6 +809,79 @@ async function main() {
       if (!/teachers_suite\.prevent_append_only_mutation\s*\(\s*\)/i.test(sqlTs002)) {
         errors.push("Teacher's Suite migration 002 missing append-only immutability trigger on f18_publication_events");
       }
+    }
+  }
+
+  // Explicitly verify forward-only Migration 119 reconciliation of Migration 089/110
+  const migration119 = migrations.find(m => m.version === 119);
+  if (!migration119) {
+    errors.push('Missing forward-only corrective Migration 119 (domain lifecycle schema & RLS reconciliation)');
+  } else {
+    const sql119 = stripSqlComments(migration119.sql);
+    if (!/ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+record_lifecycle_state/i.test(sql119)) {
+      errors.push('Migration 119 must add record_lifecycle_state to production.custom_domain_dns_records');
+    }
+    if (!/ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+suspended_by_actor_id/i.test(sql119)) {
+      errors.push('Migration 119 must add suspended_by_actor_id to production.custom_domain_bindings');
+    }
+    if (!/REVOKE\s+ALL\s+ON\s+TABLE\s+production\.custom_domain_job_checkpoints\s+FROM\s+PUBLIC/i.test(sql119)) {
+      errors.push('Migration 119 missing REVOKE ALL FROM PUBLIC on production.custom_domain_job_checkpoints');
+    }
+    if (
+      !/ALTER\s+TABLE\s+production\.custom_domain_job_checkpoints\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql119) ||
+      !/production\.is_verified_control_plane_context\s*\(\s*\)/i.test(sql119) ||
+      !/production\.verified_authorization_context_kind\s*\(\s*\)\s*=\s*'tenant'/i.test(sql119)
+    ) {
+      errors.push('Migration 119 missing Forced RLS / verified authorization helpers on production.custom_domain_job_checkpoints');
+    }
+  }
+
+  // Explicitly verify Migration 120 (F0-LDPCM) and Teachers Suite Migration 003
+  const migration120 = migrations.find(m => m.version === 120);
+  if (!migration120) {
+    errors.push('Missing Migration 120 (F0-LDPCM Unified Legal Documentation, Privacy and Consent Management)');
+  } else {
+    const sql120 = stripSqlComments(migration120.sql);
+    const required120Tables = [
+      'control_plane.f0_legal_jurisdiction_profiles',
+      'control_plane.f0_legal_document_templates',
+      'control_plane.f0_platform_legal_documents',
+      'control_plane.f0_platform_legal_acceptances',
+      'control_plane.f0_legal_change_campaigns',
+      'control_plane.f0_legal_audit_events',
+      'production.school_legal_documents',
+      'production.school_legal_package_readiness',
+      'production.school_legal_acceptances_and_consents',
+      'production.school_legal_audit_events'
+    ];
+    for (const tbl of required120Tables) {
+      if (!new RegExp(`CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+${tbl.replace('.', '\\.')}\\b`, 'i').test(sql120)) {
+        errors.push(`Migration 120 missing table ${tbl}`);
+      }
+    }
+    if (
+      !/FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql120) ||
+      !/REVOKE\s+ALL\s+ON\s+TABLE/i.test(sql120) ||
+      !/f0_legal_prevent_append_only_mutation/i.test(sql120) ||
+      !/f0_legal_prevent_published_document_mutation/i.test(sql120)
+    ) {
+      errors.push('Migration 120 missing Forced RLS, REVOKE ALL FROM PUBLIC, or append-only/published immutability triggers');
+    }
+  }
+
+  const ts003 = tsMigrations.find(m => m.version === 3);
+  if (!ts003) {
+    errors.push("Teacher's Suite migration 003_teachers_suite_legal_privacy_and_consent.sql is missing.");
+  } else {
+    const sqlTs003 = stripSqlComments(ts003.sql);
+    if (
+      !/teachers_suite\.legal_documents\b/i.test(sqlTs003) ||
+      !/teachers_suite\.legal_acceptances_and_consents\b/i.test(sqlTs003) ||
+      !/teachers_suite\.legal_audit_events\b/i.test(sqlTs003) ||
+      !/FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sqlTs003) ||
+      !/teachers_suite\.prevent_append_only_mutation/i.test(sqlTs003)
+    ) {
+      errors.push("Teacher's Suite migration 003 missing required tables, Forced RLS, or append-only triggers.");
     }
   }
 

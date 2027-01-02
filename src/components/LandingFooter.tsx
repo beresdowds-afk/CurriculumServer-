@@ -8,6 +8,9 @@ import {
 import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
 import { homepageClient } from '../services/homepageClient';
 import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
+import type { LegalDocumentRecord } from '../../packages/shared-types/src/legalPrivacyConsent';
+import { legalPrivacyClient } from '../services/legalPrivacyClient';
+import { AuthPageLegalLinksBar } from './LegalDocumentViewerModal';
 
 export interface LandingFooterProps {
   variant: LandingFooterAppKey;
@@ -44,6 +47,7 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [platformLegalDocs, setPlatformLegalDocs] = useState<LegalDocumentRecord[]>([]);
 
   useEffect(() => {
     if (externalFooter) {
@@ -51,6 +55,21 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
       setDraft(externalFooter);
     }
   }, [externalFooter]);
+
+  useEffect(() => {
+    let active = true;
+    void legalPrivacyClient
+      .listPlatformDocuments({ authPageOnly: true })
+      .then(docs => {
+        if (active) setPlatformLegalDocs(docs);
+      })
+      .catch(() => {
+        // Non-blocking fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleOpenEdit = () => {
     if (onEditFooter) {
@@ -395,7 +414,18 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
             </div>
           )}
 
-          <div className="mx-auto mt-10 flex max-w-6xl flex-col justify-between gap-2 border-t border-white/10 px-5 pt-6 text-xs text-slate-500 sm:flex-row">
+          {platformLegalDocs.length > 0 && (
+            <div className="mx-auto mt-8 max-w-6xl px-5">
+              <AuthPageLegalLinksBar
+                domain="platform"
+                documents={platformLegalDocs}
+                contextLabel="Curriculum Server Platform Legal & Data Protection Documentation"
+                tone="dark"
+              />
+            </div>
+          )}
+
+          <div className="mx-auto mt-6 flex max-w-6xl flex-col justify-between gap-2 border-t border-white/10 px-5 pt-6 text-xs text-slate-500 sm:flex-row">
             <span>{footer.copyrightText}</span>
             <span>Unified Platform v1.4.0</span>
           </div>
@@ -626,7 +656,18 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
             </div>
           )}
 
-          <div className="mx-auto mt-8 flex max-w-6xl flex-col justify-between gap-2 border-t border-white/10 px-5 pt-6 text-slate-500 sm:flex-row">
+          {platformLegalDocs.length > 0 && (
+            <div className="mx-auto mt-6 max-w-6xl px-5">
+              <AuthPageLegalLinksBar
+                domain="platform"
+                documents={platformLegalDocs}
+                contextLabel="Platform Legal & Privacy Documentation (Each provisioned school governs its own institutional policies)"
+                tone="dark"
+              />
+            </div>
+          )}
+
+          <div className="mx-auto mt-6 flex max-w-6xl flex-col justify-between gap-2 border-t border-white/10 px-5 pt-6 text-slate-500 sm:flex-row">
             <span>{footer.copyrightText}</span>
             {hasServerCallback ? (
               <button

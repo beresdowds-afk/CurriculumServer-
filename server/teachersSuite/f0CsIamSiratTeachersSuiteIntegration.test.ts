@@ -115,7 +115,7 @@ test('12.1 School-Instance F0 is auto-provisioned, non-billable, non-removable, 
   assert.ok(blockedEvidence.blockingReasons.length >= 1);
 
   // Complete F0 + verified SIRAT allows activation and emits SHA-256 evidence digest
-  const allAppliedMigrations = Array.from({ length: 115 }, (_, idx) => idx + 1);
+  const allAppliedMigrations = Array.from({ length: 120 }, (_, idx) => idx + 1);
   const verifiedEvidence = verifySchoolInstanceF0Foundation({
     tenantId: TENANT_A,
     schoolId: 'school-f0-test',

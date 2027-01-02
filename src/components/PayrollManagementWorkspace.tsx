@@ -8,6 +8,7 @@ import {
   CreditCard,
   FileSpreadsheet,
   Lock,
+  Receipt,
   RefreshCw,
   ShieldCheck,
   Users
@@ -26,8 +27,9 @@ import type {
   PayrollReadinessStatus
 } from '../../packages/shared-types/src/staffPayroll';
 import { payrollClient } from '../services/payrollClient';
+import { SchoolBillingPaymentsPanel } from './SchoolBillingPaymentsPanel';
 
-type PayrollSectionTab = 'governance' | 'staff' | 'batches' | 'payments' | 'audit';
+type PayrollSectionTab = 'billing' | 'governance' | 'staff' | 'batches' | 'payments' | 'audit';
 
 export interface PayrollManagementWorkspaceProps {
   readonly schoolId: string;
@@ -297,7 +299,7 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
       } else if (action === 'finalize') {
         const res = await payrollClient.finalizeBatch(schoolId, selectedBatch.id);
         setNotice(
-          `Finalized ${res.batch.batchNumber}. Issued ${res.payslipsIssued} payslip(s); F20 status: ${res.f20Event?.status ?? 'not posted'}.`
+          `Finalized ${res.batch.batchNumber}. Issued ${res.payslipsIssued} payslip(s); F11 Finance sync status: ${res.f20Event?.status ?? 'not posted'}.`
         );
       } else if (action === 'authorize') {
         if (!selectedAuthPsp) {
@@ -378,9 +380,9 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
     try {
       const updated = await payrollClient.retryF20Events(schoolId);
       setF20Events(updated);
-      setNotice('Re-evaluated pending F20 School Finance accounting outbox events.');
+      setNotice('Re-evaluated pending F11 School Finance accounting outbox events.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to retry F20 events.');
+      setError(err instanceof Error ? err.message : 'Failed to retry F11 Finance events.');
     }
   };
 
@@ -438,7 +440,7 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
             Activate F21 Staff Payroll for this School
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            F21 provisions independently without silently enabling F3 HR or F20 Finance. Choose the
+            F21 provisions independently without silently enabling F3 HR or F11 Finance. Choose the
             governance model matching your school structure.
           </p>
           <div className="mt-4 max-w-xl space-y-3">
@@ -526,10 +528,11 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
         <div className="flex flex-wrap gap-1 border-b border-slate-200">
           {(
             [
+              { id: 'billing', label: 'Billing & Collections (CSIBPR)', icon: Receipt },
               { id: 'governance', label: 'Governance & Readiness', icon: ShieldCheck },
               { id: 'staff', label: 'Staff & Compensation', icon: Users },
               { id: 'batches', label: 'Payroll Runs & Approvals', icon: Calculator },
-              { id: 'payments', label: 'PSP Payments & F20 Sync', icon: CreditCard },
+              { id: 'payments', label: 'PSP Payments & F11 Sync', icon: CreditCard },
               { id: 'audit', label: 'Reports & Audit Trail', icon: FileSpreadsheet }
             ] as const
           ).map(tab => {
@@ -555,6 +558,15 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
             );
           })}
         </div>
+      )}
+
+      {/* TAB 0: F21.1 / F21.6 / F21.7 SCHOOL BILLING & PAYMENTS RUNTIME (CSIBPR) */}
+      {config && activeTab === 'billing' && (
+        <SchoolBillingPaymentsPanel
+          schoolId={schoolId}
+          schoolName={schoolName}
+          currentUserRole={currentUserRole}
+        />
       )}
 
       {/* TAB 1: GOVERNANCE & READINESS */}
@@ -645,7 +657,7 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
               </div>
               <div className="py-3">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-800">F20 School Finance General Ledger</span>
+                  <span className="font-semibold text-slate-800">F11 School Finance General Ledger</span>
                   <span className="font-medium text-slate-600">
                     {readiness?.f20FinanceIntegration.available ? 'Connected' : 'Outbox Preserved'}
                   </span>
@@ -1166,15 +1178,15 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
             </div>
           </section>
 
-          {/* F20 School Finance Outbox Panel */}
+          {/* F11 School Finance Outbox Panel */}
           <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
-                  F20 School Finance Accounting Integration
+                  F11 School Finance Accounting Integration
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Idempotent double-entry journals posted into canonical F20 General Ledger.
+                  Idempotent double-entry journals posted into canonical F11 General Ledger.
                 </p>
               </div>
               <button
@@ -1182,7 +1194,7 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
                 onClick={() => void handleRetryF20()}
                 className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Retry Pending F20 Events
+                Retry Pending F11 Events
               </button>
             </div>
             <div className="overflow-x-auto border border-slate-200 rounded-md">
@@ -1192,7 +1204,7 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
                     <th className="px-3 py-2 font-semibold">Event Type</th>
                     <th className="px-3 py-2 font-semibold">Idempotency Key</th>
                     <th className="px-3 py-2 font-semibold text-right">Amount</th>
-                    <th className="px-3 py-2 font-semibold">F20 Status</th>
+                    <th className="px-3 py-2 font-semibold">F11 Status</th>
                     <th className="px-3 py-2 font-semibold">Journal ID</th>
                   </tr>
                 </thead>
@@ -1200,7 +1212,7 @@ export const PayrollManagementWorkspace: React.FC<PayrollManagementWorkspaceProp
                   {f20Events.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="px-3 py-5 text-center text-slate-500">
-                        No F20 accounting events recorded for this batch yet.
+                        No F11 accounting events recorded for this batch yet.
                       </td>
                     </tr>
                   ) : (

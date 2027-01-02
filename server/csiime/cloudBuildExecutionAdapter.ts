@@ -283,6 +283,49 @@ export interface CloudBuildRepositoryConnectionInfo {
   readonly detail: string;
 }
 
+export interface CloudBuildListedBuildSummary {
+  readonly buildId: string;
+  readonly projectId: string;
+  readonly region: string;
+  readonly status: GoogleCloudBuildNativeStatus;
+  readonly buildTriggerId: string | null;
+  readonly triggerName: string | null;
+  readonly logUrl: string | null;
+  readonly operationName: string | null;
+  readonly createTime: string | null;
+  readonly startTime: string | null;
+  readonly finishTime: string | null;
+  readonly statusDetail: string | null;
+  readonly serviceAccount: string | null;
+  readonly substitutions: Readonly<Record<string, string>>;
+}
+
+export interface CloudBuildListBuildsResponse {
+  readonly builds: readonly CloudBuildListedBuildSummary[];
+  readonly nextPageToken: string | null;
+}
+
+export interface AmbiguousSubmissionReconciliationResult {
+  readonly outcome:
+    | 'RECONCILED_ACCEPTED_BUILD'
+    | 'ALREADY_RECONCILED'
+    | 'NOT_FOUND_PENDING_MANUAL_RECONCILIATION'
+    | 'CONFLICTING_MATCHES_MANUAL_RECONCILIATION_REQUIRED'
+    | 'DISCOVERY_API_UNAVAILABLE_PENDING';
+  readonly dispatchId: string;
+  readonly status: CsIimeCloudBuildRunRecord['status'];
+  readonly cloudBuildBuildId: string | null;
+  readonly cloudBuildOperationName: string | null;
+  readonly cloudBuildLogUrl: string | null;
+  readonly submissionAmbiguous: boolean;
+  readonly pagesScanned: number;
+  readonly buildsInspected: number;
+  readonly matchedBuildIds: readonly string[];
+  readonly rejectedBuildReasons: readonly string[];
+  readonly diagnosticReason: string;
+  readonly record: CsIimeCloudBuildRunRecord;
+}
+
 export interface CloudBuildApiClient {
   getTriggerProtection(input: {
     projectId: string;
@@ -303,6 +346,14 @@ export interface CloudBuildApiClient {
     region: string;
     buildId: string;
   }): Promise<CloudBuildExecutionStatusSnapshot>;
+
+  listBuilds?(input: {
+    projectId: string;
+    region: string;
+    pageSize?: number;
+    pageToken?: string;
+    filter?: string;
+  }): Promise<CloudBuildListBuildsResponse>;
 
   listTriggers?(input: {
     projectId: string;
@@ -609,6 +660,121 @@ export class GoogleCloudBuildApiClient implements CloudBuildApiClient {
       finishTime: body.finishTime ?? null,
       statusDetail: body.statusDetail ?? null,
       serviceAccount: body.serviceAccount ?? null
+    };
+  }
+
+  /**
+   * Lists Cloud Build executions for a regional project/location using the official
+   * Google Cloud Build v1 REST API (`projects.locations.builds.list`) with bounded
+   * page size and read-only retry semantics. Used exclusively for deterministic
+   * ambiguous-submission discovery; never mutates or resubmits builds.
+   */
+  async listBuilds(input: {
+    projectId: string;
+    region: string;
+    pageSize?: number;
+    pageToken?: string;
+    filter?: string;
+  }): Promise<CloudBuildListBuildsResponse> {
+    if (!SAFE_GCP_PROJECT_PATTERN.test(input.projectId) || !SAFE_GCP_REGION_PATTERN.test(input.region)) {
+      throw new CsIimeCloudBuildError(
+        'INVALID_REPOSITORY_OR_REF',
+        `Invalid GCP projectId '${input.projectId}' or region '${input.region}'.`,
+        400
+      );
+    }
+    const boundedPageSize = Math.min(100, Math.max(1, Math.floor(input.pageSize ?? 50)));
+    const token = await this.requireToken();
+    const params = new URLSearchParams();
+    params.set('pageSize', String(boundedPageSize));
+    if (input.pageToken && input.pageToken.trim()) {
+      params.set('pageToken', input.pageToken.trim());
+    }
+    if (input.filter && input.filter.trim()) {
+      params.set('filter', input.filter.trim());
+    }
+    const url =
+      `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(input.projectId)}` +
+      `/locations/${encodeURIComponent(input.region)}` +
+      `/builds?${params.toString()}`;
+    const res = await this.fetchWithTimeoutAndRetry(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'curriculum-server-csiime-cloud-build/3.0'
+        }
+      },
+      true
+    );
+    if (!res.ok) {
+      throw new CsIimeCloudBuildError(
+        'CLOUD_BUILD_UNAVAILABLE',
+        `Failed to list Google Cloud Build runs in '${input.projectId}/${input.region}' (HTTP ${res.status}).`,
+        502,
+        { ambiguous: false, upstreamHttpStatus: res.status }
+      );
+    }
+    const body = (await res.json()) as {
+      builds?: Array<{
+        id?: string;
+        projectId?: string;
+        status?: GoogleCloudBuildNativeStatus;
+        buildTriggerId?: string;
+        logUrl?: string;
+        createTime?: string;
+        startTime?: string;
+        finishTime?: string;
+        statusDetail?: string;
+        serviceAccount?: string;
+        substitutions?: Record<string, unknown>;
+        tags?: string[];
+      }>;
+      nextPageToken?: string;
+    };
+
+    const builds: CloudBuildListedBuildSummary[] = (body.builds ?? [])
+      .filter((b): b is NonNullable<typeof b> & { id: string } => typeof b?.id === 'string' && b.id.trim().length > 0)
+      .map(b => {
+        const cleanSubs: Record<string, string> = {};
+        if (b.substitutions && typeof b.substitutions === 'object') {
+          for (const [k, v] of Object.entries(b.substitutions)) {
+            if (typeof v === 'string') {
+              cleanSubs[k] = v;
+            }
+          }
+        }
+        const triggerTag = Array.isArray(b.tags)
+          ? b.tags.find(t => typeof t === 'string' && t.startsWith('trigger-'))
+          : undefined;
+        const inferredTriggerName =
+          cleanSubs.TRIGGER_NAME ??
+          (triggerTag ? triggerTag.slice('trigger-'.length) : null);
+        return {
+          buildId: b.id.trim(),
+          projectId: (b.projectId || input.projectId).trim(),
+          region: input.region,
+          status: b.status ?? 'STATUS_UNKNOWN',
+          buildTriggerId: b.buildTriggerId ? b.buildTriggerId.trim() : null,
+          triggerName: inferredTriggerName ? inferredTriggerName.trim() : null,
+          logUrl:
+            b.logUrl ??
+            `https://console.cloud.google.com/cloud-build/builds;region=${input.region}/${b.id.trim()}?project=${input.projectId}`,
+          operationName: null,
+          createTime: b.createTime ?? null,
+          startTime: b.startTime ?? null,
+          finishTime: b.finishTime ?? null,
+          statusDetail: b.statusDetail ?? null,
+          serviceAccount: b.serviceAccount ?? null,
+          substitutions: cleanSubs
+        };
+      });
+
+    return {
+      builds,
+      nextPageToken: body.nextPageToken && body.nextPageToken.trim() ? body.nextPageToken.trim() : null
     };
   }
 
@@ -2755,6 +2921,487 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     };
   }
 
+  /**
+   * Deterministically discovers and reconciles a Google Cloud Build execution whose
+   * initial `triggers.run` POST ended with an ambiguous outcome (`DISPATCH_PENDING`
+   * with `submissionAmbiguous: true`).
+   *
+   * Safety guarantees:
+   *  - Read-only Cloud Build `builds.list` discovery with bounded pagination; NEVER
+   *    re-invokes `triggers.run` POST.
+   *  - Requires exact correlation match on `_DISPATCH_ID` PLUS immutable verification
+   *    of project, region, trigger (when present), `_EXECUTION_ID`, `_CONTRACT_ID`,
+   *    `_AUDIT_CORRELATION_ID` (when recorded), and `_TARGET_ENVIRONMENT` (when present).
+   *  - Rejects unrelated or contract-mismatched builds and refuses automatic recovery
+   *    when multiple distinct conflicting builds match the same dispatch.
+   *  - Uses atomic conditional `transitionGitHubWorkflowRun` so concurrent recovery
+   *    workers are strictly idempotent and never corrupt or overwrite terminal states.
+   */
+  async reconcileAmbiguousSubmission(
+    input: {
+      readonly dispatchId: string;
+      readonly maxPages?: number;
+      readonly pageSize?: number;
+      readonly reconciledBy?: string;
+    },
+    principal?: VerifiedTenantPrincipal
+  ): Promise<AmbiguousSubmissionReconciliationResult> {
+    const dispatchId = (input.dispatchId || '').trim();
+    const existing = await this.ledger.getGitHubWorkflowRun(dispatchId, principal);
+    if (!existing) {
+      throw new CsIimeCloudBuildError(
+        'DISPATCH_NOT_FOUND',
+        `Cloud Build dispatch '${dispatchId}' not found in authoritative CS-IIME ledger.`,
+        404
+      );
+    }
+
+    // Already reconciled or progressed past DISPATCH_PENDING — strictly idempotent, zero mutation
+    if (existing.status !== 'DISPATCH_PENDING' || (!existing.submissionAmbiguous && existing.cloudBuildBuildId)) {
+      return {
+        outcome: 'ALREADY_RECONCILED',
+        dispatchId,
+        status: existing.status,
+        cloudBuildBuildId: existing.cloudBuildBuildId ?? existing.githubRunId ?? null,
+        cloudBuildOperationName: existing.cloudBuildOperationName ?? null,
+        cloudBuildLogUrl: existing.cloudBuildLogUrl ?? existing.githubRunUrl ?? null,
+        submissionAmbiguous: Boolean(existing.submissionAmbiguous),
+        pagesScanned: 0,
+        buildsInspected: 0,
+        matchedBuildIds: existing.cloudBuildBuildId ? [existing.cloudBuildBuildId] : [],
+        rejectedBuildReasons: [],
+        diagnosticReason: `Dispatch '${dispatchId}' is already in state '${existing.status}' and does not require ambiguous-submission discovery.`,
+        record: existing
+      };
+    }
+
+    const projectId = existing.cloudBuildProjectId ?? this.cloudBuildProjectId;
+    const region = existing.cloudBuildRegion ?? this.cloudBuildRegion;
+    const expectedTriggerName = existing.cloudBuildTriggerName ?? null;
+    const reconciledBy = (input.reconciledBy || 'csiime-ambiguous-reconciler').trim();
+
+    if (!this.apiClient.listBuilds) {
+      const reason = `Configured CloudBuildApiClient does not support listBuilds(); dispatch '${dispatchId}' remains DISPATCH_PENDING for manual reconciliation.`;
+      return {
+        outcome: 'DISCOVERY_API_UNAVAILABLE_PENDING',
+        dispatchId,
+        status: existing.status,
+        cloudBuildBuildId: existing.cloudBuildBuildId ?? null,
+        cloudBuildOperationName: existing.cloudBuildOperationName ?? null,
+        cloudBuildLogUrl: existing.cloudBuildLogUrl ?? null,
+        submissionAmbiguous: true,
+        pagesScanned: 0,
+        buildsInspected: 0,
+        matchedBuildIds: [],
+        rejectedBuildReasons: [],
+        diagnosticReason: reason,
+        record: existing
+      };
+    }
+
+    const boundedMaxPages = Math.min(20, Math.max(1, Math.floor(input.maxPages ?? 5)));
+    const boundedPageSize = Math.min(100, Math.max(1, Math.floor(input.pageSize ?? 50)));
+    const seenPageTokens = new Set<string>();
+    let nextPageToken: string | undefined = undefined;
+    let pagesScanned = 0;
+    let buildsInspected = 0;
+    const verifiedMatchesByBuildId = new Map<string, CloudBuildListedBuildSummary>();
+    const rejectedBuildReasons: string[] = [];
+
+    try {
+      for (let page = 0; page < boundedMaxPages; page += 1) {
+        const res = await this.apiClient.listBuilds({
+          projectId,
+          region,
+          pageSize: boundedPageSize,
+          pageToken: nextPageToken
+        });
+        pagesScanned += 1;
+
+        for (const build of res.builds) {
+          buildsInspected += 1;
+          const subs = build.substitutions ?? {};
+          if (subs._DISPATCH_ID !== existing.dispatchId) {
+            continue;
+          }
+
+          // Strict immutable correlation & contract verification
+          const mismatchReasons: string[] = [];
+          if (build.projectId !== projectId) {
+            mismatchReasons.push(`project mismatch (expected='${projectId}', observed='${build.projectId}')`);
+          }
+          if (build.region !== region) {
+            mismatchReasons.push(`region mismatch (expected='${region}', observed='${build.region}')`);
+          }
+          if (expectedTriggerName && build.triggerName && build.triggerName !== expectedTriggerName) {
+            mismatchReasons.push(`trigger mismatch (expected='${expectedTriggerName}', observed='${build.triggerName}')`);
+          }
+          if (subs._EXECUTION_ID !== existing.executionId) {
+            mismatchReasons.push(`_EXECUTION_ID mismatch (expected='${existing.executionId}', observed='${subs._EXECUTION_ID ?? ''}')`);
+          }
+          if (subs._CONTRACT_ID !== existing.contractId) {
+            mismatchReasons.push(`_CONTRACT_ID mismatch (expected='${existing.contractId}', observed='${subs._CONTRACT_ID ?? ''}')`);
+          }
+          if (
+            existing.auditCorrelationId &&
+            subs._AUDIT_CORRELATION_ID !== existing.auditCorrelationId
+          ) {
+            mismatchReasons.push(
+              `_AUDIT_CORRELATION_ID mismatch (expected='${existing.auditCorrelationId}', observed='${subs._AUDIT_CORRELATION_ID ?? ''}')`
+            );
+          }
+          if (
+            subs._TARGET_ENVIRONMENT &&
+            subs._TARGET_ENVIRONMENT !== existing.targetEnvironment
+          ) {
+            mismatchReasons.push(
+              `_TARGET_ENVIRONMENT mismatch (expected='${existing.targetEnvironment}', observed='${subs._TARGET_ENVIRONMENT}')`
+            );
+          }
+
+          if (mismatchReasons.length > 0) {
+            rejectedBuildReasons.push(`build '${build.buildId}': ${mismatchReasons.join('; ')}`);
+            continue;
+          }
+
+          verifiedMatchesByBuildId.set(build.buildId, build);
+        }
+
+        if (!res.nextPageToken || seenPageTokens.has(res.nextPageToken)) {
+          break;
+        }
+        seenPageTokens.add(res.nextPageToken);
+        nextPageToken = res.nextPageToken;
+      }
+    } catch (err: unknown) {
+      const nowIso = new Date().toISOString();
+      const errMsg = err instanceof Error ? err.message : 'Cloud Build listBuilds discovery failed';
+      const diagnosticReason =
+        `Ambiguous Cloud Build discovery unavailable for dispatch '${dispatchId}' (${errMsg}); ` +
+        `state preserved as DISPATCH_PENDING for retry or manual reconciliation (no resubmission attempted).`;
+
+      await this.ledger.appendAuditEvent(
+        {
+          executionId: existing.executionId,
+          planId: null,
+          tenantId: null,
+          targetProjectId: projectId,
+          requestedBy: reconciledBy,
+          authorizedBy: existing.piamApprovalId,
+          executionIdentity: 'curriculum-ci-deployer',
+          action: 'cloud_build_governed.ambiguous_reconciliation_unavailable',
+          adapterOrScriptVersion: this.adapterVersion,
+          resourceIdentifier: dispatchId,
+          verificationOutcome: 'not_applicable',
+          outcome: 'failed',
+          details: {
+            dispatchId,
+            projectId,
+            region,
+            pagesScanned,
+            buildsInspected,
+            error: errMsg,
+            checkedAt: nowIso
+          }
+        },
+        principal
+      );
+
+      return {
+        outcome: 'DISCOVERY_API_UNAVAILABLE_PENDING',
+        dispatchId,
+        status: existing.status,
+        cloudBuildBuildId: existing.cloudBuildBuildId ?? null,
+        cloudBuildOperationName: existing.cloudBuildOperationName ?? null,
+        cloudBuildLogUrl: existing.cloudBuildLogUrl ?? null,
+        submissionAmbiguous: true,
+        pagesScanned,
+        buildsInspected,
+        matchedBuildIds: [],
+        rejectedBuildReasons,
+        diagnosticReason,
+        record: existing
+      };
+    }
+
+    const verifiedMatches = [...verifiedMatchesByBuildId.values()];
+    const matchedBuildIds = verifiedMatches.map(b => b.buildId);
+    const nowIso = new Date().toISOString();
+
+    // Conflict: multiple distinct builds match the same dispatch -> refuse automatic reconciliation
+    if (verifiedMatches.length > 1) {
+      const conflictReason =
+        `Conflicting Cloud Build matches detected for ambiguous dispatch '${dispatchId}' ` +
+        `(matchedBuildIds=[${matchedBuildIds.join(', ')}]); refusing automatic reconciliation — manual operator inspection required.`;
+
+      const conflictRecord: CsIimeCloudBuildRunRecord = {
+        ...existing,
+        status: 'DISPATCH_PENDING',
+        cloudBuildStatus: 'DISPATCH_PENDING',
+        submissionAmbiguous: true,
+        failureReason: conflictReason,
+        updatedAt: nowIso,
+        evidenceSummary: {
+          ...(existing.evidenceSummary ?? {}),
+          ambiguousReconciliationOutcome: 'CONFLICTING_MATCHES_MANUAL_RECONCILIATION_REQUIRED',
+          conflictingBuildIds: matchedBuildIds,
+          rejectedBuildReasons,
+          lastAmbiguousDiscoveryAt: nowIso,
+          pagesScanned,
+          buildsInspected
+        }
+      };
+
+      const transition = await this.ledger.transitionGitHubWorkflowRun(
+        {
+          dispatchId,
+          expectedStatuses: ['DISPATCH_PENDING'],
+          nextRecord: conflictRecord
+        },
+        principal
+      );
+      const effectiveRecord = transition.record ?? (await this.ledger.getGitHubWorkflowRun(dispatchId, principal)) ?? existing;
+
+      await this.ledger.appendAuditEvent(
+        {
+          executionId: existing.executionId,
+          planId: null,
+          tenantId: null,
+          targetProjectId: projectId,
+          requestedBy: reconciledBy,
+          authorizedBy: existing.piamApprovalId,
+          executionIdentity: 'curriculum-ci-deployer',
+          action: 'cloud_build_governed.ambiguous_reconciliation_conflict',
+          adapterOrScriptVersion: this.adapterVersion,
+          resourceIdentifier: dispatchId,
+          verificationOutcome: 'failed',
+          outcome: 'blocked',
+          details: {
+            dispatchId,
+            matchedBuildIds,
+            rejectedBuildReasons,
+            pagesScanned,
+            buildsInspected
+          }
+        },
+        principal
+      );
+
+      return {
+        outcome: 'CONFLICTING_MATCHES_MANUAL_RECONCILIATION_REQUIRED',
+        dispatchId,
+        status: effectiveRecord.status,
+        cloudBuildBuildId: effectiveRecord.cloudBuildBuildId ?? null,
+        cloudBuildOperationName: effectiveRecord.cloudBuildOperationName ?? null,
+        cloudBuildLogUrl: effectiveRecord.cloudBuildLogUrl ?? null,
+        submissionAmbiguous: true,
+        pagesScanned,
+        buildsInspected,
+        matchedBuildIds,
+        rejectedBuildReasons,
+        diagnosticReason: conflictReason,
+        record: effectiveRecord
+      };
+    }
+
+    // No valid matching build discovered -> remain DISPATCH_PENDING with explicit diagnostic & manual path
+    if (verifiedMatches.length === 0) {
+      const notFoundReason =
+        `No verified Google Cloud Build execution matched ambiguous dispatch '${dispatchId}' ` +
+        `(scanned ${pagesScanned} page(s), ${buildsInspected} build(s)` +
+        `${rejectedBuildReasons.length > 0 ? `; rejected ${rejectedBuildReasons.length} mismatched candidate(s)` : ''}). ` +
+        `State remains DISPATCH_PENDING; do not automatically resubmit — retry discovery or reconcile manually.`;
+
+      const pendingUpdate: CsIimeCloudBuildRunRecord = {
+        ...existing,
+        status: 'DISPATCH_PENDING',
+        cloudBuildStatus: 'DISPATCH_PENDING',
+        submissionAmbiguous: true,
+        failureReason: notFoundReason,
+        updatedAt: nowIso,
+        evidenceSummary: {
+          ...(existing.evidenceSummary ?? {}),
+          ambiguousReconciliationOutcome: 'NOT_FOUND_PENDING_MANUAL_RECONCILIATION',
+          rejectedBuildReasons,
+          lastAmbiguousDiscoveryAt: nowIso,
+          pagesScanned,
+          buildsInspected
+        }
+      };
+
+      const transition = await this.ledger.transitionGitHubWorkflowRun(
+        {
+          dispatchId,
+          expectedStatuses: ['DISPATCH_PENDING'],
+          nextRecord: pendingUpdate
+        },
+        principal
+      );
+      const effectiveRecord = transition.record ?? (await this.ledger.getGitHubWorkflowRun(dispatchId, principal)) ?? existing;
+
+      await this.ledger.appendAuditEvent(
+        {
+          executionId: existing.executionId,
+          planId: null,
+          tenantId: null,
+          targetProjectId: projectId,
+          requestedBy: reconciledBy,
+          authorizedBy: existing.piamApprovalId,
+          executionIdentity: 'curriculum-ci-deployer',
+          action: 'cloud_build_governed.ambiguous_reconciliation_not_found',
+          adapterOrScriptVersion: this.adapterVersion,
+          resourceIdentifier: dispatchId,
+          verificationOutcome: 'not_applicable',
+          outcome: 'failed',
+          details: {
+            dispatchId,
+            projectId,
+            region,
+            pagesScanned,
+            buildsInspected,
+            rejectedBuildReasons
+          }
+        },
+        principal
+      );
+
+      return {
+        outcome: 'NOT_FOUND_PENDING_MANUAL_RECONCILIATION',
+        dispatchId,
+        status: effectiveRecord.status,
+        cloudBuildBuildId: effectiveRecord.cloudBuildBuildId ?? null,
+        cloudBuildOperationName: effectiveRecord.cloudBuildOperationName ?? null,
+        cloudBuildLogUrl: effectiveRecord.cloudBuildLogUrl ?? null,
+        submissionAmbiguous: true,
+        pagesScanned,
+        buildsInspected,
+        matchedBuildIds: [],
+        rejectedBuildReasons,
+        diagnosticReason: notFoundReason,
+        record: effectiveRecord
+      };
+    }
+
+    // Exactly ONE verified matching build discovered -> conditionally transition DISPATCH_PENDING
+    const match = verifiedMatches[0];
+    const expectedApprovalRequired =
+      existing.evidenceSummary && typeof existing.evidenceSummary.expectedApprovalRequired === 'boolean'
+        ? existing.evidenceSummary.expectedApprovalRequired
+        : true;
+    const nextStatus: CsIimeCloudBuildRunRecord['status'] = expectedApprovalRequired
+      ? 'GITHUB_APPROVAL_PENDING'
+      : 'READY_TO_EXECUTE';
+    const nextCloudBuildStatus: CsIimeCloudBuildRunRecord['cloudBuildStatus'] = expectedApprovalRequired
+      ? 'CLOUD_BUILD_APPROVAL_PENDING'
+      : 'READY_TO_EXECUTE';
+    const resolvedLogUrl =
+      match.logUrl ??
+      `https://console.cloud.google.com/cloud-build/builds;region=${region}/${match.buildId}?project=${projectId}`;
+    const resolvedOpName = match.operationName ?? existing.cloudBuildOperationName ?? null;
+
+    const recoveredRecord: CsIimeCloudBuildRunRecord = {
+      ...existing,
+      githubRunId: match.buildId,
+      githubRunUrl: resolvedLogUrl,
+      cloudBuildBuildId: match.buildId,
+      cloudBuildLogUrl: resolvedLogUrl,
+      cloudBuildOperationName: resolvedOpName,
+      status: nextStatus,
+      cloudBuildStatus: nextCloudBuildStatus,
+      submissionAmbiguous: false,
+      failureReason: null,
+      updatedAt: nowIso,
+      evidenceSummary: {
+        ...(existing.evidenceSummary ?? {}),
+        cloudBuildStatus: nextCloudBuildStatus,
+        cloudBuildBuildId: match.buildId,
+        cloudBuildLogUrl: resolvedLogUrl,
+        cloudBuildOperationName: resolvedOpName,
+        submissionAmbiguous: false,
+        recoveredByAmbiguousSubmissionDiscovery: true,
+        recoveredAt: nowIso,
+        discoveredBuildStatus: match.status,
+        discoveredBuildCreateTime: match.createTime,
+        pagesScanned,
+        buildsInspected,
+        rejectedBuildReasons
+      }
+    };
+
+    const transition = await this.ledger.transitionGitHubWorkflowRun(
+      {
+        dispatchId,
+        expectedStatuses: ['DISPATCH_PENDING'],
+        nextRecord: recoveredRecord
+      },
+      principal
+    );
+
+    if (!transition.transitioned || !transition.record) {
+      // Another concurrent worker reconciled or progressed the dispatch — return idempotent result
+      const latest = transition.record ?? (await this.ledger.getGitHubWorkflowRun(dispatchId, principal)) ?? existing;
+      return {
+        outcome: 'ALREADY_RECONCILED',
+        dispatchId,
+        status: latest.status,
+        cloudBuildBuildId: latest.cloudBuildBuildId ?? latest.githubRunId ?? null,
+        cloudBuildOperationName: latest.cloudBuildOperationName ?? null,
+        cloudBuildLogUrl: latest.cloudBuildLogUrl ?? latest.githubRunUrl ?? null,
+        submissionAmbiguous: Boolean(latest.submissionAmbiguous),
+        pagesScanned,
+        buildsInspected,
+        matchedBuildIds,
+        rejectedBuildReasons,
+        diagnosticReason: `Dispatch '${dispatchId}' was concurrently transitioned to '${latest.status}'; reconciliation completed idempotently.`,
+        record: latest
+      };
+    }
+
+    await this.ledger.appendAuditEvent(
+      {
+        executionId: existing.executionId,
+        planId: null,
+        tenantId: null,
+        targetProjectId: projectId,
+        requestedBy: reconciledBy,
+        authorizedBy: existing.piamApprovalId,
+        executionIdentity: 'curriculum-ci-deployer',
+        action: 'cloud_build_governed.ambiguous_reconciliation_succeeded',
+        adapterOrScriptVersion: this.adapterVersion,
+        resourceIdentifier: `${dispatchId}:${match.buildId}`,
+        verificationOutcome: 'passed',
+        outcome: 'succeeded',
+        details: {
+          dispatchId,
+          cloudBuildBuildId: match.buildId,
+          cloudBuildLogUrl: resolvedLogUrl,
+          cloudBuildOperationName: resolvedOpName,
+          discoveredBuildStatus: match.status,
+          nextStatus,
+          pagesScanned,
+          buildsInspected
+        }
+      },
+      principal
+    );
+
+    return {
+      outcome: 'RECONCILED_ACCEPTED_BUILD',
+      dispatchId,
+      status: transition.record.status,
+      cloudBuildBuildId: transition.record.cloudBuildBuildId ?? match.buildId,
+      cloudBuildOperationName: transition.record.cloudBuildOperationName ?? resolvedOpName,
+      cloudBuildLogUrl: transition.record.cloudBuildLogUrl ?? resolvedLogUrl,
+      submissionAmbiguous: false,
+      pagesScanned,
+      buildsInspected,
+      matchedBuildIds,
+      rejectedBuildReasons,
+      diagnosticReason: `Discovered accepted Cloud Build '${match.buildId}' via _DISPATCH_ID correlation and transitioned dispatch '${dispatchId}' to '${transition.record.status}'.`,
+      record: transition.record
+    };
+  }
+
   async reconcile(
     step: CsIimePlanStepSpec,
     context: CsIimeProviderAdapterContext,
@@ -2765,7 +3412,23 @@ export class CloudBuildExecutionAdapter implements CsIimeProviderAdapter {
     verification: CsIimeVerificationEvidence | null;
     detail: string;
   }> {
-    const verification = await this.verify(step, context, providerOperationId ?? step.resourceIdentifier);
+    const dispatchId = providerOperationId ?? step.resourceIdentifier;
+    const run = await this.ledger.getGitHubWorkflowRun(dispatchId);
+    if (run && run.status === 'DISPATCH_PENDING' && run.submissionAmbiguous) {
+      const recovery = await this.reconcileAmbiguousSubmission({
+        dispatchId,
+        reconciledBy: context.executionIdentity
+      });
+      const verification = await this.verify(step, context, dispatchId);
+      return {
+        outcome: verification.verified ? 'succeeded' : 'unknown',
+        observedResource: null,
+        verification,
+        detail: recovery.diagnosticReason
+      };
+    }
+
+    const verification = await this.verify(step, context, dispatchId);
     return {
       outcome: verification.verified ? 'succeeded' : 'unknown',
       observedResource: null,

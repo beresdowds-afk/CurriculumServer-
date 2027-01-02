@@ -28,6 +28,7 @@ import type {
   TeacherTrcnVerificationRecord
 } from '../../packages/shared-types/src/teachersSuite';
 import type { LanguageCapabilityRecord } from '../../packages/shared-types/src/multilingualCurriculum';
+import type { RegistrationLegalAcceptanceSubmission } from '../../packages/shared-types/src/legalPrivacyConsent';
 
 const LEGACY_SESSION_STORAGE_KEY = 'cs_teachers_suite_f0_session_v1';
 
@@ -157,6 +158,8 @@ export const teachersSuiteClient = {
     password: string;
     phoneNumber?: string;
     displayName?: string;
+    legalAcceptances?: RegistrationLegalAcceptanceSubmission;
+    enforceLegalAcceptance?: boolean;
   }): Promise<{
     identity: CsuidIdentityRecord;
     workspace: TeacherSuiteWorkspaceRecord;
